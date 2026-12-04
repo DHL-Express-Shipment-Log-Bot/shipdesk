@@ -6993,12 +6993,13 @@ function exportInvoicePDF() {
 
   var y=50;
   doc.setFont('helvetica','bold'); doc.setFontSize(20); doc.setTextColor(...DARK);
-  doc.text(inv.store.name, margin, y); y+=6;
-  doc.setFillColor(...RED); doc.rect(margin,y,40,2.5,'F'); y+=14;
-  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(...GRAY);
+  doc.text(inv.store.name, margin, y);
+  var nameWidth = doc.getTextWidth(inv.store.name);
+  y+=6;
+  doc.setFillColor(...RED); doc.rect(margin,y,nameWidth,2.5,'F'); y+=20;
   if (inv.store.entity_name) {
     doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.setTextColor(...DARK);
-    doc.text(inv.store.entity_name, margin, y); y+=14;
+    doc.text(inv.store.entity_name, margin, y); y+=16;
     doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(...GRAY);
   }
   if (inv.store.address) { doc.text(inv.store.address, margin, y); y+=12; }
@@ -7012,7 +7013,8 @@ function exportInvoicePDF() {
   doc.setDrawColor(230,228,225); doc.setLineWidth(0.5);
   doc.line(margin,y,W-margin,y); y+=20;
 
-  var colR=W/2+20;
+  var colR = W*0.55;
+  var colVal = W*0.72;
   doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(...GRAY);
   doc.text('BILL TO', margin, y);
   doc.text('INVOICE DETAILS', colR, y); y+=14;
@@ -7024,7 +7026,7 @@ function exportInvoicePDF() {
     doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...GRAY);
     doc.text(d[0],colR,dy);
     doc.setFont('helvetica','normal'); doc.setTextColor(...DARK);
-    doc.text(d[1],colR+80,dy);
+    doc.text(d[1],colVal,dy);
   });
   y+=50;
 
