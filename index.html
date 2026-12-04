@@ -6646,7 +6646,8 @@ async function openInvoice(storeId, month, year) {
           '<div>' +
             '<div style="font-size:11px;color:#888;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">From</div>' +
             '<div style="font-size:18px;font-weight:700;color:#1a1a1a;">'+store.name+'</div>' +
-            '<div style="font-size:13px;color:#888;">'+store.name+' · '+store.location+'</div>' +
+            (store.entity_name ? '<div style="font-size:13px;color:#555;">'+store.entity_name+'</div>' : '') +
+            (store.address ? '<div style="font-size:13px;color:#888;">'+store.address+'</div>' : '') +
           '</div>' +
           '<div style="text-align:right;">' +
             '<div style="font-size:26px;font-weight:700;color:#d71736;">INVOICE</div>' +
@@ -6995,7 +6996,9 @@ function exportInvoicePDF() {
   doc.text(inv.store.name, margin, y); y+=6;
   doc.setFillColor(...RED); doc.rect(margin,y,40,2.5,'F'); y+=14;
   doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(...GRAY);
-  doc.text(inv.store.name+' · '+inv.store.location, margin, y); y+=30;
+  if (inv.store.entity_name) { doc.text(inv.store.entity_name, margin, y); y+=12; }
+  if (inv.store.address) { doc.text(inv.store.address, margin, y); y+=12; }
+  y+=6;
 
   doc.setFont('helvetica','bold'); doc.setFontSize(28); doc.setTextColor(...RED);
   doc.text('INVOICE', W-margin, 60, {align:'right'});
@@ -7049,7 +7052,8 @@ function exportInvoicePDF() {
 
   doc.setFillColor(...RED); doc.rect(0,H-28,W,28,'F');
   doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(255,255,255);
-  doc.text(inv.store.name+' · '+inv.store.location, W/2, H-13, {align:'center'});
+  var footerText = inv.store.entity_name ? inv.store.name+'  ·  '+inv.store.entity_name+'  ·  '+inv.store.location : inv.store.name+'  ·  '+inv.store.location;
+  doc.text(footerText, W/2, H-13, {align:'center'});
 
   doc.save('DHL_Invoice_'+inv.invNum+'.pdf');
   saveInvoiceToHistory(inv, adItems, totalDue);
