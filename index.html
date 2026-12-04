@@ -6997,7 +6997,7 @@ function exportInvoicePDF() {
   doc.setFillColor(...RED); doc.rect(margin,y,40,2.5,'F'); y+=14;
   doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(...GRAY);
   if (inv.store.entity_name) {
-    doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(...DARK);
+    doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.setTextColor(...DARK);
     doc.text(inv.store.entity_name, margin, y); y+=14;
     doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(...GRAY);
   }
