@@ -10204,6 +10204,11 @@ async function saveSop() {
         // If bucket is private, use createSignedUrl approach; fallback to path
         var url = (urlResult.data && urlResult.data.publicUrl) ? urlResult.data.publicUrl : path;
         _sopExistingAttachments.push({ name: f.name, path: path, url: url });
+      } else {
+        console.error('SOP upload error:', JSON.stringify(upResult.error));
+        alert('Upload failed: ' + (upResult.error.message || JSON.stringify(upResult.error)));
+        statusEl.textContent = '';
+        return;
       }
     }
     _sopPendingFiles = [];
