@@ -10198,7 +10198,9 @@ async function saveSop() {
     for (var i = 0; i < _sopPendingFiles.length; i++) {
       var f = _sopPendingFiles[i];
       var path = 'sops/' + Date.now() + '_' + f.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+      console.log('Attempting upload to sop-attachments, path:', path, 'file:', f.name, 'size:', f.size);
       var upResult = await getSB().storage.from('sop-attachments').upload(path, f, { upsert: true });
+      console.log('Upload result:', JSON.stringify(upResult));
       if (!upResult.error) {
         var urlResult = getSB().storage.from('sop-attachments').getPublicUrl(path);
         // If bucket is private, use createSignedUrl approach; fallback to path
