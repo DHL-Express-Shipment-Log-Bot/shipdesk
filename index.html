@@ -1285,6 +1285,15 @@ tr:hover td { background: #fafaf8; }
             <button onclick="setConverted(false)" id="cf-converted-no" style="flex:1;padding:10px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;">Not Yet</button>
           </div>
         </div>
+        <!-- Perks Program -->
+        <div style="margin-bottom:1rem;">
+          <label class="field-label">Asked to Join Perks Program?</label>
+          <div style="display:flex;gap:8px;margin-top:6px;">
+            <button onclick="setPerksAsked(true)" id="cf-perks-yes" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">🎁 Yes</button>
+            <button onclick="setPerksAsked(false)" id="cf-perks-no" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">No</button>
+          </div>
+        </div>
+
         <div style="margin-bottom:1.5rem;">
           <label class="field-label">Notes</label>
           <input type="text" id="cf-notes" class="log-input" placeholder="Any additional notes">
@@ -2170,6 +2179,7 @@ var _customersStoreId = null;
 var _customersFilter = 'all';
 var _customerFormOutcome = null;
 var _customerFormReview = null;
+var _customerFormPerks = null;
 var _customerFormFollowup = null;
 var _customerFormConverted = null;
 var _editingCustomerId = null;
@@ -2832,6 +2842,7 @@ function openCustomerForm(data) {
   _editingCustomerId = data ? data.id : null;
   _customerFormOutcome = data ? (data.no_contact_info ? 'noinfo' : data.did_ship) : null;
   _customerFormReview = data ? data.review_asked : null;
+  _customerFormPerks = data ? data.perks_asked : null;
   _customerFormFollowup = data ? data.followup_done : null;
   _customerFormConverted = data ? data.converted : null;
 
@@ -2862,6 +2873,7 @@ function openCustomerForm(data) {
   if (_customerFormOutcome !== null) setCustomerOutcome(_customerFormOutcome);
   updateOutcomeButtons();
   updateReviewButtons();
+  updatePerksButtons();
   updateFollowupButtons();
   updateConvertedButtons();
 
@@ -2874,6 +2886,7 @@ function closeCustomerForm() {
   _editingCustomerId = null;
   _customerFormOutcome = null;
   _customerFormReview = null;
+  _customerFormPerks = null;
   _customerFormFollowup = null;
   _customerFormConverted = null;
 }
@@ -2921,6 +2934,18 @@ function updateOutcomeButtons() {
 }
 
 function setReviewAsked(val) { _customerFormReview = val; updateReviewButtons(); }
+function setPerksAsked(val) { _customerFormPerks = val; updatePerksButtons(); }
+function updatePerksButtons() {
+  var yes = document.getElementById('cf-perks-yes');
+  var no  = document.getElementById('cf-perks-no');
+  if (!yes || !no) return;
+  yes.style.borderColor = _customerFormPerks === true  ? '#16a34a' : 'rgba(0,0,0,0.1)';
+  yes.style.background  = _customerFormPerks === true  ? '#dcfce7' : '#f5f5f5';
+  yes.style.color       = _customerFormPerks === true  ? '#166534' : '#555';
+  no.style.borderColor  = _customerFormPerks === false ? '#dc2626' : 'rgba(0,0,0,0.1)';
+  no.style.background   = _customerFormPerks === false ? '#fee2e2' : '#f5f5f5';
+  no.style.color        = _customerFormPerks === false ? '#991b1b' : '#555';
+}
 function updateReviewButtons() {
   var yes = document.getElementById('cf-review-yes');
   var no  = document.getElementById('cf-review-no');
@@ -3001,6 +3026,7 @@ async function saveCustomer() {
     no_reason:        _customerFormOutcome === false && !isNoInfo ? document.getElementById('cf-reason').value : null,
     no_reason_other:  (_customerFormOutcome === false && !isNoInfo && document.getElementById('cf-reason').value === 'Other') ? document.getElementById('cf-reason-other').value.trim() || null : null,
     review_asked:     _customerFormOutcome === true ? (_customerFormReview === true) : null,
+    perks_asked:      _customerFormPerks === null ? null : (_customerFormPerks === true),
     followup_done:    (_customerFormOutcome === false && !isNoInfo) ? (_customerFormFollowup === true) : null,
     followup_method:  (_customerFormOutcome === false && !isNoInfo && _customerFormFollowup) ? document.getElementById('cf-followup-method').value : null,
     followup_notes:   (_customerFormOutcome === false && !isNoInfo && _customerFormFollowup) ? document.getElementById('cf-followup-notes').value.trim() || null : null,
