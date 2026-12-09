@@ -893,7 +893,10 @@ tr:hover td { background: #fafaf8; }
         <p class="page-title" style="margin-bottom:4px;">Tasks</p>
         <p class="page-sub" style="margin-bottom:0;">Assign and track tasks across your team.</p>
       </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+      <button id="tasks-notify-btn" onclick="enableTaskNotifications()" style="display:none;background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:8px;padding:9px 14px;font-weight:600;font-size:13px;cursor:pointer;">🔔 Turn on desktop alerts</button>
       <button id="tasks-add-btn" onclick="openTaskModal()" style="background:#f5c518;color:#1a1d2e;border:none;border-radius:8px;padding:9px 18px;font-weight:700;font-size:13px;cursor:pointer;display:none;">+ Add Task</button>
+      </div>
     </div>
 
     <!-- Filter bar: search + pill toggles -->
@@ -957,10 +960,8 @@ tr:hover td { background: #fafaf8; }
           <textarea id="task-description" rows="3" placeholder="Details, notes…" style="width:100%;background:#13161f;color:#fff;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:9px 12px;font-size:14px;box-sizing:border-box;resize:vertical;"></textarea>
         </div>
         <div>
-          <label style="display:block;color:rgba(255,255,255,0.6);font-size:12px;margin-bottom:4px;">Assign To</label>
-          <select id="task-assignee" style="width:100%;background:#13161f;color:#fff;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:9px 12px;font-size:14px;box-sizing:border-box;">
-            <option value="">Unassigned</option>
-          </select>
+          <label style="display:block;color:rgba(255,255,255,0.6);font-size:12px;margin-bottom:4px;">Assign To <span style="color:rgba(255,255,255,0.35);">(pick one or more)</span></label>
+          <div id="task-assignee-list" style="background:#13161f;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:6px 8px;max-height:170px;overflow-y:auto;"></div>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
           <div>
@@ -1886,6 +1887,7 @@ async function onSignedIn(user) {
         // Build role-specific nav
         buildNav(role);
         updateTasksBadge();
+        startTaskAlerts();
 
         // Re-route if associate or manager
         if (role === 'associate') {
@@ -2004,6 +2006,7 @@ function checkAutoLogout() {
   if (totalMins >= logoutMins) {
     // Time to log out
     hideAutoLogoutWarning();
+    try { if (_taskChannel) { getSB().removeChannel(_taskChannel); } } catch(e) {} _taskChannel = null; _knownMyTaskIds = null; 
     getSB().auth.signOut().then(function() {
       showLoginScreen();
       // Show a message on the login screen
@@ -2119,6 +2122,7 @@ async function doLogout() {
   document.getElementById('login-btn').textContent = 'Sign In';
   document.getElementById('login-btn').disabled = false;
   // Try Supabase signOut in background
+  try { if (_taskChannel) { getSB().removeChannel(_taskChannel); } } catch(e) {} _taskChannel = null; _knownMyTaskIds = null; 
   try { getSB().auth.signOut(); } catch(e) {}
 }
 
@@ -10287,6 +10291,11 @@ async function deleteSop(id) {
 ══════════════════════════════════════════════ */
 var _tasksData = [];
 var _taskUsers = [];
+// All people assigned to a task (supports old single-assignee rows too)
+function taskAssignees(t) {
+  if (t && t.assignees && t.assignees.length) return t.assignees;
+  return (t && t.assigned_to) ? [t.assigned_to] : [];
+}
 var _editingTaskId = null;
 var _myTasksOnly = false;
 var _taskFilterStatus   = 'all';
@@ -10342,8 +10351,12 @@ async function loadTasks() {
 
   // Query tasks — associates only see their own
   var q = getSB().from('store_tasks').select('*').order('due_date', { ascending: true });
-  if (role === 'associate') q = q.eq('assigned_to', userId);
+  if (role === 'associate') q = q.or('assigned_to.eq.' + userId + ',assignees.cs.{' + userId + '}');
   var result = await q;
+  if (result.error && role === 'associate') {
+    // Multi-assign column not added yet: fall back to the single-assignee query
+    result = await getSB().from('store_tasks').select('*').order('due_date', { ascending: true }).eq('assigned_to', userId);
+  }
   _tasksData = result.data || [];
 
   // Mark "All" pills active on first load
@@ -10379,7 +10392,7 @@ function renderTasks() {
   var filtered = _tasksData.filter(function(t) {
     if (_taskFilterStatus   !== 'all' && t.status   !== _taskFilterStatus)   return false;
     if (_taskFilterPriority !== 'all' && t.priority !== _taskFilterPriority) return false;
-    if (_myTasksOnly && t.assigned_to !== myId) return false;
+    if (_myTasksOnly && taskAssignees(t).indexOf(myId) === -1) return false;
     if (searchVal) {
       var hay = ((t.title || '') + ' ' + (t.description || '')).toLowerCase();
       if (hay.indexOf(searchVal) === -1) return false;
@@ -10401,14 +10414,18 @@ function renderTasks() {
   var parking = [];  // unassigned
 
   filtered.forEach(function(t) {
-    if (!t.assigned_to) {
+    var people = taskAssignees(t);
+    if (!people.length) {
       parking.push(t);
     } else {
-      if (!groups[t.assigned_to]) {
-        var u = _taskUsers.find(function(x){ return x.id === t.assigned_to; }) || {};
-        groups[t.assigned_to] = { user: u, tasks: [] };
-      }
-      groups[t.assigned_to].tasks.push(t);
+      // A shared task shows up under each person it is assigned to
+      people.forEach(function(pid) {
+        if (!groups[pid]) {
+          var u = _taskUsers.find(function(x){ return x.id === pid; }) || {};
+          groups[pid] = { user: u, tasks: [] };
+        }
+        groups[pid].tasks.push(t);
+      });
     }
   });
 
@@ -10420,14 +10437,20 @@ function renderTasks() {
   }
 
   // ── Render one task row ────────────────────────────────────────
-  function taskRow(task, accentColor) {
+  function taskRow(task, accentColor, groupKey) {
     var priColor    = TASK_PRIORITY_COLORS[task.priority] || '#6b7280';
     var statusColor = TASK_STATUS_COLORS[task.status]     || 'rgba(255,255,255,0.15)';
     var dueDate     = task.due_date ? new Date(task.due_date + 'T00:00:00') : null;
     var isOverdue   = dueDate && dueDate < today && task.status !== 'Done';
     var dueDateStr  = dueDate ? dueDate.toLocaleDateString('en-US', { month:'short', day:'numeric' }) : '—';
     var hasDesc     = !!(task.description && task.description.trim());
-    var rowId       = 'taskrow-' + task.id;
+    var rowId       = 'taskrow-' + task.id + (groupKey ? '-' + groupKey : '');
+    var others      = taskAssignees(task).filter(function(id){ return id !== groupKey; }).map(function(id){
+      var u = _taskUsers.find(function(x){ return x.id === id; }) || {};
+      return (u.first_name || '?');
+    });
+    var withLine    = (taskAssignees(task).length > 1 && groupKey)
+      ? '<div style="color:rgba(139,92,246,0.9);font-size:11px;margin-top:2px;">👥 Shared with ' + escHtml(others.join(', ')) + '</div>' : '';
 
     var editDel = isPriv
       ? '<button onclick="openTaskModal(\'' + task.id + '\')" title="Edit" style="background:none;border:none;color:rgba(255,255,255,0.4);font-size:14px;cursor:pointer;padding:2px 5px;">✏️</button>' +
@@ -10442,7 +10465,7 @@ function renderTasks() {
       // Main grid row
       '<div style="display:grid;grid-template-columns:1fr 100px 110px 110px 90px;gap:0;align-items:center;padding:10px 12px 10px 16px;' + (hasDesc ? 'cursor:pointer;' : '') + '" ' + (hasDesc ? 'onclick="toggleTaskRow(\'' + rowId + '\')"' : '') + '>' +
         '<div style="min-width:0;">' +
-          '<div style="font-weight:600;color:#fff;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(task.title) + expandToggle + '</div>' +
+          '<div style="font-weight:600;color:#fff;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(task.title) + expandToggle + '</div>' + withLine +
           (hasDesc ? '<div class="task-desc-preview" style="color:rgba(255,255,255,0.4);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(task.description) + '</div>' : '') +
         '</div>' +
         '<div style="text-align:center;" onclick="event.stopPropagation()"><span style="background:' + priColor + ';color:#fff;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;">' + escHtml(task.priority) + '</span></div>' +
@@ -10467,7 +10490,7 @@ function renderTasks() {
     var collapsed = false;
     var sectionId = 'tg-' + groupId;
 
-    var rowsHtml = tasks.map(function(t){ return taskRow(t, color); }).join('');
+    var rowsHtml = tasks.map(function(t){ return taskRow(t, color, groupId); }).join('');
     var countBadge = '<span style="background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.7);font-size:11px;padding:2px 8px;border-radius:20px;margin-left:8px;">' + tasks.length + '</span>';
 
     var section = document.createElement('div');
@@ -10508,7 +10531,7 @@ function renderTasks() {
       '</div>' +
       '<div id="tg-parking">' +
         colHeader() +
-        parking.map(function(t){ return taskRow(t, 'rgba(255,255,255,0.2)'); }).join('') +
+        parking.map(function(t){ return taskRow(t, 'rgba(255,255,255,0.2)', ''); }).join('') +
       '</div>';
     listEl.appendChild(parkSection);
   }
@@ -10521,8 +10544,14 @@ async function updateTasksBadge() {
   // Count all incomplete tasks assigned to current user
   var res = await getSB().from('store_tasks')
     .select('id', { count: 'exact', head: true })
-    .eq('assigned_to', userId)
+    .or('assigned_to.eq.' + userId + ',assignees.cs.{' + userId + '}')
     .neq('status', 'Done');
+  if (res.error) {
+    res = await getSB().from('store_tasks')
+      .select('id', { count: 'exact', head: true })
+      .eq('assigned_to', userId)
+      .neq('status', 'Done');
+  }
   var count = res.count || 0;
   var label = count > 99 ? '99+' : (count > 0 ? String(count) : '');
 
@@ -10559,6 +10588,72 @@ async function updateTasksBadge() {
     moreBadge.textContent = label;
     moreBadge.style.display = (count > 0 && tasksInDropdown) ? 'inline-block' : 'none';
   }
+}
+
+/* ── Task alerts: desktop notification + in-app toast when a task is assigned to me ── */
+var _knownMyTaskIds = null;   // ids of tasks already assigned to me
+var _taskChannel = null;
+
+function refreshNotifyButton() {
+  var b = document.getElementById('tasks-notify-btn');
+  if (!b) return;
+  var perm = ('Notification' in window) ? Notification.permission : 'unsupported';
+  b.style.display = (perm === 'default') ? '' : 'none';
+}
+
+async function enableTaskNotifications() {
+  if (!('Notification' in window)) { alert('This browser does not support desktop notifications.'); return; }
+  var perm = await Notification.requestPermission();
+  refreshNotifyButton();
+  if (perm === 'granted') {
+    showToast('Desktop alerts are on', 'success');
+    try { new Notification('ShipDesk alerts are on', { body: 'You will see a pop-up here when a task is assigned to you.' }); } catch(e) {}
+  } else if (perm === 'denied') {
+    alert('Notifications are blocked for this site. Click the lock icon next to the web address, allow Notifications, then reload.');
+  }
+}
+
+function announceNewTask(task) {
+  var by = _taskUsers.find(function(u){ return u.id === task.assigned_by; }) || {};
+  var byName = ((by.first_name || '') + ' ' + (by.last_name || '')).trim();
+  var body = (task.priority ? task.priority + ' priority' : '') + (task.due_date ? ' · due ' + task.due_date : '') + (byName ? ' · from ' + byName : '');
+  showToast('New task: ' + task.title, 'info');
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      var n = new Notification('New task assigned to you', { body: task.title + (body ? '\n' + body : ''), tag: 'task-' + task.id, requireInteraction: false });
+      n.onclick = function() { window.focus(); try { showTab('tasks'); } catch(e) {} n.close(); };
+    } catch(e) { console.warn('Notification failed', e); }
+  }
+}
+
+async function startTaskAlerts() {
+  var myId = (_currentUser || {}).id;
+  if (!myId || _taskChannel) return;
+  refreshNotifyButton();
+  try {
+    // Remember which tasks are already mine, so only newly assigned ones trigger an alert
+    var res = await getSB().from('store_tasks').select('id,assigned_to,assignees').or('assigned_to.eq.' + myId + ',assignees.cs.{' + myId + '}');
+    if (res.error) res = await getSB().from('store_tasks').select('id,assigned_to').eq('assigned_to', myId);
+    _knownMyTaskIds = new Set((res.data || []).map(function(t){ return t.id; }));
+
+    _taskChannel = getSB().channel('store-tasks-live').on('postgres_changes',
+      { event: '*', schema: 'public', table: 'store_tasks' },
+      async function(payload) {
+        var t = payload.new || {};
+        if (payload.eventType === 'DELETE') { updateTasksBadge(); return; }
+        var mine = taskAssignees(t).indexOf(myId) !== -1;
+        if (mine && !_knownMyTaskIds.has(t.id)) {
+          _knownMyTaskIds.add(t.id);
+          if (t.assigned_by !== myId) announceNewTask(t);   // don't alert people about tasks they just created for themselves
+        } else if (!mine) {
+          _knownMyTaskIds.delete(t.id);
+        }
+        updateTasksBadge();
+        var tab = document.getElementById('tab-tasks');
+        if (tab && !tab.classList.contains('hidden')) loadTasks();
+      }
+    ).subscribe();
+  } catch(e) { console.warn('Task alerts could not start', e); }
 }
 
 function toggleTaskGroup(id) {
@@ -10600,15 +10695,16 @@ function openTaskModal(id) {
   if (!modal) return;
 
   // Populate assignee dropdown
-  var assigneeSelect = document.getElementById('task-assignee');
-  if (assigneeSelect) {
-    assigneeSelect.innerHTML = '<option value="">Unassigned</option>';
-    _taskUsers.forEach(function(u) {
-      var opt = document.createElement('option');
-      opt.value = u.id;
-      opt.textContent = (u.first_name || '') + ' ' + (u.last_name || '') + (u.store_id && STORES[u.store_id] ? ' (' + STORES[u.store_id].name + ')' : '');
-      assigneeSelect.appendChild(opt);
-    });
+  var assigneeList = document.getElementById('task-assignee-list');
+  if (assigneeList) {
+    assigneeList.innerHTML = _taskUsers.map(function(u) {
+      var label = (u.first_name || '') + ' ' + (u.last_name || '') + (u.store_id && STORES[u.store_id] ? ' (' + STORES[u.store_id].name + ')' : '');
+      return '<label style="display:flex;align-items:center;gap:8px;padding:6px 4px;cursor:pointer;color:#fff;font-size:14px;">' +
+        '<input type="checkbox" class="task-assignee-cb" value="' + u.id + '" style="width:16px;height:16px;"> ' + escHtml(label.trim()) + '</label>';
+    }).join('') || '<div style="color:rgba(255,255,255,0.4);font-size:13px;padding:6px;">No team members found.</div>';
+  }
+  function setAssigneeChecks(ids) {
+    document.querySelectorAll('.task-assignee-cb').forEach(function(cb){ cb.checked = ids.indexOf(cb.value) !== -1; });
   }
 
   var todayStr = new Date().toISOString().slice(0, 10);
@@ -10618,7 +10714,7 @@ function openTaskModal(id) {
     if (title) title.textContent = 'Edit Task';
     document.getElementById('task-title').value = task.title || '';
     document.getElementById('task-description').value = task.description || '';
-    document.getElementById('task-assignee').value = task.assigned_to || '';
+    setAssigneeChecks(taskAssignees(task));
     document.getElementById('task-priority').value = task.priority || 'Medium';
     document.getElementById('task-status').value = task.status || 'To Do';
     document.getElementById('task-due-date').value = task.due_date || todayStr;
@@ -10626,7 +10722,7 @@ function openTaskModal(id) {
     if (title) title.textContent = 'New Task';
     document.getElementById('task-title').value = '';
     document.getElementById('task-description').value = '';
-    document.getElementById('task-assignee').value = '';
+    setAssigneeChecks([]);
     document.getElementById('task-priority').value = 'Medium';
     document.getElementById('task-status').value = 'To Do';
     document.getElementById('task-due-date').value = todayStr;
@@ -10645,10 +10741,12 @@ async function saveTask() {
   var titleVal = (document.getElementById('task-title').value || '').trim();
   if (!titleVal) { alert('Please enter a task title.'); return; }
 
+  var pickedIds = Array.prototype.map.call(document.querySelectorAll('.task-assignee-cb:checked'), function(cb){ return cb.value; });
   var payload = {
     title:       titleVal,
     description: (document.getElementById('task-description').value || '').trim(),
-    assigned_to: document.getElementById('task-assignee').value || null,
+    assignees:   pickedIds,
+    assigned_to: pickedIds[0] || null,
     assigned_by: (_currentUser || {}).id || null,
     priority:    document.getElementById('task-priority').value || 'Medium',
     status:      document.getElementById('task-status').value || 'To Do',
@@ -10664,6 +10762,15 @@ async function saveTask() {
     error = res.error;
   }
 
+  if (error && /assignees/i.test(error.message || '')) {
+    // Multi-assign column not added yet: save with the first person only
+    var legacy = Object.assign({}, payload); delete legacy.assignees;
+    var r2 = _editingTaskId
+      ? await getSB().from('store_tasks').update(legacy).eq('id', _editingTaskId)
+      : await getSB().from('store_tasks').insert(legacy);
+    error = r2.error;
+    if (!error && pickedIds.length > 1) alert('Saved, but only the first person was assigned. The multi-assign database update has not been run yet.');
+  }
   if (error) { alert('Error saving task: ' + error.message); return; }
   closeTaskModal();
   await loadTasks();
