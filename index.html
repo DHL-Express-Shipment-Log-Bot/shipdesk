@@ -2179,6 +2179,12 @@ function updateLogStoreLabel() {
 // ── Customers Tab ─────────────────────────────────────────────────────────────
 var _customersStoreId = null;
 var _customersFilter = 'all';
+var SERVICE_LABEL_COLORS = {
+  'Shipping Quote':'#475569', 'Drop-off':'#a16207', 'Phone Call':'#7e22ce', 'SpeedX':'#2d6a4f',
+  'Mailbox':'#0369a1', 'Printing':'#be185d', 'Shredding':'#c2410c', 'Notary':'#4338ca',
+  'Freight':'#1e293b', 'Other':'#6b7280'
+};
+function serviceLabelColor(type) { return SERVICE_LABEL_COLORS[type || 'Shipping Quote'] || '#475569'; }
 var _customerFormOutcome = null;
 var _customerFormReview = null;
 var _customerFormPerks = null;
@@ -2728,8 +2734,8 @@ function renderCustomersList(data) {
         var isPhoneCall = r.service_type === 'Phone Call';
         var isSpeedX   = r.service_type === 'SpeedX';
         var isNoInfo = r.no_contact_info === true;
-        var rowBg  = isNoInfo ? '#f5f3ff' : r.converted ? '#eff6ff' : isDropoff ? '#fefce8' : isSpeedX ? '#f0fdf4' : isPhoneCall && r.did_ship ? '#f0fdf4' : isPhoneCall ? '#fdf4ff' : r.did_ship ? '#f0fdf4' : r.followup_done ? '#fef3c7' : '#fff5f5';
-        var leftBar = isNoInfo ? '#7c3aed' : r.converted ? '#1d4ed8' : isDropoff ? '#ca8a04' : isSpeedX ? '#2d6a4f' : isPhoneCall && r.did_ship ? '#16a34a' : isPhoneCall ? '#9333ea' : r.did_ship ? '#16a34a' : r.followup_done ? '#d97706' : '#dc2626';
+        var rowBg  = isNoInfo ? '#f5f3ff' : r.converted ? '#eff6ff' : isDropoff ? '#fefce8' : isSpeedX ? '#f0fdf4' : isPhoneCall && r.did_ship ? '#ccfbf1' : isPhoneCall ? '#fdf4ff' : r.did_ship ? '#ccfbf1' : r.followup_done ? '#fef3c7' : '#fff5f5';
+        var leftBar = isNoInfo ? '#7c3aed' : r.converted ? '#1d4ed8' : isDropoff ? '#ca8a04' : isSpeedX ? '#2d6a4f' : isPhoneCall && r.did_ship ? '#0f766e' : isPhoneCall ? '#9333ea' : r.did_ship ? '#0f766e' : r.followup_done ? '#d97706' : '#dc2626';
         var statusLabel = isNoInfo ? '👤 No Info' : r.converted ? '🔵 Converted' : isDropoff ? '🟡 Drop-off' : isPhoneCall && r.did_ship ? '📞 Shipped (Call)' : isPhoneCall && r.followup_done ? '📞 Followed Up' : isPhoneCall ? '📞 Needs Follow-up' : r.did_ship ? '✅ Shipped' : r.followup_done ? '🟡 Followed Up' : '🔴 Needs Follow-up';
         // Associate initials + logged-at time
         var initials = r.logged_by ? (editorMap[r.logged_by] || '??') : null;
@@ -2749,7 +2755,7 @@ function renderCustomersList(data) {
             '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">' +
               '<span style="font-weight:700;font-size:14px;color:#1a1a1a;">' + (r.first_name || r.last_name ? (r.first_name||'') + ' ' + (r.last_name||'') : '<span style="color:#9ca3af;font-style:italic;font-weight:400;">No name on file</span>') + '</span>' +
               visitBadge +
-              '<span style="font-size:11px;background:' + (isSpeedX ? '#2d6a4f' : '#f0f0f0') + ';padding:2px 8px;border-radius:4px;color:' + (isSpeedX ? '#fff' : '#555') + ';font-weight:' + (isSpeedX ? '700' : 'normal') + ';">' + (r.service_type||'Shipping Quote') + (r.service_other ? ': '+r.service_other : '') + '</span>' +
+              '<span style="font-size:11px;background:' + serviceLabelColor(r.service_type) + ';padding:2px 8px;border-radius:4px;color:#fff;font-weight:700;">' + (r.service_type||'Shipping Quote') + (r.service_other ? ': '+r.service_other : '') + '</span>' +
               '<span style="font-size:11px;font-weight:600;">' + statusLabel + '</span>' +
               byLine +
             '</div>' +
@@ -3192,7 +3198,7 @@ function openCustomerHistory(encodedKey) {
 
   var timelineHtml = visits.slice().reverse().map(function(v) {
     var isDropoff  = v.service_type === 'Drop-off' && v.did_ship;
-    var leftBar = v.no_contact_info ? '#7c3aed' : v.converted ? '#1d4ed8' : v.did_ship ? '#16a34a' : v.followup_done ? '#d97706' : '#dc2626';
+    var leftBar = v.no_contact_info ? '#7c3aed' : v.converted ? '#1d4ed8' : v.did_ship ? '#0f766e' : v.followup_done ? '#d97706' : '#dc2626';
     var statusLabel = v.no_contact_info ? '👤 No Info' : v.converted ? '🔵 Converted' : isDropoff ? '🟡 Drop-off' : v.did_ship ? '✅ Shipped' : v.followup_done ? '🟡 Followed Up' : '🔴 Walk-out';
     var storeName = (STORES[v.store_id] || {}).location || v.store_id;
     var dateStr = new Date(v.log_date+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'});
