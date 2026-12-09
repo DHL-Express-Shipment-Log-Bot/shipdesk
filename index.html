@@ -216,6 +216,7 @@ tr:hover td { background: #fafaf8; }
 .tpill-priority[data-val="Medium"].active { background:#f5c518 !important; border-color:#f5c518 !important; color:#1a1d2e !important; }
 .tpill-priority[data-val="Low"].active    { background:#6b7280 !important; border-color:#6b7280 !important; color:#fff !important; }
 /* My Tasks active */
+#task-repeat-days .rd { display:inline-flex;align-items:center;gap:5px;background:#13161f;border:1px solid rgba(255,255,255,0.15);border-radius:20px;padding:5px 11px;font-size:12px;color:#fff;cursor:pointer; }
 #tasks-my-tasks-btn.active { background:#8b5cf6 !important; border-color:#8b5cf6 !important; color:#fff !important; }
 
 #tab-reconcile .page-sub,
@@ -985,6 +986,28 @@ tr:hover td { background: #fafaf8; }
         <div>
           <label style="display:block;color:rgba(255,255,255,0.6);font-size:12px;margin-bottom:4px;">Due Date</label>
           <input id="task-due-date" type="date" style="width:100%;background:#13161f;color:#fff;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:9px 12px;font-size:14px;box-sizing:border-box;color-scheme:dark;">
+        </div>
+        <div style="background:rgba(255,202,5,0.06);border:1px solid rgba(255,202,5,0.25);border-radius:10px;padding:12px;">
+          <div style="color:#ffca05;font-size:12px;font-weight:700;margin-bottom:8px;">⏰ TIMED REMINDER <span style="color:rgba(255,255,255,0.4);font-weight:400;">(optional)</span></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div>
+              <label style="display:block;color:rgba(255,255,255,0.6);font-size:12px;margin-bottom:4px;">Pop up at</label>
+              <input id="task-remind-time" type="time" style="width:100%;background:#13161f;color:#fff;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:9px 12px;font-size:14px;box-sizing:border-box;color-scheme:dark;">
+            </div>
+            <div>
+              <label style="display:block;color:rgba(255,255,255,0.6);font-size:12px;margin-bottom:4px;">Repeat</label>
+              <select id="task-repeat" onchange="updateRepeatUI()" style="width:100%;background:#13161f;color:#fff;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:9px 12px;font-size:14px;box-sizing:border-box;">
+                <option value="none">Just once (on the due date)</option>
+                <option value="daily">Every day</option>
+                <option value="weekdays">Weekdays (Mon–Fri)</option>
+                <option value="custom">Pick days…</option>
+              </select>
+            </div>
+          </div>
+          <div id="task-repeat-days" style="display:none;gap:6px;margin-top:10px;flex-wrap:wrap;">
+            <label class="rd"><input type="checkbox" value="1"> Mon</label><label class="rd"><input type="checkbox" value="2"> Tue</label><label class="rd"><input type="checkbox" value="3"> Wed</label><label class="rd"><input type="checkbox" value="4"> Thu</label><label class="rd"><input type="checkbox" value="5"> Fri</label><label class="rd"><input type="checkbox" value="6"> Sat</label><label class="rd"><input type="checkbox" value="0"> Sun</label>
+          </div>
+          <div style="color:rgba(255,255,255,0.4);font-size:11px;margin-top:8px;line-height:1.4;">The pop-up uses each person's store time zone and shows the task description, so put the checklist steps there. It appears while ShipDesk is open on their computer. Repeating tasks stay on the list and never move to Done.</div>
         </div>
       </div>
       <div style="display:flex;gap:10px;margin-top:1.5rem;justify-content:flex-end;">
@@ -10414,8 +10437,9 @@ function renderTasks() {
   var groups = {};   // userId → { user, tasks[] }
   var parking = [];  // unassigned
 
-  var doneTasks = filtered.filter(function(t){ return t.status === 'Done'; });
-  var activeTasks = filtered.filter(function(t){ return t.status !== 'Done'; });
+  var isRep = function(t){ return !!(t.repeat_days && t.repeat_days.length); };
+  var doneTasks = filtered.filter(function(t){ return t.status === 'Done' && !isRep(t); });
+  var activeTasks = filtered.filter(function(t){ return t.status !== 'Done' || isRep(t); });
   activeTasks.forEach(function(t) {
     var people = taskAssignees(t).slice();
     if (!people.length) {
@@ -10445,8 +10469,9 @@ function renderTasks() {
     var priColor    = TASK_PRIORITY_COLORS[task.priority] || '#6b7280';
     var statusColor = TASK_STATUS_COLORS[task.status]     || 'rgba(255,255,255,0.15)';
     var dueDate     = task.due_date ? new Date(task.due_date + 'T00:00:00') : null;
-    var isOverdue   = dueDate && dueDate < today && task.status !== 'Done';
-    var dueDateStr  = dueDate ? dueDate.toLocaleDateString('en-US', { month:'short', day:'numeric' }) : '—';
+    var isRecurring = !!(task.repeat_days && task.repeat_days.length);
+    var isOverdue   = !isRecurring && dueDate && dueDate < today && task.status !== 'Done';
+    var dueDateStr  = isRecurring ? '🔁' : (dueDate ? dueDate.toLocaleDateString('en-US', { month:'short', day:'numeric' }) : '—');
     var hasDesc     = !!(task.description && task.description.trim());
     var rowId       = 'taskrow-' + task.id + (groupKey ? '-' + groupKey : '');
     var others      = taskAssignees(task).filter(function(id){ return id !== groupKey; }).map(function(id){
@@ -10458,6 +10483,16 @@ function renderTasks() {
     if (groupKey === 'done') {
       var who = taskAssignees(task).map(function(id){ var u = _taskUsers.find(function(x){ return x.id === id; }) || {}; return ((u.first_name || '?') + ' ' + (u.last_name || '')).trim(); });
       withLine = '<div style="color:rgba(255,255,255,0.45);font-size:11px;margin-top:2px;">' + (who.length ? '👤 ' + escHtml(who.join(', ')) : 'Unassigned') + '</div>';
+    }
+
+    var remindLine = '';
+    if (task.remind_time) {
+      var hh = parseInt(String(task.remind_time).slice(0,2), 10), mm = String(task.remind_time).slice(3,5);
+      var tStr = ((hh % 12) || 12) + ':' + mm + (hh >= 12 ? ' PM' : ' AM');
+      var dn = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+      var rk = isRecurring ? task.repeat_days.slice().sort().join(',') : '';
+      var repTxt = !isRecurring ? 'once' : rk === '0,1,2,3,4,5,6' ? 'every day' : rk === '1,2,3,4,5' ? 'weekdays' : task.repeat_days.slice().sort(function(a,b){ return ((a+6)%7)-((b+6)%7); }).map(function(d){ return dn[d]; }).join(', ');
+      remindLine = '<div style="color:#ffca05;font-size:11px;margin-top:2px;">⏰ ' + tStr + ' · ' + repTxt + '</div>';
     }
 
     var editDel = isPriv
@@ -10473,14 +10508,14 @@ function renderTasks() {
       // Main grid row
       '<div style="display:grid;grid-template-columns:1fr 100px 110px 110px 90px;gap:0;align-items:center;padding:10px 12px 10px 16px;' + (hasDesc ? 'cursor:pointer;' : '') + '" ' + (hasDesc ? 'onclick="toggleTaskRow(\'' + rowId + '\')"' : '') + '>' +
         '<div style="min-width:0;">' +
-          '<div style="font-weight:600;color:#fff;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(task.title) + expandToggle + '</div>' + withLine +
+          '<div style="font-weight:600;color:#fff;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(task.title) + expandToggle + '</div>' + remindLine + withLine +
           (hasDesc ? '<div class="task-desc-preview" style="color:rgba(255,255,255,0.4);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(task.description) + '</div>' : '') +
         '</div>' +
         '<div style="text-align:center;" onclick="event.stopPropagation()"><span style="background:' + priColor + ';color:#fff;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;">' + escHtml(task.priority) + '</span></div>' +
-        '<div style="text-align:center;" onclick="event.stopPropagation()">' +
+        '<div style="text-align:center;" onclick="event.stopPropagation()">' + (isRecurring ? '<span style="font-size:11px;color:rgba(255,255,255,0.55);">🔁 Repeats</span>' :
           '<select onchange="quickUpdateTaskStatus(\'' + task.id + '\', this.value)" style="background:' + statusColor + ';color:#fff;border:none;border-radius:20px;padding:3px 8px;font-size:11px;font-weight:600;cursor:pointer;text-align:center;">' +
             ['To Do','In Progress','Done'].map(function(s){ return '<option value="' + s + '"' + (s === task.status ? ' selected' : '') + '>' + s + '</option>'; }).join('') +
-          '</select>' +
+          '</select>') +
         '</div>' +
         '<div style="text-align:center;font-size:12px;color:' + (isOverdue ? '#ef4444' : 'rgba(255,255,255,0.5)') + ';font-weight:' + (isOverdue ? '700' : 'normal') + ';">' + dueDateStr + (isOverdue ? ' ⚠️' : '') + '</div>' +
         '<div style="text-align:center;" onclick="event.stopPropagation()">' + editDel + '</div>' +
@@ -10573,6 +10608,7 @@ async function updateTasksBadge() {
   var res = await getSB().from('store_tasks')
     .select('id', { count: 'exact', head: true })
     .or('assigned_to.eq.' + userId + ',assignees.cs.{' + userId + '}')
+    .eq('repeat_days', '{}')
     .neq('status', 'Done');
   if (res.error) {
     res = await getSB().from('store_tasks')
@@ -10623,7 +10659,60 @@ var _knownMyTaskIds = null;   // ids of tasks already assigned to me
 var _taskChannel = null;
 var _taskPoll = null;
 
+/* ── Timed reminders: pop up at the set time (store time zone) ── */
+function nowInZone(tz) {
+  var opts = { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false, weekday:'short' };
+  var f;
+  try { f = new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: tz }, opts)); }
+  catch(e) { f = new Intl.DateTimeFormat('en-US', opts); }
+  var o = {};
+  f.formatToParts(new Date()).forEach(function(p){ o[p.type] = p.value; });
+  var dayIdx = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(o.weekday);
+  return { date: o.year + '-' + o.month + '-' + o.day, minutes: (parseInt(o.hour, 10) % 24) * 60 + parseInt(o.minute, 10), day: dayIdx };
+}
+
+var REMINDER_GRACE_MIN = 90;   // still pop up if ShipDesk is opened up to 90 min late
+
+async function checkReminders() {
+  var myId = (_currentUser || {}).id;
+  if (!myId) return;
+  var res = await getSB().from('store_tasks')
+    .select('id,title,description,priority,due_date,status,remind_time,repeat_days,assigned_by,assigned_to,assignees')
+    .not('remind_time', 'is', null)
+    .or('assigned_to.eq.' + myId + ',assignees.cs.{' + myId + '}');
+  if (res.error) return;   // reminder columns not added yet
+  var storeId = (_currentProfile || {}).store_id;
+  var tz = (STORES[storeId] && STORES[storeId].timezone) || 'America/Denver';
+  var now = nowInZone(tz);
+  (res.data || []).forEach(function(t) {
+    var days = t.repeat_days || [];
+    var recurring = days.length > 0;
+    if (!recurring && t.status === 'Done') return;
+    if (recurring ? days.indexOf(now.day) === -1 : t.due_date !== now.date) return;
+    var rm = String(t.remind_time).split(':');
+    var due = parseInt(rm[0], 10) * 60 + parseInt(rm[1], 10);
+    if (now.minutes < due || now.minutes - due > REMINDER_GRACE_MIN) return;
+    var key = 'shipdesk_reminder_' + t.id + '_' + now.date;
+    try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch(e) {}
+    announceReminder(t);
+  });
+}
+
+function announceReminder(task) {
+  var detail = (task.description || '').trim();
+  if (detail.length > 220) detail = detail.slice(0, 217) + '…';
+  playTaskTone();
+  showTaskBanner(task, '', detail, '⏰ Reminder');
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      var n = new Notification('⏰ ' + task.title, { body: detail || 'Time to do this task.', tag: 'reminder-' + task.id, requireInteraction: true });
+      n.onclick = function() { window.focus(); try { showTab('tasks'); } catch(e) {} n.close(); };
+    } catch(e) {}
+  }
+}
+
 async function pollForNewTasks() {
+  checkReminders();
   var myId = (_currentUser || {}).id;
   if (!myId || !_knownMyTaskIds) return;
   var res = await getSB().from('store_tasks').select('id,title,priority,due_date,assigned_by,assigned_to,assignees,status')
@@ -10684,7 +10773,7 @@ function playTaskTone() {
 }
 
 // Sticky in-app alert: stays until the person clicks X
-function showTaskBanner(task, byName, detail) {
+function showTaskBanner(task, byName, detail, heading) {
   var wrap = document.getElementById('task-alert-stack');
   if (!wrap) {
     wrap = document.createElement('div');
@@ -10696,7 +10785,7 @@ function showTaskBanner(task, byName, detail) {
   card.style.cssText = 'background:#1e1e1e;border:1.5px solid #ffca05;border-left:5px solid #ffca05;border-radius:10px;padding:12px 14px;box-shadow:0 6px 28px rgba(0,0,0,0.55);color:#fff;font-family:inherit;display:flex;gap:10px;align-items:flex-start;cursor:pointer;';
   card.innerHTML =
     '<div style="flex:1;min-width:0;">' +
-      '<div style="font-size:11px;font-weight:700;color:#ffca05;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:3px;">New task assigned to you</div>' +
+      '<div style="font-size:11px;font-weight:700;color:#ffca05;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:3px;">' + escHtml(heading || 'New task assigned to you') + '</div>' +
       '<div style="font-size:14px;font-weight:700;word-break:break-word;">' + escHtml(task.title || '') + '</div>' +
       (detail ? '<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-top:3px;">' + escHtml(detail) + '</div>' : '') +
     '</div>' +
@@ -10732,6 +10821,7 @@ async function startTaskAlerts() {
     console.log('[task alerts] watching', _knownMyTaskIds.size, 'existing tasks');
     // Backup: every 30s, look for tasks assigned to me that we haven't announced yet
     _taskPoll = setInterval(pollForNewTasks, 30000);
+    setTimeout(checkReminders, 2500);
 
     _taskChannel = getSB().channel('store-tasks-live').on('postgres_changes',
       { event: '*', schema: 'public', table: 'store_tasks' },
@@ -10814,6 +10904,7 @@ function openTaskModal(id) {
     document.getElementById('task-title').value = task.title || '';
     document.getElementById('task-description').value = task.description || '';
     setAssigneeChecks(taskAssignees(task));
+    setReminderFields(task);
     document.getElementById('task-priority').value = task.priority || 'Medium';
     document.getElementById('task-status').value = task.status || 'To Do';
     document.getElementById('task-due-date').value = task.due_date || todayStr;
@@ -10822,12 +10913,38 @@ function openTaskModal(id) {
     document.getElementById('task-title').value = '';
     document.getElementById('task-description').value = '';
     setAssigneeChecks([]);
+    setReminderFields(null);
     document.getElementById('task-priority').value = 'Medium';
     document.getElementById('task-status').value = 'To Do';
     document.getElementById('task-due-date').value = todayStr;
   }
 
   modal.style.display = 'block';
+}
+
+function setReminderFields(task) {
+  var rt = document.getElementById('task-remind-time');
+  var sel = document.getElementById('task-repeat');
+  var days = (task && task.repeat_days) ? task.repeat_days.slice().sort() : [];
+  if (rt) rt.value = (task && task.remind_time) ? String(task.remind_time).slice(0, 5) : '';
+  var key = days.join(',');
+  if (sel) sel.value = !days.length ? 'none' : key === '0,1,2,3,4,5,6' ? 'daily' : key === '1,2,3,4,5' ? 'weekdays' : 'custom';
+  document.querySelectorAll('#task-repeat-days input').forEach(function(cb){ cb.checked = days.indexOf(parseInt(cb.value, 10)) !== -1; });
+  updateRepeatUI();
+}
+
+function updateRepeatUI() {
+  var sel = document.getElementById('task-repeat');
+  var box = document.getElementById('task-repeat-days');
+  if (box && sel) box.style.display = sel.value === 'custom' ? 'flex' : 'none';
+}
+
+function readRepeatDays() {
+  var v = (document.getElementById('task-repeat') || {}).value;
+  if (v === 'daily') return [0,1,2,3,4,5,6];
+  if (v === 'weekdays') return [1,2,3,4,5];
+  if (v === 'custom') return Array.prototype.map.call(document.querySelectorAll('#task-repeat-days input:checked'), function(cb){ return parseInt(cb.value, 10); });
+  return [];
 }
 
 function closeTaskModal() {
@@ -10841,8 +10958,14 @@ async function saveTask() {
   if (!titleVal) { alert('Please enter a task title.'); return; }
 
   var pickedIds = Array.prototype.map.call(document.querySelectorAll('.task-assignee-cb:checked'), function(cb){ return cb.value; });
+  var remindTime = (document.getElementById('task-remind-time').value || '') || null;
+  var repeatDays = readRepeatDays();
+  if (repeatDays.length && !remindTime) { alert('Pick a time for the repeating reminder.'); return; }
+  if ((document.getElementById('task-repeat') || {}).value === 'custom' && !repeatDays.length) { alert('Pick at least one day to repeat on.'); return; }
   var payload = {
     title:       titleVal,
+    remind_time: remindTime,
+    repeat_days: repeatDays,
     description: (document.getElementById('task-description').value || '').trim(),
     assignees:   pickedIds,
     assigned_to: pickedIds[0] || null,
@@ -10861,15 +10984,19 @@ async function saveTask() {
     error = res.error;
   }
 
-  if (error && /assignees/i.test(error.message || '')) {
-    // Multi-assign column not added yet: save with the first person only
-    var legacy = Object.assign({}, payload); delete legacy.assignees;
+  // If a newer database column has not been added yet, save without it
+  var dropped = [];
+  for (var tries = 0; error && tries < 3; tries++) {
+    var msg = String(error.message || '');
+    var bad = ['assignees', 'remind_time', 'repeat_days'].filter(function(k){ return msg.indexOf(k) !== -1 && k in payload; });
+    if (!bad.length) break;
+    bad.forEach(function(k){ delete payload[k]; dropped.push(k); });
     var r2 = _editingTaskId
-      ? await getSB().from('store_tasks').update(legacy).eq('id', _editingTaskId)
-      : await getSB().from('store_tasks').insert(legacy);
+      ? await getSB().from('store_tasks').update(payload).eq('id', _editingTaskId)
+      : await getSB().from('store_tasks').insert(payload);
     error = r2.error;
-    if (!error && pickedIds.length > 1) alert('Saved, but only the first person was assigned. The multi-assign database update has not been run yet.');
   }
+  if (!error && dropped.length) alert('Saved, but these parts were not stored because the database update has not been run yet: ' + dropped.join(', ') + '.');
   if (error) { alert('Error saving task: ' + error.message); return; }
   closeTaskModal();
   await loadTasks();
