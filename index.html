@@ -10298,6 +10298,7 @@ function taskAssignees(t) {
 }
 var _editingTaskId = null;
 var _myTasksOnly = false;
+var _doneOpen = false;
 var _taskFilterStatus   = 'all';
 var _taskFilterPriority = 'all';
 
@@ -10413,7 +10414,9 @@ function renderTasks() {
   var groups = {};   // userId → { user, tasks[] }
   var parking = [];  // unassigned
 
-  filtered.forEach(function(t) {
+  var doneTasks = filtered.filter(function(t){ return t.status === 'Done'; });
+  var activeTasks = filtered.filter(function(t){ return t.status !== 'Done'; });
+  activeTasks.forEach(function(t) {
     var people = taskAssignees(t).slice();
     if (!people.length) {
       parking.push(t);
@@ -10450,8 +10453,12 @@ function renderTasks() {
       var u = _taskUsers.find(function(x){ return x.id === id; }) || {};
       return (u.first_name || '?');
     });
-    var withLine    = (isPriv && taskAssignees(task).length > 1 && groupKey)
+    var withLine    = (isPriv && taskAssignees(task).length > 1 && groupKey && groupKey !== 'done')
       ? '<div style="color:rgba(139,92,246,0.9);font-size:11px;margin-top:2px;">👥 Shared with ' + escHtml(others.join(', ')) + '</div>' : '';
+    if (groupKey === 'done') {
+      var who = taskAssignees(task).map(function(id){ var u = _taskUsers.find(function(x){ return x.id === id; }) || {}; return ((u.first_name || '?') + ' ' + (u.last_name || '')).trim(); });
+      withLine = '<div style="color:rgba(255,255,255,0.45);font-size:11px;margin-top:2px;">' + (who.length ? '👤 ' + escHtml(who.join(', ')) : 'Unassigned') + '</div>';
+    }
 
     var editDel = isPriv
       ? '<button onclick="openTaskModal(\'' + task.id + '\')" title="Edit" style="background:none;border:none;color:rgba(255,255,255,0.4);font-size:14px;cursor:pointer;padding:2px 5px;">✏️</button>' +
@@ -10535,6 +10542,26 @@ function renderTasks() {
         parking.map(function(t){ return taskRow(t, 'rgba(255,255,255,0.2)', ''); }).join('') +
       '</div>';
     listEl.appendChild(parkSection);
+  }
+
+  // ── Done (collapsed so finished tasks don't clutter the screen) ─
+  if (doneTasks.length > 0) {
+    var doneOpen = _doneOpen || _taskFilterStatus === 'Done';
+    var doneSorted = doneTasks.slice().sort(function(a, b){ return String(b.due_date || '').localeCompare(String(a.due_date || '')); });
+    var doneSection = document.createElement('div');
+    doneSection.style.cssText = 'background:#1e2330;border:1px solid rgba(34,197,94,0.25);border-radius:12px;overflow:hidden;';
+    doneSection.innerHTML =
+      '<div onclick="toggleTaskGroup(\'tg-done\')" style="display:flex;align-items:center;gap:10px;padding:12px 16px;cursor:pointer;background:rgba(34,197,94,0.06);' + (doneOpen ? 'border-bottom:1px solid rgba(255,255,255,0.08);' : '') + '">' +
+        '<div style="width:30px;height:30px;border-radius:50%;background:rgba(34,197,94,0.2);display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;">✅</div>' +
+        '<span style="font-weight:700;font-size:15px;color:rgba(255,255,255,0.75);">Done</span>' +
+        '<span style="background:rgba(34,197,94,0.18);color:#86efac;font-size:11px;padding:2px 8px;border-radius:20px;margin-left:8px;">' + doneTasks.length + '</span>' +
+        '<span id="tg-done-chevron" style="margin-left:auto;color:rgba(255,255,255,0.4);font-size:14px;">' + (doneOpen ? '▾' : '▸') + '</span>' +
+      '</div>' +
+      '<div id="tg-done" style="' + (doneOpen ? '' : 'display:none;') + '">' +
+        colHeader() +
+        doneSorted.map(function(t){ return taskRow(t, '#22c55e', 'done'); }).join('') +
+      '</div>';
+    listEl.appendChild(doneSection);
   }
 }
 
@@ -10734,6 +10761,7 @@ function toggleTaskGroup(id) {
   var hidden = el.style.display === 'none';
   el.style.display  = hidden ? '' : 'none';
   if (chv) chv.textContent = hidden ? '▾' : '▸';
+  if (id === 'tg-done') _doneOpen = hidden;
 }
 
 function toggleTaskRow(rowId) {
