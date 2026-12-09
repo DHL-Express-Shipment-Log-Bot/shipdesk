@@ -2006,7 +2006,7 @@ function checkAutoLogout() {
   if (totalMins >= logoutMins) {
     // Time to log out
     hideAutoLogoutWarning();
-    try { if (_taskChannel) { getSB().removeChannel(_taskChannel); } } catch(e) {} _taskChannel = null; _knownMyTaskIds = null; 
+    try { if (_taskChannel) { getSB().removeChannel(_taskChannel); } } catch(e) {} _taskChannel = null; if (_taskPoll) { clearInterval(_taskPoll); _taskPoll = null; } _knownMyTaskIds = null; 
     getSB().auth.signOut().then(function() {
       showLoginScreen();
       // Show a message on the login screen
@@ -2122,7 +2122,7 @@ async function doLogout() {
   document.getElementById('login-btn').textContent = 'Sign In';
   document.getElementById('login-btn').disabled = false;
   // Try Supabase signOut in background
-  try { if (_taskChannel) { getSB().removeChannel(_taskChannel); } } catch(e) {} _taskChannel = null; _knownMyTaskIds = null; 
+  try { if (_taskChannel) { getSB().removeChannel(_taskChannel); } } catch(e) {} _taskChannel = null; if (_taskPoll) { clearInterval(_taskPoll); _taskPoll = null; } _knownMyTaskIds = null; 
   try { getSB().auth.signOut(); } catch(e) {}
 }
 
@@ -10414,11 +10414,12 @@ function renderTasks() {
   var parking = [];  // unassigned
 
   filtered.forEach(function(t) {
-    var people = taskAssignees(t);
+    var people = taskAssignees(t).slice();
     if (!people.length) {
       parking.push(t);
     } else {
       // A shared task shows up under each person it is assigned to
+      if (!isPriv) people = [myId];   // associates just see their own tasks, once
       people.forEach(function(pid) {
         if (!groups[pid]) {
           var u = _taskUsers.find(function(x){ return x.id === pid; }) || {};
@@ -10449,7 +10450,7 @@ function renderTasks() {
       var u = _taskUsers.find(function(x){ return x.id === id; }) || {};
       return (u.first_name || '?');
     });
-    var withLine    = (taskAssignees(task).length > 1 && groupKey)
+    var withLine    = (isPriv && taskAssignees(task).length > 1 && groupKey)
       ? '<div style="color:rgba(139,92,246,0.9);font-size:11px;margin-top:2px;">👥 Shared with ' + escHtml(others.join(', ')) + '</div>' : '';
 
     var editDel = isPriv
@@ -10593,6 +10594,28 @@ async function updateTasksBadge() {
 /* ── Task alerts: desktop notification + in-app toast when a task is assigned to me ── */
 var _knownMyTaskIds = null;   // ids of tasks already assigned to me
 var _taskChannel = null;
+var _taskPoll = null;
+
+async function pollForNewTasks() {
+  var myId = (_currentUser || {}).id;
+  if (!myId || !_knownMyTaskIds) return;
+  var res = await getSB().from('store_tasks').select('id,title,priority,due_date,assigned_by,assigned_to,assignees,status')
+    .or('assigned_to.eq.' + myId + ',assignees.cs.{' + myId + '}');
+  if (res.error) return;
+  var fresh = false;
+  (res.data || []).forEach(function(t) {
+    if (!_knownMyTaskIds.has(t.id)) {
+      _knownMyTaskIds.add(t.id);
+      fresh = true;
+      if (t.assigned_by !== myId && t.status !== 'Done') announceNewTask(t);
+    }
+  });
+  if (fresh) {
+    updateTasksBadge();
+    var tab = document.getElementById('tab-tasks');
+    if (tab && !tab.classList.contains('hidden')) loadTasks();
+  }
+}
 
 function refreshNotifyButton() {
   var b = document.getElementById('tasks-notify-btn');
@@ -10635,10 +10658,14 @@ async function startTaskAlerts() {
     var res = await getSB().from('store_tasks').select('id,assigned_to,assignees').or('assigned_to.eq.' + myId + ',assignees.cs.{' + myId + '}');
     if (res.error) res = await getSB().from('store_tasks').select('id,assigned_to').eq('assigned_to', myId);
     _knownMyTaskIds = new Set((res.data || []).map(function(t){ return t.id; }));
+    console.log('[task alerts] watching', _knownMyTaskIds.size, 'existing tasks');
+    // Backup: every 30s, look for tasks assigned to me that we haven't announced yet
+    _taskPoll = setInterval(pollForNewTasks, 30000);
 
     _taskChannel = getSB().channel('store-tasks-live').on('postgres_changes',
       { event: '*', schema: 'public', table: 'store_tasks' },
       async function(payload) {
+        console.log('[task alerts] live event', payload.eventType);
         var t = payload.new || {};
         if (payload.eventType === 'DELETE') { updateTasksBadge(); return; }
         var mine = taskAssignees(t).indexOf(myId) !== -1;
@@ -10652,7 +10679,7 @@ async function startTaskAlerts() {
         var tab = document.getElementById('tab-tasks');
         if (tab && !tab.classList.contains('hidden')) loadTasks();
       }
-    ).subscribe();
+    ).subscribe(function(status) { console.log('[task alerts] live connection:', status); });
   } catch(e) { console.warn('Task alerts could not start', e); }
 }
 
