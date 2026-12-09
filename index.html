@@ -961,6 +961,10 @@ tr:hover td { background: #fafaf8; }
           <textarea id="task-description" rows="3" placeholder="Details, notes…" style="width:100%;background:#13161f;color:#fff;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:9px 12px;font-size:14px;box-sizing:border-box;resize:vertical;"></textarea>
         </div>
         <div>
+          <label style="display:block;color:rgba(255,255,255,0.6);font-size:12px;margin-bottom:4px;">Checklist steps <span style="color:rgba(255,255,255,0.35);">(optional, one step per line — they get tick boxes)</span></label>
+          <textarea id="task-checklist" rows="4" placeholder="Count the drawer&#10;Lock the back door&#10;Turn off the lights" style="width:100%;background:#13161f;color:#fff;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:9px 12px;font-size:14px;box-sizing:border-box;resize:vertical;"></textarea>
+        </div>
+        <div>
           <label style="display:block;color:rgba(255,255,255,0.6);font-size:12px;margin-bottom:4px;">Assign To <span style="color:rgba(255,255,255,0.35);">(pick one or more)</span></label>
           <div id="task-assignee-list" style="background:#13161f;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:6px 8px;max-height:170px;overflow-y:auto;"></div>
         </div>
@@ -10314,6 +10318,59 @@ async function deleteSop(id) {
 ══════════════════════════════════════════════ */
 var _tasksData = [];
 var _taskUsers = [];
+// ── Checklist progress (who ticked what, per day) ──
+var _checkProgress = {};      // taskId -> { items: { idx: {done, by, at} } }
+var _checkProgressDate = '';
+var _openTaskRows = {};       // rowId -> true, so rows stay open when the list redraws
+var _expandTaskId = null;     // open this task's row after the next draw (from a pop-up click)
+
+function myTz() {
+  var sid = (_currentProfile || {}).store_id;
+  return (STORES[sid] && STORES[sid].timezone) || 'America/Denver';
+}
+function runDateFor(task) {
+  var recurring = !!(task.repeat_days && task.repeat_days.length);
+  return recurring ? nowInZone(myTz()).date : (task.due_date || nowInZone(myTz()).date);
+}
+async function loadChecklistProgress() {
+  var withList = _tasksData.filter(function(t){ return t.checklist && t.checklist.length; });
+  _checkProgress = {};
+  _checkProgressDate = nowInZone(myTz()).date;
+  if (!withList.length) return;
+  var dates = {}; withList.forEach(function(t){ dates[runDateFor(t)] = true; });
+  var res = await getSB().from('task_checklist_progress').select('*')
+    .in('task_id', withList.map(function(t){ return t.id; }))
+    .in('run_date', Object.keys(dates));
+  if (res.error) return;   // table not created yet
+  (res.data || []).forEach(function(r) {
+    var t = withList.find(function(x){ return String(x.id) === String(r.task_id); });
+    if (!t || runDateFor(t) !== String(r.run_date).slice(0, 10)) return;
+    if (!_checkProgress[t.id]) _checkProgress[t.id] = { items: {} };
+    _checkProgress[t.id].items[r.item_index] = { done: !!r.done, by: r.done_by, at: r.done_at };
+  });
+}
+async function toggleChecklistItem(taskId, idx, checked) {
+  var task = _tasksData.find(function(t){ return String(t.id) === String(taskId); });
+  if (!task) return;
+  var me = (_currentUser || {}).id, nowIso = new Date().toISOString();
+  var rec = { task_id: task.id, run_date: runDateFor(task), item_index: idx,
+              item_text: (task.checklist || [])[idx] || '', done: !!checked,
+              done_by: checked ? me : null, done_at: checked ? nowIso : null };
+  var res = await getSB().from('task_checklist_progress').upsert(rec, { onConflict: 'task_id,run_date,item_index' });
+  if (res.error) { alert('Could not save that tick: ' + res.error.message); renderTasks(); return; }
+  if (!_checkProgress[task.id]) _checkProgress[task.id] = { items: {} };
+  _checkProgress[task.id].items[idx] = { done: !!checked, by: checked ? me : null, at: checked ? nowIso : null };
+  renderTasks();
+}
+async function refreshChecklistIfNewDay() {
+  if (!_tasksData.length) return;
+  if (_checkProgressDate && nowInZone(myTz()).date !== _checkProgressDate) {
+    await loadChecklistProgress();
+    var tab = document.getElementById('tab-tasks');
+    if (tab && !tab.classList.contains('hidden')) renderTasks();
+  }
+}
+
 // All people assigned to a task (supports old single-assignee rows too)
 function taskAssignees(t) {
   if (t && t.assignees && t.assignees.length) return t.assignees;
@@ -10389,6 +10446,7 @@ async function loadTasks() {
   _taskFilterStatus = 'all'; _taskFilterPriority = 'all'; _myTasksOnly = false;
 
   // Show Add Task button for owners/managers only
+  await loadChecklistProgress();
   var addBtn = document.getElementById('tasks-add-btn');
   if (addBtn) addBtn.style.display = (role === 'owner' || role === 'manager') ? '' : 'none';
 
@@ -10473,6 +10531,11 @@ function renderTasks() {
     var isOverdue   = !isRecurring && dueDate && dueDate < today && task.status !== 'Done';
     var dueDateStr  = isRecurring ? '🔁' : (dueDate ? dueDate.toLocaleDateString('en-US', { month:'short', day:'numeric' }) : '—');
     var hasDesc     = !!(task.description && task.description.trim());
+    var cItems      = task.checklist || [];
+    var hasCheck    = cItems.length > 0;
+    var hasExpand   = hasDesc || hasCheck;
+    var cProg       = (_checkProgress[task.id] || { items: {} }).items;
+    var cDone       = cItems.filter(function(_, i){ return cProg[i] && cProg[i].done; }).length;
     var rowId       = 'taskrow-' + task.id + (groupKey ? '-' + groupKey : '');
     var others      = taskAssignees(task).filter(function(id){ return id !== groupKey; }).map(function(id){
       var u = _taskUsers.find(function(x){ return x.id === id; }) || {};
@@ -10495,20 +10558,47 @@ function renderTasks() {
       remindLine = '<div style="color:#ffca05;font-size:11px;margin-top:2px;">⏰ ' + tStr + ' · ' + repTxt + '</div>';
     }
 
+    var checkLine = hasCheck
+      ? '<div style="color:' + (cDone === cItems.length ? '#4ade80' : 'rgba(255,255,255,0.55)') + ';font-size:11px;margin-top:2px;">☑ ' + cDone + '/' + cItems.length + ' steps' + (isRecurring ? ' today' : '') + (cDone === cItems.length ? ' ✓ complete' : '') + '</div>' : '';
+
+    var checkPanel = '';
+    if (hasCheck) {
+      var tzv = myTz();
+      checkPanel = '<div onclick="event.stopPropagation()" style="margin-top:' + (hasDesc ? '10' : '0') + 'px;background:rgba(255,255,255,0.04);border-radius:8px;padding:12px 14px;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">' +
+          '<span style="font-size:12px;font-weight:700;color:#ffca05;text-transform:uppercase;letter-spacing:0.05em;">Checklist' + (isRecurring ? ' · today' : '') + ' · ' + cDone + '/' + cItems.length + '</span>' +
+          (isPriv ? '<button onclick="showChecklistHistory(\'' + task.id + '\')" style="background:rgba(255,255,255,0.08);border:none;color:#fff;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;">📋 History</button>' : '') +
+        '</div>' +
+        '<div style="height:5px;background:rgba(255,255,255,0.1);border-radius:3px;margin-bottom:8px;overflow:hidden;"><div style="height:100%;width:' + Math.round(cDone / cItems.length * 100) + '%;background:#22c55e;"></div></div>' +
+        cItems.map(function(txt, i) {
+          var d = cProg[i] && cProg[i].done;
+          var who = '';
+          if (d && cProg[i].by) {
+            var u = _taskUsers.find(function(x){ return x.id === cProg[i].by; }) || {};
+            var tm = cProg[i].at ? new Date(cProg[i].at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tzv }) : '';
+            who = ' <span style="color:rgba(255,255,255,0.4);font-size:11px;">— ' + escHtml(u.first_name || '') + (tm ? ' ' + tm : '') + '</span>';
+          }
+          return '<label style="display:flex;align-items:flex-start;gap:10px;padding:7px 2px;cursor:pointer;font-size:14px;color:#fff;">' +
+            '<input type="checkbox" ' + (d ? 'checked ' : '') + 'onchange="toggleChecklistItem(\'' + task.id + '\',' + i + ',this.checked)" style="width:18px;height:18px;margin-top:1px;flex-shrink:0;">' +
+            '<span style="' + (d ? 'text-decoration:line-through;opacity:0.55;' : '') + '">' + escHtml(txt) + who + '</span></label>';
+        }).join('') +
+      '</div>';
+    }
+
     var editDel = isPriv
       ? '<button onclick="openTaskModal(\'' + task.id + '\')" title="Edit" style="background:none;border:none;color:rgba(255,255,255,0.4);font-size:14px;cursor:pointer;padding:2px 5px;">✏️</button>' +
         '<button onclick="deleteTask(\'' + task.id + '\')"   title="Delete" style="background:none;border:none;color:rgba(239,68,68,0.5);font-size:14px;cursor:pointer;padding:2px 5px;">🗑️</button>'
       : '';
 
-    var expandToggle = hasDesc
+    var expandToggle = hasExpand
       ? ' <span style="font-size:10px;color:rgba(255,255,255,0.3);margin-left:4px;vertical-align:middle;">▸ more</span>'
       : '';
 
     return '<div id="' + rowId + '" style="border-bottom:1px solid rgba(255,255,255,0.05);border-left:3px solid ' + priColor + ';transition:background 0.15s;" onmouseover="this.style.background=\'rgba(255,255,255,0.03)\'" onmouseout="this.style.background=\'none\'">' +
       // Main grid row
-      '<div style="display:grid;grid-template-columns:1fr 100px 110px 110px 90px;gap:0;align-items:center;padding:10px 12px 10px 16px;' + (hasDesc ? 'cursor:pointer;' : '') + '" ' + (hasDesc ? 'onclick="toggleTaskRow(\'' + rowId + '\')"' : '') + '>' +
+      '<div style="display:grid;grid-template-columns:1fr 100px 110px 110px 90px;gap:0;align-items:center;padding:10px 12px 10px 16px;' + (hasExpand ? 'cursor:pointer;' : '') + '" ' + (hasExpand ? 'onclick="toggleTaskRow(\'' + rowId + '\')"' : '') + '>' +
         '<div style="min-width:0;">' +
-          '<div style="font-weight:600;color:#fff;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(task.title) + expandToggle + '</div>' + remindLine + withLine +
+          '<div style="font-weight:600;color:#fff;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(task.title) + expandToggle + '</div>' + remindLine + checkLine + withLine +
           (hasDesc ? '<div class="task-desc-preview" style="color:rgba(255,255,255,0.4);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(task.description) + '</div>' : '') +
         '</div>' +
         '<div style="text-align:center;" onclick="event.stopPropagation()"><span style="background:' + priColor + ';color:#fff;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;">' + escHtml(task.priority) + '</span></div>' +
@@ -10521,8 +10611,9 @@ function renderTasks() {
         '<div style="text-align:center;" onclick="event.stopPropagation()">' + editDel + '</div>' +
       '</div>' +
       // Expanded description panel (hidden by default)
-      (hasDesc ? '<div class="task-desc-expanded" style="display:none;padding:0 16px 14px 19px;">' +
-        '<div style="background:rgba(255,255,255,0.04);border-radius:8px;padding:12px 14px;font-size:13px;color:rgba(255,255,255,0.75);line-height:1.6;white-space:pre-wrap;word-break:break-word;">' + escHtml(task.description) + '</div>' +
+      (hasExpand ? '<div class="task-desc-expanded" style="display:none;padding:0 16px 14px 19px;">' +
+        (hasDesc ? '<div style="background:rgba(255,255,255,0.04);border-radius:8px;padding:12px 14px;font-size:13px;color:rgba(255,255,255,0.75);line-height:1.6;white-space:pre-wrap;word-break:break-word;">' + escHtml(task.description) + '</div>' : '') +
+        checkPanel +
       '</div>' : '') +
     '</div>';
   }
@@ -10598,6 +10689,22 @@ function renderTasks() {
       '</div>';
     listEl.appendChild(doneSection);
   }
+
+  // Keep rows open across redraws; open the row a pop-up pointed at
+  if (_expandTaskId) {
+    var firstRow = listEl.querySelector('[id^="taskrow-' + _expandTaskId + '"]');
+    if (firstRow) _openTaskRows[firstRow.id] = true;
+    _expandTaskId = null;
+  }
+  Object.keys(_openTaskRows).forEach(function(rid) {
+    var row = document.getElementById(rid);
+    if (!row) return;
+    var ex = row.querySelector('.task-desc-expanded');
+    if (!ex) return;
+    ex.style.display = 'block';
+    var pv = row.querySelector('.task-desc-preview'); if (pv) pv.style.display = 'none';
+    var ind = row.querySelector('span[style*="▸"]'); if (ind) ind.textContent = '▾ less';
+  });
 }
 
 async function updateTasksBadge() {
@@ -10677,9 +10784,16 @@ async function checkReminders() {
   var myId = (_currentUser || {}).id;
   if (!myId) return;
   var res = await getSB().from('store_tasks')
-    .select('id,title,description,priority,due_date,status,remind_time,repeat_days,assigned_by,assigned_to,assignees')
+    .select('id,title,description,priority,due_date,status,remind_time,repeat_days,checklist,assigned_by,assigned_to,assignees')
     .not('remind_time', 'is', null)
     .or('assigned_to.eq.' + myId + ',assignees.cs.{' + myId + '}');
+  if (res.error) {
+    // checklist column may not exist yet: retry without it
+    res = await getSB().from('store_tasks')
+      .select('id,title,description,priority,due_date,status,remind_time,repeat_days,assigned_by,assigned_to,assignees')
+      .not('remind_time', 'is', null)
+      .or('assigned_to.eq.' + myId + ',assignees.cs.{' + myId + '}');
+  }
   if (res.error) return;   // reminder columns not added yet
   var storeId = (_currentProfile || {}).store_id;
   var tz = (STORES[storeId] && STORES[storeId].timezone) || 'America/Denver';
@@ -10700,19 +10814,21 @@ async function checkReminders() {
 
 function announceReminder(task) {
   var detail = (task.description || '').trim();
+  if (!detail && task.checklist && task.checklist.length) detail = 'Checklist: ' + task.checklist.length + ' steps. Click to open it.';
   if (detail.length > 220) detail = detail.slice(0, 217) + '…';
   playTaskTone();
   showTaskBanner(task, '', detail, '⏰ Reminder');
   if ('Notification' in window && Notification.permission === 'granted') {
     try {
       var n = new Notification('⏰ ' + task.title, { body: detail || 'Time to do this task.', tag: 'reminder-' + task.id, requireInteraction: true });
-      n.onclick = function() { window.focus(); try { showTab('tasks'); } catch(e) {} n.close(); };
+      n.onclick = function() { window.focus(); _expandTaskId = task.id; try { showTab('tasks'); } catch(e) {} n.close(); };
     } catch(e) {}
   }
 }
 
 async function pollForNewTasks() {
   checkReminders();
+  refreshChecklistIfNewDay();
   var myId = (_currentUser || {}).id;
   if (!myId || !_knownMyTaskIds) return;
   var res = await getSB().from('store_tasks').select('id,title,priority,due_date,assigned_by,assigned_to,assignees,status')
@@ -10790,7 +10906,7 @@ function showTaskBanner(task, byName, detail, heading) {
       (detail ? '<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-top:3px;">' + escHtml(detail) + '</div>' : '') +
     '</div>' +
     '<button title="Dismiss" style="background:none;border:none;color:rgba(255,255,255,0.6);font-size:20px;line-height:1;cursor:pointer;padding:0 2px;">&times;</button>';
-  card.onclick = function() { try { showTab('tasks'); } catch(e) {} card.remove(); };
+  card.onclick = function() { _expandTaskId = task.id; try { showTab('tasks'); } catch(e) {} card.remove(); };
   card.querySelector('button').onclick = function(ev) { ev.stopPropagation(); card.remove(); };
   wrap.appendChild(card);
 }
@@ -10840,8 +10956,68 @@ async function startTaskAlerts() {
         var tab = document.getElementById('tab-tasks');
         if (tab && !tab.classList.contains('hidden')) loadTasks();
       }
-    ).subscribe(function(status) { console.log('[task alerts] live connection:', status); });
+    ).on('postgres_changes', { event: '*', schema: 'public', table: 'task_checklist_progress' }, function() {
+      var tab = document.getElementById('tab-tasks');
+      if (tab && !tab.classList.contains('hidden')) loadChecklistProgress().then(renderTasks);
+    }).subscribe(function(status) { console.log('[task alerts] live connection:', status); });
   } catch(e) { console.warn('Task alerts could not start', e); }
+}
+
+async function showChecklistHistory(taskId) {
+  var task = _tasksData.find(function(t){ return String(t.id) === String(taskId); });
+  if (!task) return;
+  var res = await getSB().from('task_checklist_progress').select('*').eq('task_id', task.id).order('run_date', { ascending: false }).limit(1500);
+  if (res.error) { alert('Could not load history: ' + res.error.message); return; }
+  var items = task.checklist || [];
+  var byDate = {};
+  (res.data || []).forEach(function(r) {
+    var d = String(r.run_date).slice(0, 10);
+    (byDate[d] = byDate[d] || {})[r.item_index] = r;
+  });
+  var recurring = !!(task.repeat_days && task.repeat_days.length);
+  var dates = Object.keys(byDate);
+  if (recurring) {            // also list scheduled days where nothing was ticked
+    var start = String(task.created_at || '').slice(0, 10);
+    var today = nowInZone(myTz()).date;
+    for (var k = 0; k < 14; k++) {
+      var dt = new Date(today + 'T12:00:00Z'); dt.setUTCDate(dt.getUTCDate() - k);
+      var ds = dt.toISOString().slice(0, 10);
+      if (start && ds < start) continue;
+      if (task.repeat_days.indexOf(dt.getUTCDay()) !== -1 && dates.indexOf(ds) === -1) dates.push(ds);
+    }
+  }
+  dates.sort().reverse();
+  var rowsHtml = dates.map(function(d) {
+    var rec = byDate[d] || {};
+    var n = items.filter(function(_, i){ return rec[i] && rec[i].done; }).length;
+    var people = {}, last = '';
+    items.forEach(function(_, i) {
+      if (rec[i] && rec[i].done) {
+        var u = _taskUsers.find(function(x){ return x.id === rec[i].done_by; }) || {};
+        if (u.first_name) people[u.first_name] = true;
+        if (rec[i].done_at && rec[i].done_at > last) last = rec[i].done_at;
+      }
+    });
+    var status = n === items.length ? '<span style="color:#4ade80;font-weight:700;">✓ Complete</span>' : n === 0 ? '<span style="color:#f87171;font-weight:700;">Not done</span>' : '<span style="color:#fbbf24;font-weight:700;">' + n + '/' + items.length + '</span>';
+    var when = last ? new Date(last).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: myTz() }) : '—';
+    var label = new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    var steps = items.map(function(txt, i) {
+      var ok = rec[i] && rec[i].done;
+      return '<div style="font-size:12px;color:' + (ok ? 'rgba(255,255,255,0.7)' : '#f87171') + ';">' + (ok ? '✓ ' : '✗ ') + escHtml(txt) + '</div>';
+    }).join('');
+    return '<details style="border-bottom:1px solid rgba(255,255,255,0.08);padding:8px 0;"><summary style="cursor:pointer;display:grid;grid-template-columns:110px 90px 1fr 80px;gap:8px;font-size:13px;color:#fff;list-style:none;">' +
+      '<span>' + label + '</span><span>' + status + '</span><span style="color:rgba(255,255,255,0.6);">' + escHtml(Object.keys(people).join(', ') || '—') + '</span><span style="color:rgba(255,255,255,0.5);text-align:right;">' + when + '</span></summary>' +
+      '<div style="padding:6px 0 2px 10px;">' + steps + '</div></details>';
+  }).join('') || '<div style="color:rgba(255,255,255,0.5);padding:14px 0;">Nothing has been ticked yet.</div>';
+  var old = document.getElementById('checklist-history'); if (old) old.remove();
+  var ov = document.createElement('div');
+  ov.id = 'checklist-history';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:100001;display:flex;align-items:center;justify-content:center;padding:16px;';
+  ov.onclick = function(e) { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = '<div style="background:#1e2330;border:1px solid rgba(255,255,255,0.12);border-radius:14px;max-width:640px;width:100%;max-height:80vh;overflow:auto;padding:20px 22px;">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><div style="font-size:17px;font-weight:700;color:#fff;">' + escHtml(task.title) + '</div><button onclick="document.getElementById(\'checklist-history\').remove()" style="background:none;border:none;color:#fff;font-size:22px;cursor:pointer;">&times;</button></div>' +
+    '<div style="color:rgba(255,255,255,0.5);font-size:12px;margin-bottom:10px;">Checklist history. Click a day to see which steps were done.</div>' + rowsHtml + '</div>';
+  document.body.appendChild(ov);
 }
 
 function toggleTaskGroup(id) {
@@ -10862,6 +11038,7 @@ function toggleTaskRow(rowId) {
   var toggle   = row.querySelector('.task-desc-expanded + div, div span[style*="▸"]');
   if (!expanded) return;
   var isOpen = expanded.style.display !== 'none';
+  if (isOpen) delete _openTaskRows[rowId]; else _openTaskRows[rowId] = true;
   expanded.style.display = isOpen ? 'none' : 'block';
   if (preview) preview.style.display = isOpen ? '' : 'none';
   // Update the ▸/▾ indicator
@@ -10930,6 +11107,8 @@ function setReminderFields(task) {
   var key = days.join(',');
   if (sel) sel.value = !days.length ? 'none' : key === '0,1,2,3,4,5,6' ? 'daily' : key === '1,2,3,4,5' ? 'weekdays' : 'custom';
   document.querySelectorAll('#task-repeat-days input').forEach(function(cb){ cb.checked = days.indexOf(parseInt(cb.value, 10)) !== -1; });
+  var cl = document.getElementById('task-checklist');
+  if (cl) cl.value = (task && task.checklist) ? task.checklist.join('\n') : '';
   updateRepeatUI();
 }
 
@@ -10966,6 +11145,7 @@ async function saveTask() {
     title:       titleVal,
     remind_time: remindTime,
     repeat_days: repeatDays,
+    checklist:   (document.getElementById('task-checklist').value || '').split('\n').map(function(l){ return l.trim(); }).filter(Boolean),
     description: (document.getElementById('task-description').value || '').trim(),
     assignees:   pickedIds,
     assigned_to: pickedIds[0] || null,
@@ -10988,7 +11168,7 @@ async function saveTask() {
   var dropped = [];
   for (var tries = 0; error && tries < 3; tries++) {
     var msg = String(error.message || '');
-    var bad = ['assignees', 'remind_time', 'repeat_days'].filter(function(k){ return msg.indexOf(k) !== -1 && k in payload; });
+    var bad = ['assignees', 'remind_time', 'repeat_days', 'checklist'].filter(function(k){ return msg.indexOf(k) !== -1 && k in payload; });
     if (!bad.length) break;
     bad.forEach(function(k){ delete payload[k]; dropped.push(k); });
     var r2 = _editingTaskId
