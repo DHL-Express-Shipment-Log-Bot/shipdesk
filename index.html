@@ -2771,7 +2771,7 @@ function renderCustomersList(data) {
         var statusLabel = isNoInfo ? '👤 No Info' : r.converted ? '🔵 Converted' : isDropoff ? '🟡 Drop-off' : isPhoneCall && r.did_ship ? '📞 Shipped (Call)' : isPhoneCall && r.followup_done ? '📞 Followed Up' : isPhoneCall ? '📞 Needs Follow-up' : r.did_ship ? '✅ Shipped' : r.followup_done ? '🟡 Followed Up' : '🔴 Needs Follow-up';
         // Dark text so the status reads on the pale row; hide it when it only repeats the service label
         var statusColor = isNoInfo ? '#6d28d9' : r.converted ? '#1d4ed8' : (r.did_ship ? '#0f766e' : r.followup_done ? '#92400e' : '#b91c1c');
-        var statusHtml = isDropoff && !isNoInfo && !r.converted ? '' :
+        var statusHtml = ((isDropoff || (isSpeedX && r.did_ship)) && !isNoInfo && !r.converted) ? '' :
           '<span style="font-size:11px;font-weight:700;color:' + statusColor + ';">' + statusLabel + '</span>';
         // Associate initials + logged-at time
         var initials = r.logged_by ? (editorMap[r.logged_by] || '??') : null;
