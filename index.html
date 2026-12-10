@@ -5278,7 +5278,7 @@ function buildSignInvoicePdf(doc, d) {
   var y = 50;
   doc.setFont('helvetica','bold'); doc.setFontSize(20); doc.setTextColor.apply(doc, DARK);
   doc.text(store.name, margin, y); y += 6;
-  doc.setFillColor.apply(doc, RED); doc.rect(margin, y, 40, 2.5, 'F'); y += 13;
+  doc.setFillColor.apply(doc, RED); doc.rect(margin, y, doc.getTextWidth(store.name), 2.5, 'F'); y += 13;
   doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor.apply(doc, GRAY);
   if (store.entity_name) { doc.text(store.entity_name, margin, y); y += 12; }
   if (store.address)     { doc.text(store.address, margin, y);     y += 12; }
@@ -5292,10 +5292,11 @@ function buildSignInvoicePdf(doc, d) {
   doc.setDrawColor(230,228,225); doc.setLineWidth(0.5);
   doc.line(margin, y, W - margin, y); y += 20;
 
-  var colR = W / 2 + 20;
+  var labelX = W - margin - 170;   // details block sits at the right edge, above the Amount column
+  var valueX = W - margin;
   doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor.apply(doc, GRAY);
   doc.text('BILL TO', margin, y);
-  doc.text('INVOICE DETAILS', colR, y); y += 14;
+  doc.text('INVOICE DETAILS', labelX, y); y += 14;
   doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor.apply(doc, DARK);
   doc.text('DHL', margin, y);
 
@@ -5309,11 +5310,11 @@ function buildSignInvoicePdf(doc, d) {
   details.forEach(function(row, i) {
     var dy = y - 2 + i * 16;
     doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor.apply(doc, GRAY);
-    doc.text(row[0], colR, dy);
+    doc.text(row[0], labelX, dy);
     doc.setFont('helvetica','normal'); doc.setTextColor.apply(doc, DARK);
-    doc.text(String(row[1]), colR + 80, dy);
+    doc.text(String(row[1]), valueX, dy, { align:'right' });
   });
-  y += 50 + (d.reference ? 16 : 0);
+  y += 50 + (d.reference ? 30 : 0);
 
   var money = '$' + Number(d.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   doc.autoTable({
@@ -5326,7 +5327,7 @@ function buildSignInvoicePdf(doc, d) {
       { content: money, styles: { fontStyle:'bold', fontSize:13, textColor: RED, halign:'right' } },
     ]],
     styles: { fontSize: 10, cellPadding: { top:10, bottom:10, left:12, right:12 } },
-    headStyles: { fillColor: DARK, textColor:[255,255,255], fontStyle:'bold', fontSize:9 },
+    headStyles: { fillColor: DARK, textColor:[255,255,255], fontStyle:'bold', fontSize:9, halign:'center' },
     columnStyles: { 0: { cellWidth: 'auto' }, 1: { halign:'right', cellWidth: 110 } },
     footStyles: { fillColor: LGRAY, lineWidth:{ top: 1 }, lineColor:[215,23,54] },
     bodyStyles: { fillColor: LGRAY },
