@@ -610,9 +610,9 @@ tr:hover td { background: #fafaf8; }
         <select id="video-category" class="log-input" style="background:#111;color:#fff;"></select>
       </div>
       <div style="margin-bottom:14px;">
-        <label class="field-label">Google Drive Link <span style="color:#d71736;">*</span></label>
+        <label class="field-label">Google Drive or YouTube Link <span style="color:#d71736;">*</span></label>
         <input type="text" id="video-url" class="log-input" placeholder="https://drive.google.com/file/d/…">
-        <p style="font-size:11px;color:rgba(255,255,255,0.4);margin:4px 0 0;">Paste the shareable Drive link. Set sharing to "Anyone with the link."</p>
+        <p style="font-size:11px;color:rgba(255,255,255,0.4);margin:4px 0 0;">Paste a Google Drive link (sharing set to "Anyone with the link") or a YouTube link (unlisted works).</p>
       </div>
       <div style="margin-bottom:20px;">
         <label class="field-label">Description</label>
@@ -9406,8 +9406,11 @@ function renderTrainingGrid() {
     var watchBadge = watched
       ? '<span class="video-watched-badge">✓ Watched</span>'
       : '<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:600;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);">Not watched</span>';
-    var thumbId = getDriveFileId(v.drive_url||'');
-    var thumbHtml = thumbId
+    var ytId = getYouTubeId(v.drive_url||'');
+    var thumbId = ytId ? '' : getDriveFileId(v.drive_url||'');
+    var thumbHtml = ytId
+      ? '<img src="https://img.youtube.com/vi/'+ytId+'/mqdefault.jpg" onerror="this.style.display=\'none\'">'
+      : thumbId
       ? '<img src="https://drive.google.com/thumbnail?id='+thumbId+'&sz=w400" onerror="this.style.display=\'none\'">'
       : '';
     var editBtns = isMgr
@@ -9437,7 +9440,14 @@ function getDriveFileId(url) {
   return m ? m[1] : '';
 }
 
+function getYouTubeId(url) {
+  var m = (url||'').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([A-Za-z0-9_-]{6,})/);
+  return m ? m[1] : '';
+}
+
 function getDriveEmbedUrl(url) {
+  var yt = getYouTubeId(url);
+  if (yt) return 'https://www.youtube.com/embed/' + yt + '?rel=0';
   var id = getDriveFileId(url);
   return id ? 'https://drive.google.com/file/d/' + id + '/preview' : url;
 }
@@ -9493,7 +9503,7 @@ async function saveVideo() {
   var url = (document.getElementById('video-url').value||'').trim();
   var desc = (document.getElementById('video-desc').value||'').trim();
   var catId = document.getElementById('video-category').value;
-  if (!title || !url) { alert('Title and Drive link are required.'); return; }
+  if (!title || !url) { alert('Title and video link are required.'); return; }
   if (editId) {
     await getSB().from('training_videos').update({ title:title, drive_url:url, description:desc, category_id:catId }).eq('id', editId);
   } else {
