@@ -1029,6 +1029,7 @@ tr:hover td { background: #fafaf8; }
         <p class="page-sub" style="margin-bottom:0;">Manage stores and users.</p>
       </div>
       <div style="display:flex;gap:8px;">
+        <button id="sign-invoice-btn" class="btn btn-ghost" onclick="openSignInvoice()" style="display:none;"><i class="ti ti-receipt"></i> Sign Invoice</button>
         <button class="btn btn-ghost" onclick="showAddStoreForm()"><i class="ti ti-building-store"></i> Add Store</button>
         <button class="btn btn-primary" onclick="showInviteUserForm()"><i class="ti ti-user-plus"></i> Invite User</button>
       </div>
@@ -5259,6 +5260,170 @@ function exportInvoice() {
   saveHistory(); // async - fire and forget
 }
 
+
+// ── New-store sign invoice (owner only, one per store) ──────────────────────
+function signInvoiceNumber(storeId) {
+  return 'INV-' + String(storeId).replace('store', '') + '-SIGN';
+}
+
+// Draws the invoice onto a jsPDF doc. Same look as the monthly invoice.
+function buildSignInvoicePdf(doc, d) {
+  var RED = [215,23,54], YELLOW = [255,202,5], DARK = [26,26,26], GRAY = [120,120,120], LGRAY = [248,247,245];
+  var W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), margin = 50;
+  var store = d.store;
+
+  doc.setFillColor.apply(doc, RED);    doc.rect(0, 0, W, 6, 'F');
+  doc.setFillColor.apply(doc, YELLOW); doc.rect(0, 6, W, 3, 'F');
+
+  var y = 50;
+  doc.setFont('helvetica','bold'); doc.setFontSize(20); doc.setTextColor.apply(doc, DARK);
+  doc.text(store.name, margin, y); y += 6;
+  doc.setFillColor.apply(doc, RED); doc.rect(margin, y, 40, 2.5, 'F'); y += 13;
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor.apply(doc, GRAY);
+  if (store.entity_name) { doc.text(store.entity_name, margin, y); y += 12; }
+  if (store.address)     { doc.text(store.address, margin, y);     y += 12; }
+  y += 6;
+
+  doc.setFont('helvetica','bold'); doc.setFontSize(28); doc.setTextColor.apply(doc, RED);
+  doc.text('INVOICE', W - margin, 60, { align:'right' });
+  doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor.apply(doc, GRAY);
+  doc.text(d.invNum, W - margin, 78, { align:'right' });
+
+  doc.setDrawColor(230,228,225); doc.setLineWidth(0.5);
+  doc.line(margin, y, W - margin, y); y += 20;
+
+  var colR = W / 2 + 20;
+  doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor.apply(doc, GRAY);
+  doc.text('BILL TO', margin, y);
+  doc.text('INVOICE DETAILS', colR, y); y += 14;
+  doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor.apply(doc, DARK);
+  doc.text('DHL', margin, y);
+
+  var details = [
+    ['Invoice Date:', d.dateStr],
+    ['Invoice #:',    d.invNum],
+    ['Due Date:',     'Due Upon Receipt'],
+    ['Terms:',        'Direct Deposit'],
+  ];
+  if (d.reference) details.push(['Reference:', d.reference]);
+  details.forEach(function(row, i) {
+    var dy = y - 2 + i * 16;
+    doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor.apply(doc, GRAY);
+    doc.text(row[0], colR, dy);
+    doc.setFont('helvetica','normal'); doc.setTextColor.apply(doc, DARK);
+    doc.text(String(row[1]), colR + 80, dy);
+  });
+  y += 50 + (d.reference ? 16 : 0);
+
+  var money = '$' + Number(d.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  doc.autoTable({
+    startY: y,
+    margin: { left: margin, right: margin },
+    head: [['Description', 'Amount']],
+    body: [[d.description, money]],
+    foot: [[
+      { content: 'Total Due', styles: { fontStyle:'bold', fontSize:11, textColor: DARK } },
+      { content: money, styles: { fontStyle:'bold', fontSize:13, textColor: RED, halign:'right' } },
+    ]],
+    styles: { fontSize: 10, cellPadding: { top:10, bottom:10, left:12, right:12 } },
+    headStyles: { fillColor: DARK, textColor:[255,255,255], fontStyle:'bold', fontSize:9 },
+    columnStyles: { 0: { cellWidth: 'auto' }, 1: { halign:'right', cellWidth: 110 } },
+    footStyles: { fillColor: LGRAY, lineWidth:{ top: 1 }, lineColor:[215,23,54] },
+    bodyStyles: { fillColor: LGRAY },
+  });
+  y = doc.lastAutoTable.finalY + 30;
+
+  doc.setFillColor(255,249,230);
+  doc.roundedRect(margin, y, W - margin * 2, 32, 4, 4, 'F');
+  doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(146,64,14);
+  doc.text('Payment Terms:', margin + 12, y + 13);
+  doc.setFont('helvetica','normal');
+  doc.text('Direct Deposit. Payment due upon receipt.', margin + 93, y + 13);
+  doc.setTextColor.apply(doc, GRAY);
+  doc.text('Location: ' + (store.location || store.name), margin + 12, y + 24);
+
+  doc.setFillColor.apply(doc, RED); doc.rect(0, H - 28, W, 28, 'F');
+  doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(255,255,255);
+  var footerText = store.entity_name ? store.name + '  ·  ' + store.entity_name + '  ·  ' + store.location : store.name + '  ·  ' + store.location;
+  doc.text(footerText, W / 2, H - 13, { align:'center' });
+}
+
+function openSignInvoice() {
+  if (!_currentProfile || _currentProfile.role !== 'owner') { alert('Only an owner can create this invoice.'); return; }
+  var old = document.getElementById('sign-invoice-modal'); if (old) old.remove();
+  var ids = Object.keys(STORES);
+  var inp = 'width:100%;padding:9px 11px;border-radius:8px;border:1.5px solid #ddd;font-size:14px;font-family:inherit;box-sizing:border-box;';
+  var lbl = 'display:block;font-size:12px;color:#666;margin:12px 0 4px;font-weight:600;';
+  var today = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Denver' }));
+  var todayIso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+  var ov = document.createElement('div');
+  ov.id = 'sign-invoice-modal';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:100002;display:flex;align-items:center;justify-content:center;padding:16px;';
+  ov.innerHTML =
+    '<div style="background:#fff;color:#1a1a1a;border-radius:14px;max-width:480px;width:100%;max-height:92vh;overflow:auto;padding:22px 24px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;"><div style="font-size:18px;font-weight:700;">🪧 New Store Sign Invoice</div><button onclick="document.getElementById(\'sign-invoice-modal\').remove()" style="background:none;border:none;font-size:24px;cursor:pointer;color:#888;">&times;</button></div>' +
+      '<div style="font-size:12px;color:#888;margin-top:2px;">Billed to DHL · Direct Deposit · Due upon receipt</div>' +
+      '<label style="' + lbl + '">Store</label>' +
+      '<select id="si-store" onchange="signInvoiceStoreChanged()" style="' + inp + '">' + ids.map(function(id){ return '<option value="' + id + '">' + escHtml(STORES[id].name + (STORES[id].location ? ' — ' + STORES[id].location : '')) + '</option>'; }).join('') + '</select>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">' +
+        '<div><label style="' + lbl + '">Amount ($)</label><input id="si-amount" type="number" step="0.01" min="0" value="10000.00" style="' + inp + '"></div>' +
+        '<div><label style="' + lbl + '">Invoice date</label><input id="si-date" type="date" value="' + todayIso + '" style="' + inp + '"></div>' +
+      '</div>' +
+      '<label style="' + lbl + '">Invoice #</label><input id="si-num" type="text" style="' + inp + '">' +
+      '<label style="' + lbl + '">Description</label><textarea id="si-desc" rows="2" style="' + inp + 'resize:vertical;"></textarea>' +
+      '<label style="' + lbl + '">Reference / PO # <span style="font-weight:400;color:#999;">(optional)</span></label><input id="si-ref" type="text" placeholder="Shown on the invoice if filled in" style="' + inp + '">' +
+      '<div id="si-warn" style="display:none;margin-top:12px;background:#fff7e6;border:1px solid #f5c518;border-radius:8px;padding:9px 11px;font-size:12px;color:#92400e;"></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">' +
+        '<button onclick="document.getElementById(\'sign-invoice-modal\').remove()" style="background:#f0f0f0;border:none;border-radius:8px;padding:10px 18px;cursor:pointer;font-family:inherit;font-size:14px;">Cancel</button>' +
+        '<button onclick="generateSignInvoice()" style="background:#d71736;color:#fff;border:none;border-radius:8px;padding:10px 20px;cursor:pointer;font-family:inherit;font-size:14px;font-weight:700;">Generate PDF</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(ov);
+  signInvoiceStoreChanged();
+}
+
+async function signInvoiceStoreChanged() {
+  var id = document.getElementById('si-store').value, st = STORES[id] || {};
+  document.getElementById('si-num').value  = signInvoiceNumber(id);
+  document.getElementById('si-desc').value = 'Building sign — DHL Express Service Point' + (st.location ? ' (' + st.location + ')' : '');
+  var warn = document.getElementById('si-warn'); warn.style.display = 'none';
+  try {
+    var r = await getSB().from('sign_invoices').select('invoice_date,amount').eq('store_id', id).limit(1);
+    if (!r.error && r.data && r.data.length) {
+      warn.textContent = '⚠️ A sign invoice for this store was already created on ' + r.data[0].invoice_date + ' for $' + Number(r.data[0].amount).toLocaleString('en-US', { minimumFractionDigits: 2 }) + '. Only generate another if you mean to.';
+      warn.style.display = 'block';
+    }
+  } catch(e) {}
+}
+
+async function generateSignInvoice() {
+  var id = document.getElementById('si-store').value, store = STORES[id];
+  var amount = parseFloat(document.getElementById('si-amount').value);
+  var dateIso = document.getElementById('si-date').value;
+  var invNum = (document.getElementById('si-num').value || '').trim();
+  var desc = (document.getElementById('si-desc').value || '').trim();
+  var ref = (document.getElementById('si-ref').value || '').trim();
+  if (!store) { alert('Pick a store.'); return; }
+  if (!(amount > 0)) { alert('Enter an amount greater than zero.'); return; }
+  if (!dateIso || !invNum || !desc) { alert('Fill in the date, invoice # and description.'); return; }
+  if (!window.jspdf) { alert('The PDF tool did not load. Check your internet connection and refresh.'); return; }
+  var warn = document.getElementById('si-warn');
+  if (warn && warn.style.display === 'block' && !confirm('This store already has a sign invoice. Generate another?')) return;
+
+  var dateStr = new Date(dateIso + 'T12:00:00').toLocaleDateString('en-US', { year:'numeric', month:'long', day:'numeric' });
+  var doc = new window.jspdf.jsPDF({ orientation:'portrait', unit:'pt', format:'letter' });
+  buildSignInvoicePdf(doc, { store: store, amount: amount, dateStr: dateStr, invNum: invNum, description: desc, reference: ref });
+  doc.save('DHL_Invoice_' + invNum + '.pdf');
+
+  // Keep a record so the same store isn't billed twice by accident
+  try {
+    var r = await getSB().from('sign_invoices').insert({ store_id: id, invoice_number: invNum, amount: amount, invoice_date: dateIso, description: desc, reference: ref || null, created_by: (_currentUser || {}).id });
+    if (r.error) console.warn('Sign invoice record not saved:', r.error.message);
+  } catch(e) {}
+  document.getElementById('sign-invoice-modal').remove();
+  showToast('Invoice downloaded', 'success');
+}
+
 // ── Supabase ──────────────────────────────────────────────────────────────────
 const SUPABASE_URL = 'https://wbyjhjnhlcauwaxsufil.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_zhHZxQxeEhJzLW_2QpDUxQ_QUHy5Lct';
@@ -9395,6 +9560,8 @@ function escHtml(s) {
    ROLE-AWARE NAV
 ══════════════════════════════════════════════ */
 function buildNav(role) {
+  var signBtn = document.getElementById('sign-invoice-btn');
+  if (signBtn) signBtn.style.display = (role === 'owner') ? '' : 'none';
   var isPriv = (role === 'owner' || role === 'manager');
   var nav = document.getElementById('main-nav');
   if (!nav) return;
