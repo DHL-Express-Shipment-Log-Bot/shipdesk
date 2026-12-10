@@ -2769,6 +2769,10 @@ function renderCustomersList(data) {
         var rowBg  = isNoInfo ? '#f5f3ff' : r.converted ? '#eff6ff' : isDropoff ? '#fefce8' : isSpeedX ? '#f0fdf4' : isPhoneCall && r.did_ship ? '#ccfbf1' : isPhoneCall ? '#fdf4ff' : r.did_ship ? '#ccfbf1' : r.followup_done ? '#fef3c7' : '#fff5f5';
         var leftBar = isNoInfo ? '#7c3aed' : r.converted ? '#1d4ed8' : isDropoff ? '#ca8a04' : isSpeedX ? '#2d6a4f' : isPhoneCall && r.did_ship ? '#0f766e' : isPhoneCall ? '#9333ea' : r.did_ship ? '#0f766e' : r.followup_done ? '#d97706' : '#dc2626';
         var statusLabel = isNoInfo ? '👤 No Info' : r.converted ? '🔵 Converted' : isDropoff ? '🟡 Drop-off' : isPhoneCall && r.did_ship ? '📞 Shipped (Call)' : isPhoneCall && r.followup_done ? '📞 Followed Up' : isPhoneCall ? '📞 Needs Follow-up' : r.did_ship ? '✅ Shipped' : r.followup_done ? '🟡 Followed Up' : '🔴 Needs Follow-up';
+        // Dark text so the status reads on the pale row; hide it when it only repeats the service label
+        var statusColor = isNoInfo ? '#6d28d9' : r.converted ? '#1d4ed8' : (r.did_ship ? '#0f766e' : r.followup_done ? '#92400e' : '#b91c1c');
+        var statusHtml = isDropoff && !isNoInfo && !r.converted ? '' :
+          '<span style="font-size:11px;font-weight:700;color:' + statusColor + ';">' + statusLabel + '</span>';
         // Associate initials + logged-at time
         var initials = r.logged_by ? (editorMap[r.logged_by] || '??') : null;
         var loggedAt = r.created_at ? new Date(r.created_at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',hour12:true}) : null;
@@ -2788,7 +2792,7 @@ function renderCustomersList(data) {
               '<span style="font-weight:700;font-size:14px;color:#1a1a1a;">' + (r.first_name || r.last_name ? (r.first_name||'') + ' ' + (r.last_name||'') : '<span style="color:#9ca3af;font-style:italic;font-weight:400;">No name on file</span>') + '</span>' +
               visitBadge +
               '<span style="font-size:11px;background:' + serviceLabelColor(r.service_type) + ';padding:2px 8px;border-radius:4px;color:#fff;font-weight:700;">' + (r.service_type||'Shipping Quote') + (r.service_other ? ': '+r.service_other : '') + '</span>' +
-              '<span style="font-size:11px;font-weight:600;">' + statusLabel + '</span>' +
+              statusHtml +
               byLine +
             '</div>' +
             '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:2px;">' +
@@ -3231,7 +3235,7 @@ function openCustomerHistory(encodedKey) {
   var timelineHtml = visits.slice().reverse().map(function(v) {
     var isDropoff  = v.service_type === 'Drop-off' && v.did_ship;
     var leftBar = v.no_contact_info ? '#7c3aed' : v.converted ? '#1d4ed8' : v.did_ship ? '#0f766e' : v.followup_done ? '#d97706' : '#dc2626';
-    var statusLabel = v.no_contact_info ? '👤 No Info' : v.converted ? '🔵 Converted' : isDropoff ? '🟡 Drop-off' : v.did_ship ? '✅ Shipped' : v.followup_done ? '🟡 Followed Up' : '🔴 Walk-out';
+    var statusLabel = v.no_contact_info ? '👤 No Info' : v.converted ? '🔵 Converted' : isDropoff ? '' : v.did_ship ? '✅ Shipped' : v.followup_done ? '🟡 Followed Up' : '🔴 Walk-out';
     var storeName = (STORES[v.store_id] || {}).location || v.store_id;
     var dateStr = new Date(v.log_date+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'});
     return '<div style="border-left:3px solid '+leftBar+';padding:8px 12px;margin-bottom:8px;background:rgba(255,255,255,0.04);border-radius:0 8px 8px 0;">' +
@@ -3239,9 +3243,8 @@ function openCustomerHistory(encodedKey) {
         '<span style="font-size:13px;font-weight:600;color:#fff;">'+dateStr+'</span>' +
         '<span style="font-size:11px;color:#ffca05;font-weight:600;">'+storeName+'</span>' +
       '</div>' +
-      '<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-top:3px;">'+statusLabel+
-        (v.service_type ? ' · '+(v.service_type) : '') +
-        (v.followup_method ? ' · Follow-up: '+v.followup_method : '') +
+      '<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-top:3px;">' +
+        [statusLabel, v.service_type, v.followup_method ? 'Follow-up: ' + v.followup_method : ''].filter(Boolean).join(' · ') +
       '</div>' +
       (v.notes ? '<div style="font-size:11px;color:rgba(255,255,255,0.4);margin-top:2px;font-style:italic;">'+v.notes+'</div>' : '') +
     '</div>';
