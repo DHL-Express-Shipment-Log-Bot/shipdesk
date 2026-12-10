@@ -5158,7 +5158,7 @@ function exportInvoice() {
   doc.setFont('helvetica','bold'); doc.setFontSize(20); doc.setTextColor(...DARK);
   doc.text(store.name, margin, y); y += 6;
   doc.setFillColor(...RED);
-  doc.rect(margin, y, 40, 2.5, 'F'); y += 13;
+  doc.rect(margin, y, doc.getTextWidth(store.name), 2.5, 'F'); y += 13;
   doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(...GRAY);
   if (store.entity_name) {
     doc.text(store.entity_name, margin, y); y += 12;
@@ -5179,7 +5179,7 @@ function exportInvoice() {
   doc.line(margin, y, W-margin, y); y += 20;
 
   // Bill To + Invoice details (two columns)
-  const colR = W/2 + 20;
+  const colR = W - margin - 170;   // details block sits at the right edge, above the last column
 
   doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(...GRAY);
   doc.text('BILL TO', margin, y);
@@ -5199,9 +5199,9 @@ function exportInvoice() {
     doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...GRAY);
     doc.text(d[0], colR, dy);
     doc.setFont('helvetica','normal'); doc.setTextColor(...DARK);
-    doc.text(d[1], colR + 80, dy);
+    doc.text(String(d[1]), W - margin, dy, { align:'right' });
   });
-  y += 50;
+  y += 58;
 
   // Line items table
   const adItemsInv = getAdSpendItems();
@@ -5230,8 +5230,8 @@ function exportInvoice() {
       ],
     ],
     styles: { fontSize: 10, cellPadding: { top:10, bottom:10, left:12, right:12 } },
-    headStyles: { fillColor: DARK, textColor:[255,255,255], fontStyle:'bold', fontSize:9 },
-    columnStyles: { 0: { cellWidth: 'auto' }, 1: { halign:'right', cellWidth: 90 }, 2: { halign:'right', cellWidth: 90 } },
+    headStyles: { fillColor: DARK, textColor:[255,255,255], fontStyle:'bold', fontSize:9, halign:'center' },
+    columnStyles: { 0: { cellWidth: 'auto' }, 1: { halign:'right', cellWidth: 100 }, 2: { halign:'right', cellWidth: 100 } },
     footStyles: { fillColor: LGRAY, lineWidth:{ top: 1 }, lineColor:[215,23,54] },
     alternateRowStyles: { fillColor: [255,255,255] },
     bodyStyles: { fillColor: LGRAY },
