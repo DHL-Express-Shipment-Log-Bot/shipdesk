@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ShipDesk</title>
+<title>ShipDesk POS</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.min.js"></script>
@@ -17,6 +17,7 @@ input::placeholder{color:rgba(255,255,255,0.45)}
 .hidden{display:none !important}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:14px 24px;padding:12px 24px;border-bottom:1px solid var(--line);background:var(--bar)}
 .logo{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:700}
+.posbadge{padding:3px 8px;border-radius:7px;background:var(--y);color:#1a1a1a;font-size:13px;font-weight:700;letter-spacing:0.04em}
 .logo i{width:34px;height:34px;border-radius:9px;background:var(--y);display:flex;align-items:center;justify-content:center}
 nav.tabs{display:flex;flex-wrap:wrap;gap:6px}
 nav.tabs button{padding:9px 16px;border-radius:9px;border:0;background:transparent;color:rgba(255,255,255,0.75);font-weight:600;cursor:pointer}
@@ -150,6 +151,26 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(255,202,5,0.07)}
 .stat{flex:1 1 150px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
 .stat div:first-child{font-size:12px;font-weight:600;color:var(--mute)}
 .stat div:last-child{font-size:24px;font-weight:700;margin-top:2px}
+.custbox{padding:10px 16px;border-bottom:1px solid var(--line)}
+.avatar{width:38px;height:38px;flex:none;border-radius:50%;background:#2d6a4f;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px}
+.browse{display:flex;flex-direction:column;gap:10px;padding:14px}
+.bcols{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
+.blist{flex:1 1 200px;max-width:250px;min-width:0;max-height:60vh;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+.blist button.d{min-height:38px;padding:6px 10px;border-radius:9px;border:0;background:transparent;color:rgba(255,255,255,0.85);font-weight:600;display:flex;gap:8px;align-items:center;text-align:left;cursor:pointer;font-size:13px}
+.blist button.d span:first-child{flex:1;min-width:0}
+.blist button.d span:last-child{font-size:12px;opacity:0.7}
+.blist button.d.on{background:rgba(255,202,5,0.14);color:var(--y)}
+.bprods{flex:999 1 300px;min-width:0;max-height:60vh;overflow-y:auto}
+.lhead{position:sticky;top:0;background:var(--panel);padding:8px 12px 4px;font-weight:700;color:var(--y);font-size:13px;z-index:1}
+.cres{display:flex;align-items:center;gap:12px;padding:10px 12px;border-top:1px solid rgba(255,255,255,0.07);background:transparent;border-left:0;border-right:0;border-bottom:0;color:#fff;text-align:left;cursor:pointer;width:100%}
+.cres:hover{background:rgba(255,255,255,0.04)}
+.btnlist{display:flex;flex-direction:column;gap:6px}
+.btnrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:10px;background:#141414;border:1px solid rgba(255,255,255,0.12)}
+.btnrow.drag{opacity:0.4}
+.btnrow.over{border-color:var(--y)}
+.btnrow .handle{cursor:grab;color:var(--dim);font-size:16px;padding:0 4px;user-select:none}
+.btnrow .nm{flex:1;min-width:0;font-weight:700;font-size:13px}
+.btnrow .icon{width:32px;height:32px}
 #printArea{display:none}
 @media print{
   @page{size:80mm auto;margin:3mm}
@@ -258,7 +279,12 @@ function isOwner() { return role() === 'owner'; }
 function isAdmin() { return role() === 'owner' || role() === 'manager'; }
 function canEditStore() { return isOwner() || (role() === 'manager' && S.store === S.profile.store_id); }
 function storeName(id) { var s = S.stores.find(function (x) { return x.id === id; }); return s ? (s.name || s.id) : (id || ''); }
-function storeLabel(id) { var s = S.stores.find(function (x) { return x.id === id; }); if (!s) return id || ''; var n = String(s.id).replace(/^store/i, ''); return n + ' ' + (s.name || ''); }
+function storeLabel(id) {
+  var s = S.stores.find(function (x) { return x.id === id; }); if (!s) return id || '';
+  var n = String(s.id).replace(/^store/i, ''), name = (s.name || '').trim(), loc = (s.location || '').trim();
+  var base = !name ? 'Store ' + n : (name.indexOf(n) > -1 ? name : n + ' ' + name);
+  return loc && base.toLowerCase().indexOf(loc.toLowerCase()) < 0 ? base + ' · ' + loc : base;
+}
 function toast(msg, err) { var t = $('toast'); t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); clearTimeout(toast._t); toast._t = setTimeout(function () { t.className = 'toast hidden'; }, err ? 6000 : 2600); }
 function fail(e) { console.error(e); toast((e && e.message) ? e.message : 'Something went wrong', true); }
 async function run(q) { var r = await q; if (r.error) throw r.error; return r.data; }
@@ -291,8 +317,8 @@ async function start() {
 function renderLogin(msg) {
   $('root').innerHTML =
     '<div class="center"><form class="login card" id="loginForm">' +
-    '<div class="logo"><i>' + LOGO + '</i>ShipDesk</div>' +
-    '<div class="sub">Sign in with your ShipDesk account.</div>' +
+    '<div class="logo"><i>' + LOGO + '</i>ShipDesk<span class="posbadge">POS</span></div>' +
+    '<div class="sub">Sign in with your ShipDesk account to open the POS.</div>' +
     '<label class="lb"><span>Email</span><span class="fld"><input id="lemail" type="email" autocomplete="username" required></span></label>' +
     '<label class="lb"><span>Password</span><span class="fld"><input id="lpass" type="password" autocomplete="current-password" required></span></label>' +
     (msg ? '<div class="tag o" style="padding:8px 10px">' + esc(msg) + '</div>' : '') +
@@ -360,7 +386,7 @@ function renderShell() {
     ? '<select class="store" id="storeSel" aria-label="Store">' + S.stores.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === S.store ? ' selected' : '') + '>' + esc(storeLabel(s.id)) + '</option>'; }).join('') + '</select>'
     : '<span class="pill">' + esc(storeLabel(S.store)) + '</span>';
   $('root').innerHTML =
-    '<header><div class="logo"><i>' + LOGO + '</i>ShipDesk</div>' +
+    '<header><div class="logo"><i>' + LOGO + '</i>ShipDesk<span class="posbadge">POS</span></div>' +
     '<nav class="tabs" aria-label="Sections">' +
     '<button data-act="tab" data-tab="counter" class="' + (S.tab === 'counter' ? 'on' : '') + '">Counter</button>' +
     '<button data-act="tab" data-tab="products" class="' + (S.tab === 'products' ? 'on' : '') + '">Products</button>' +
@@ -521,11 +547,44 @@ function renderDrawer() {
         ? '<div class="danger"><b>Delete ' + esc(f.name) + '?</b><div class="sub">It comes off the product list and counter buttons at every store. Past sales keep their record. The deletion is logged.</div><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="keepProduct">Keep it</button><button class="btn redf" style="flex:1" data-act="deleteProduct">Delete</button></div></div>'
         : '<button class="btn red" data-act="askDelete">Delete product</button>') : '') + '</section>';
   }
-  var slots = S.buttons.map(function (b) { var p = S.prods.find(function (x) { return x.id === b.product_id; }); return p ? '<div class="slot">' + esc(p.name) + '</div>' : ''; }).filter(Boolean);
-  var used = slots.length; while (slots.length < MAX_BUTTONS) slots.push('<div class="slot empty">Empty</div>');
-  h += '<section class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between"><h2>Counter buttons</h2><span class="sub">' + used + ' of ' + MAX_BUTTONS + ' used</span></div>' +
-    '<div class="sub">For ' + esc(storeLabel(S.store)) + '. Set them from a product’s Edit panel.</div><div class="slots">' + slots.join('') + '</div></section>';
+  var live = S.buttons.map(function (b) { return S.prods.find(function (x) { return x.id === b.product_id; }); }).filter(Boolean);
+  var canOrder = canEditStore();
+  h += '<section class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between"><h2>Counter buttons</h2><span class="sub">' + live.length + ' of ' + MAX_BUTTONS + ' used</span></div>' +
+    '<div class="sub">For ' + esc(storeLabel(S.store)) + ', in the order they show on the Counter.' + (canOrder ? ' Drag them, or use the arrows. Add one from a product’s Edit panel.' : '') + '</div>' +
+    (live.length ? (canOrder
+      ? '<div class="btnlist" id="btnList">' + live.map(function (p, i) {
+          return '<div class="btnrow" draggable="true" data-bi="' + i + '"><span class="handle" aria-hidden="true">⋮⋮</span><span class="pos sub">' + (i + 1) + '</span><span class="nm">' + esc(p.name) + '</span>' +
+            '<button class="icon" data-act="btnMove" data-i="' + i + '" data-d="-1" aria-label="Move ' + esc(p.name) + ' up"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+            '<button class="icon" data-act="btnMove" data-i="' + i + '" data-d="1" aria-label="Move ' + esc(p.name) + ' down"' + (i === live.length - 1 ? ' disabled' : '') + '>↓</button>' +
+            '<button class="icon x" data-act="btnRemove" data-i="' + i + '" aria-label="Remove ' + esc(p.name) + ' from counter buttons">×</button></div>';
+        }).join('') + '</div>'
+      : '<div class="slots">' + live.map(function (p) { return '<div class="slot">' + esc(p.name) + '</div>'; }).join('') + '</div>')
+      : '<div class="sub">None yet.</div>') + '</section>';
   el.innerHTML = h;
+  wireButtonDrag();
+}
+
+function wireButtonDrag() {
+  var list = $('btnList'); if (!list) return;
+  var from = null;
+  list.querySelectorAll('.btnrow').forEach(function (row) {
+    row.addEventListener('dragstart', function (e) { from = Number(row.dataset.bi); row.classList.add('drag'); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(from)); } catch (x) {} });
+    row.addEventListener('dragend', function () { row.classList.remove('drag'); list.querySelectorAll('.over').forEach(function (r) { r.classList.remove('over'); }); });
+    row.addEventListener('dragover', function (e) { e.preventDefault(); row.classList.add('over'); });
+    row.addEventListener('dragleave', function () { row.classList.remove('over'); });
+    row.addEventListener('drop', function (e) { e.preventDefault(); var to = Number(row.dataset.bi); if (from !== null && from !== to) moveButton(from, to).catch(fail); });
+  });
+}
+
+async function saveButtonOrder(ids) {
+  await run(sb.rpc('pos_set_counter_buttons', { p_store: S.store, p_products: ids }));
+  S.buttons = ids.map(function (id, i) { return { product_id: id, position: i + 1 }; });
+  renderDrawer(); if ($('ptable')) renderTable();
+}
+async function moveButton(from, to) {
+  var ids = S.buttons.map(function (b) { return b.product_id; }).filter(function (id) { return S.prods.some(function (p) { return p.id === id; }); });
+  var x = ids.splice(from, 1)[0]; ids.splice(to, 0, x);
+  await saveButtonOrder(ids);
 }
 
 // ---------------------------------------------------------------------------
@@ -818,7 +877,7 @@ window.addEventListener('beforeunload', function (e) { if (dirtyIds().length || 
 // Money in the ticket is kept in whole cents. Rounding matches the database (half away from zero).
 // ---------------------------------------------------------------------------
 var T = newTicket();
-var CTR = { dept: null, q: '', held: 0 };
+var CTR = { dept: null, q: '', held: 0, view: 'home' };
 var RETURN_REASONS = ['Damaged', 'Wrong item', 'Not needed', 'Overcharged', 'Other'];
 
 function newTicket() { return { lines: [], customer: { name: '', email: '', phone: '' }, exempt: false, exemptReason: '', pin: null, approver: null, mode: 'sale', returnReason: '' }; }
@@ -880,45 +939,65 @@ function renderCounter() {
     '<div class="pos"><section class="left">' +
     '<label class="fld" style="height:50px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="ctrSearch" type="search" aria-label="Search or scan a product" placeholder="Scan a barcode, or search by name or SKU" value="' + esc(CTR.q) + '" autocomplete="off"></label>' +
-    '<div id="ctrQuick"></div><div id="ctrBrowse"></div></section>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1;height:48px" data-act="ctrView" data-v="depts">Departments</button><button class="btn" style="flex:1;height:48px" data-act="ctrView" data-v="all">All products</button><button class="btn" style="flex:1;height:48px" data-act="customItem">Custom amount</button></div>' +
+    '<div id="ctrArea"></div></section>' +
     '<aside class="ticket" id="ticket" aria-label="Ticket"></aside></div>';
-  $('ctrSearch').addEventListener('input', function (e) { CTR.q = e.target.value; renderBrowse(); });
+  $('ctrSearch').addEventListener('input', function (e) { CTR.q = e.target.value; renderArea(); });
   $('ctrSearch').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); scanEnter(); } });
-  renderQuick(); renderBrowse(); renderTicket();
+  renderArea(); renderTicket();
   $('ctrSearch').focus();
 }
 
-function renderQuick() {
-  var el = $('ctrQuick'); if (!el) return;
+function productRow(p, showDept) {
+  var pc = productPrice(p), oh = S.stock[p.id] || 0;
+  return '<button class="prow" data-act="addProduct" data-id="' + p.id + '"><span class="nm"><b>' + esc(p.name) + '</b><span class="psub" style="display:block">' +
+    esc([showDept ? (deptById(p.department_id) || {}).name : '', p.sku ? 'SKU ' + p.sku : '', oh + ' on hand'].filter(Boolean).join(' · ')) + '</span></span><span class="pr" style="color:' + (pc == null ? 'var(--orange)' : '#fff') + '">' + (pc == null ? 'No price' : $c(pc)) + '</span></button>';
+}
+function byName(a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }); }
+
+function renderArea() {
+  var el = $('ctrArea'); if (!el) return;
+  document.querySelectorAll('[data-act=ctrView]').forEach(function (b) { b.classList.toggle('y', !CTR.q.trim() && b.dataset.v === CTR.view); });
+  var q = CTR.q.trim().toLowerCase();
+  if (q) {
+    var list = S.prods.filter(function (p) { return p.name.toLowerCase().indexOf(q) > -1 || (p.sku || '').toLowerCase().indexOf(q) > -1; }).sort(byName).slice(0, 50);
+    el.innerHTML = '<div class="card browse"><div class="row" style="justify-content:space-between"><h2>Search results</h2><button class="btn sm" data-act="clearSearch">Clear</button></div>' +
+      (list.length ? '<div class="plist">' + list.map(function (p) { return productRow(p, true); }).join('') + '</div>' : '<div class="sub" style="padding:10px">No product matches. Use Custom amount to ring it up.</div>') + '</div>';
+    return;
+  }
+  if (CTR.view === 'depts') {
+    var c = counts(), depts = S.depts.slice().sort(byName);
+    if (!CTR.dept || !deptById(CTR.dept)) { var first = depts.find(function (d) { return c[d.id]; }) || depts[0]; CTR.dept = first ? first.id : null; }
+    var d = deptById(CTR.dept), prods = S.prods.filter(function (p) { return p.department_id === CTR.dept; }).sort(byName);
+    el.innerHTML = '<div class="card browse"><div class="row" style="justify-content:space-between"><h2>Departments</h2><button class="btn sm" data-act="ctrView" data-v="home">Close</button></div>' +
+      '<div class="bcols"><nav class="blist" aria-label="Departments">' + depts.map(function (x) {
+        return '<button class="d' + (x.id === CTR.dept ? ' on' : '') + '" data-act="ctrDept" data-id="' + x.id + '"' + (x.id === CTR.dept ? ' aria-current="true"' : '') + '><span>' + esc(x.name) + '</span><span>' + (c[x.id] || '') + '</span></button>';
+      }).join('') + '</nav><div class="bprods">' +
+      (d ? (prods.length ? '<div class="plist">' + prods.map(function (p) { return productRow(p, false); }).join('') + '</div>'
+        : '<div style="padding:14px;display:flex;flex-direction:column;gap:10px;align-items:flex-start"><div class="sub">' + esc(d.name) + ' has no stocked products. Ring it up as a custom amount.' + (taxable(d.id) ? '' : ' Not taxed at this store.') + '</div>' +
+          '<button class="btn y" data-act="customItem" data-dept="' + d.id + '">Custom amount in ' + esc(d.name) + '</button></div>') : '') + '</div></div></div>';
+    return;
+  }
+  if (CTR.view === 'all') {
+    var all = S.prods.slice().sort(byName), letters = [], groups = {};
+    all.forEach(function (p) { var L = (p.name.charAt(0) || '#').toUpperCase(); if (!/[A-Z]/.test(L)) L = '#'; if (!groups[L]) { groups[L] = []; letters.push(L); } groups[L].push(p); });
+    el.innerHTML = '<div class="card browse"><div class="row" style="justify-content:space-between"><h2>All products A–Z</h2><button class="btn sm" data-act="ctrView" data-v="home">Close</button></div>' +
+      '<div class="chips">' + letters.map(function (L) { return '<button class="chip" data-act="jump" data-l="' + L + '" aria-label="Jump to ' + L + '">' + L + '</button>'; }).join('') + '</div>' +
+      '<div class="bprods" id="allList" style="max-height:60vh">' + letters.map(function (L) {
+        return '<div class="lhead" id="L-' + L + '">' + L + '</div><div class="plist">' + groups[L].map(function (p) { return productRow(p, true); }).join('') + '</div>';
+      }).join('') + '</div></div>';
+    return;
+  }
   var btns = S.buttons.map(function (b) {
     var p = S.prods.find(function (x) { return x.id === b.product_id; }); if (!p) return '';
     var pc = productPrice(p);
     return '<button class="qbtn" data-act="addProduct" data-id="' + p.id + '">' + esc(p.name) + '<small>' + (pc == null ? 'No price' : $c(pc)) + '</small></button>';
   }).filter(Boolean);
-  btns.push('<button class="qbtn" data-act="customItem" style="border-style:dashed">Custom amount<small>Type a price</small></button>');
-  el.innerHTML = '<div class="qbtns">' + btns.join('') + '</div>';
+  el.innerHTML = btns.length ? '<div class="qbtns">' + btns.join('') + '</div>'
+    : '<div class="empty">No counter buttons yet. ' + (isAdmin() ? 'Pick up to 12 on the Products screen (Edit a product, then tick Counter button) and put them in order there.' : 'A manager can set them up on the Products screen.') + '</div>';
 }
-
-function renderBrowse() {
-  var el = $('ctrBrowse'); if (!el) return;
-  var q = CTR.q.trim().toLowerCase(), list;
-  var c = counts();
-  if (q) {
-    list = S.prods.filter(function (p) { return p.name.toLowerCase().indexOf(q) > -1 || (p.sku || '').toLowerCase().indexOf(q) > -1; }).slice(0, 40);
-  } else {
-    var withStock = S.depts.filter(function (d) { return c[d.id]; });
-    if (!CTR.dept || !c[CTR.dept]) CTR.dept = withStock[0] ? withStock[0].id : null;
-    list = S.prods.filter(function (p) { return p.department_id === CTR.dept; });
-  }
-  var chips = q ? '' : '<div class="chips">' + S.depts.filter(function (d) { return c[d.id]; }).map(function (d) {
-    return '<button class="chip' + (d.id === CTR.dept ? ' on' : '') + '" data-act="ctrDept" data-id="' + d.id + '">' + esc(d.name) + '</button>'; }).join('') + '</div>';
-  el.innerHTML = '<div class="card" style="display:flex;flex-direction:column;gap:10px;padding:14px">' + chips +
-    (list.length ? '<div class="plist">' + list.map(function (p) {
-      var pc = productPrice(p), oh = S.stock[p.id] || 0;
-      return '<button class="prow" data-act="addProduct" data-id="' + p.id + '"><span class="nm"><b>' + esc(p.name) + '</b><span class="psub" style="display:block">' +
-        esc([q ? (deptById(p.department_id) || {}).name : '', p.sku ? 'SKU ' + p.sku : '', oh + ' on hand'].filter(Boolean).join(' · ')) + '</span></span><span class="pr" style="color:' + (pc == null ? 'var(--orange)' : '#fff') + '">' + (pc == null ? 'No price' : $c(pc)) + '</span></button>';
-    }).join('') + '</div>' : '<div class="sub" style="padding:10px">' + (q ? 'No product matches. Use Custom amount to ring it up.' : 'No products here.') + '</div>') + '</div>';
-}
+function renderQuick() { renderArea(); }
+function renderBrowse() { renderArea(); }
 
 function scanEnter() {
   var q = CTR.q.trim(); if (!q) return;
@@ -957,10 +1036,11 @@ function renderTicket() {
   var cust = T.customer;
   el.innerHTML =
     '<div class="tk-head"><h2 style="flex:1">Ticket</h2><div class="seg" role="group" aria-label="Sale or return" style="width:200px"><button class="' + (T.mode === 'sale' ? 'on' : '') + '" data-act="mode" data-m="sale">Sale</button><button class="' + (T.mode === 'return' ? 'on' : '') + '" data-act="mode" data-m="return">Return</button></div></div>' +
-    '<div style="padding:10px 16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;border-bottom:1px solid var(--line)">' +
-    '<span class="fld" style="grid-column:1/-1;height:40px"><input data-cust="name" aria-label="Customer name" placeholder="Customer name (optional)" value="' + esc(cust.name) + '"></span>' +
-    '<span class="fld" style="height:40px"><input data-cust="email" type="email" aria-label="Customer email" placeholder="Email" value="' + esc(cust.email) + '"></span>' +
-    '<span class="fld" style="height:40px"><input data-cust="phone" type="tel" aria-label="Customer phone" placeholder="Phone" value="' + esc(cust.phone) + '"></span></div>' +
+    '<div class="custbox">' + (cust.id || cust.name
+      ? '<div class="row" style="gap:10px;flex-wrap:nowrap"><span class="avatar">' + esc(initials(cust)) + '</span><div style="flex:1;min-width:0"><b>' + esc(custName(cust)) + '</b>' +
+        '<div class="psub">' + esc([cust.business_name && custPerson(cust) ? cust.business_name : '', cust.phone, cust.email].filter(Boolean).join(' · ') || 'No phone or email on file') + '</div></div>' +
+        (cust.id ? '<button class="btn sm" data-act="editCustomer">Edit</button>' : '') + '<button class="btn sm" data-act="findCustomer">Change</button><button class="icon x" data-act="removeCustomer" aria-label="Remove customer from ticket">×</button></div>'
+      : '<button class="btn" style="width:100%;border-style:dashed" data-act="findCustomer">+ Add customer</button>') + '</div>' +
     (T.mode === 'return' ? '<div style="padding:8px 16px;background:rgba(215,23,54,0.14);font-size:13px;color:#ffb3bf;font-weight:600">Return mode: items you add come off the ticket' + (T.returnReason ? ' · reason: ' + esc(T.returnReason) : '') + '</div>' : '') +
     '<div class="tk-lines">' + (lines || '<div class="sub" style="padding:24px 8px;text-align:center">Scan or tap a product to start.</div>') + '</div>' +
     '<div class="tots"><div><span class="sub">Subtotal</span><b>' + $c(t.sub + t.disc) + '</b></div>' +
@@ -974,6 +1054,60 @@ function renderTicket() {
     '<button class="btn" style="flex:1" data-act="taxExempt"' + (T.lines.length ? '' : ' disabled') + '>' + (T.exempt ? 'Charge tax' : 'Tax exempt') + '</button>' +
     '<button class="btn red" style="flex:1" data-act="cancelSale"' + (T.lines.length ? '' : ' disabled') + '>Cancel sale</button></div></div>';
   void anyRet;
+}
+
+// ---------- customers ----------
+function custPerson(c) { return ((c.first_name || '') + ' ' + (c.last_name || '')).trim(); }
+function custName(c) { return custPerson(c) || c.business_name || c.name || 'Customer'; }
+function initials(c) { var n = custName(c).split(/\s+/).filter(Boolean); return ((n[0] || '?').charAt(0) + (n.length > 1 ? n[n.length - 1].charAt(0) : '')).toUpperCase(); }
+function setTicketCustomer(c) {
+  T.customer = { id: c.id ? Number(c.id) : null, first_name: c.first_name || '', last_name: c.last_name || '', business_name: c.business_name || '',
+    email: c.email || '', phone: c.phone || '', notes: c.notes || '', name: custName(c) };
+}
+var _custTimer = null;
+function customerModal() {
+  S.modal = { type: 'cust', results: [] };
+  modal('<h2>Customer</h2><span class="fld" style="height:50px"><input id="custQ" aria-label="Find a customer" placeholder="Name, business, phone or email" autocomplete="off"></span>' +
+    '<div id="custRes" class="sub">Type at least 2 letters or 3 digits.</div>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="newCustomer">+ New customer</button></div>');
+  $('custQ').addEventListener('input', function (e) { clearTimeout(_custTimer); var q = e.target.value; _custTimer = setTimeout(function () { searchCustomers(q).catch(fail); }, 200); });
+}
+async function searchCustomers(q) {
+  var box = $('custRes'); if (!box) return;
+  if (q.trim().length < 2) { box.innerHTML = 'Type at least 2 letters or 3 digits.'; return; }
+  var rows = await run(sb.rpc('pos_find_customers', { p_store: S.store, p_q: q }));
+  if (!$('custRes') || $('custQ').value !== q) return;
+  S.modal.results = rows || []; S.modal.q = q;
+  box.className = '';
+  box.innerHTML = rows && rows.length ? rows.map(function (r, i) {
+    var last = r.last_visit ? new Date(r.last_visit).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+    return '<button class="cres" data-act="pickCustomer" data-i="' + i + '"><span class="avatar">' + esc(initials(r)) + '</span><span style="flex:1;min-width:0"><b>' + esc(custName(r)) + '</b>' +
+      (r.business_name && custPerson(r) ? ' <span class="sub">· ' + esc(r.business_name) + '</span>' : '') +
+      '<span class="psub" style="display:block">' + esc([r.phone, r.email].filter(Boolean).join(' · ') || 'No phone or email') + (last ? ' · last visit ' + esc(last) : '') + '</span></span>' +
+      (r.source === 'shipdesk' ? '<span class="tag">From ShipDesk visits</span>' : '') + '</button>';
+  }).join('') : '<div class="sub">No customer found. Add them as a new customer.</div>';
+}
+function customerForm(c, isEdit) {
+  S.modal = { type: 'custForm', edit: !!isEdit, id: isEdit ? c.id : null };
+  c = c || {};
+  var f = function (id, label, v, type, ph) { return '<label class="lb"><span>' + label + '</span><span class="fld"><input id="' + id + '" value="' + esc(v || '') + '"' + (type ? ' type="' + type + '"' : '') + (ph ? ' placeholder="' + esc(ph) + '"' : '') + '></span></label>'; };
+  modal('<h2>' + (isEdit ? 'Edit customer' : 'New customer') + '</h2>' +
+    '<div class="grid2">' + f('cuFirst', 'First name', c.first_name) + f('cuLast', 'Last name', c.last_name) + '</div>' +
+    f('cuBiz', 'Business (optional)', c.business_name) +
+    '<div class="grid2">' + f('cuPhone', 'Phone', c.phone, 'tel') + f('cuEmail', 'Email', c.email, 'email') + '</div>' +
+    f('cuNotes', 'Notes (optional)', c.notes) +
+    '<div class="sub">Customers are kept per store. Email is used for receipts.</div>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="saveCustomer">' + (isEdit ? 'Save' : 'Add to ticket') + '</button></div>');
+}
+async function saveCustomer() {
+  var v = function (id) { return $(id).value.trim(); };
+  var rec = { first_name: v('cuFirst') || null, last_name: v('cuLast') || null, business_name: v('cuBiz') || null, phone: v('cuPhone') || null, email: (v('cuEmail') || '').toLowerCase() || null, notes: v('cuNotes') || null };
+  if (!rec.first_name && !rec.last_name && !rec.business_name) return toast('Enter a name or a business', true);
+  if (rec.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rec.email)) return toast('That email doesn’t look right', true);
+  var row;
+  if (S.modal.edit) { row = await run(sb.from('pos_customers').update(Object.assign({ updated_at: new Date().toISOString() }, rec)).eq('id', S.modal.id).select('*').single()); toast('Customer saved'); }
+  else { row = await run(sb.from('pos_customers').insert(Object.assign({ store_id: S.store }, rec)).select('*').single()); toast('Customer added'); }
+  setTicketCustomer(row); closeModal(); renderTicket();
 }
 
 // ---------- modals ----------
@@ -995,12 +1129,12 @@ function askReturnReason(done) {
     '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="reasonOk">Use this reason</button></div>');
 }
 
-function customItemModal() {
+function customItemModal(deptId) {
   S.modal = { type: 'custom' };
   var c = counts(), opts = S.depts.slice().sort(function (a, b) { return (c[a.id] ? 1 : 0) - (c[b.id] ? 1 : 0) || a.name.localeCompare(b.name); });
   modal('<h2>Custom amount</h2>' +
     '<label class="lb"><span>Price</span><span class="fld" style="height:54px"><span class="pre">$</span><input id="cPrice" inputmode="decimal" placeholder="0.00" style="font-size:22px"></span></label>' +
-    '<label class="lb"><span>Department</span><select class="sel" id="cDept">' + opts.map(function (d) { return '<option value="' + d.id + '">' + esc(d.name) + (taxable(d.id) ? '' : ' (no tax)') + '</option>'; }).join('') + '</select></label>' +
+    '<label class="lb"><span>Department</span><select class="sel" id="cDept">' + opts.map(function (d) { return '<option value="' + d.id + '"' + (d.id === deptId ? ' selected' : '') + '>' + esc(d.name) + (taxable(d.id) ? '' : ' (no tax)') + '</option>'; }).join('') + '</select></label>' +
     '<label class="lb"><span>Description (optional)</span><span class="fld"><input id="cDesc" placeholder="Shows on the receipt"></span></label>' +
     '<label class="lb"><span>Quantity</span><span class="fld"><input id="cQty" inputmode="numeric" value="1"></span></label>' +
     '<div class="sub">Tax follows the department’s setting for this store.</div>' +
@@ -1054,7 +1188,7 @@ function receiptStep(t) {
   var M = S.modal, change = M.pays.reduce(function (a, p) { return a + (p.tendered ? p.tendered - p.amount : 0); }, 0);
   modal('<h2>' + (change ? 'Change due ' + $c(change) : (t.total < 0 ? 'Refund ' : 'Paid ') + $c(Math.abs(t.total))) + '</h2>' +
     '<div class="sub">Receipt</div><div class="seg">' + ['print', 'email', 'both', 'none'].map(function (r) { return '<button data-act="rcpt" data-r="' + r + '" class="' + (M.receipt === r ? 'on' : '') + '">' + ({ print: 'Print', email: 'Email', both: 'Both', none: 'None' })[r] + '</button>'; }).join('') + '</div>' +
-    (M.receipt === 'email' || M.receipt === 'both' ? '<span class="fld"><input id="rcptEmail" type="email" placeholder="Customer email" value="' + esc(T.customer.email) + '" aria-label="Customer email"></span><div class="sub">The email is saved with the sale. Sending email receipts is switched on in a later step.</div>' : '') +
+    (M.receipt === 'email' || M.receipt === 'both' ? '<span class="fld"><input id="rcptEmail" type="email" placeholder="Customer email" value="' + esc(T.customer.email) + '" aria-label="Customer email"></span><div class="sub">Saved with the sale' + (T.customer.id && !T.customer.email ? ' and to the customer' : '') + '. Sending email receipts is switched on in a later step.</div>' : '') +
     '<div class="row"><button class="btn" style="flex:1" data-act="payBack">Back</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="complete"' + (S.busy ? ' disabled' : '') + '>Complete sale</button></div>');
 }
 
@@ -1066,7 +1200,7 @@ async function completeSale() {
     T.customer.email = em;
   }
   var payload = {
-    store_id: S.store, register_id: S.reg.id, customer_name: T.customer.name, customer_email: T.customer.email, customer_phone: T.customer.phone,
+    store_id: S.store, register_id: S.reg.id, customer_id: T.customer.id || null, customer_name: T.customer.name, customer_email: T.customer.email, customer_phone: T.customer.phone,
     receipt: M.receipt, tax_exempt: T.exempt, tax_exempt_reason: T.exemptReason, approval_pin: T.pin,
     lines: T.lines.map(function (l) { return { product_id: l.product_id, department_id: l.department_id, description: l.description, qty: l.qty, unit_price: l.price / 100,
       discount_type: l.disc ? l.disc.type : null, discount_value: l.disc ? Number(l.disc.value) : null, return_reason: l.return_reason }; }),
@@ -1177,7 +1311,7 @@ async function closeRegister() {
 
 // ---------- held tickets ----------
 async function holdTicket() {
-  var label = (T.customer.name || '').trim() || ('Ticket held ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  var label = (T.customer.name ? custName(T.customer) : '') || ('Ticket held ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
   await run(sb.from('pos_held_tickets').insert({ store_id: S.store, label: label, data: T, created_by_name: ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() }));
   T = newTicket(); CTR.held++; toast('Ticket held'); renderTicket();
 }
@@ -1257,10 +1391,28 @@ Object.assign(ACT, {
   closeModal: function () { closeModal(); },
   ctrDept: function (el) { CTR.dept = Number(el.dataset.id); renderBrowse(); },
   addProduct: function (el) { addProduct(Number(el.dataset.id)); },
-  customItem: function () {
-    if (T.mode === 'return' && !T.returnReason) return askReturnReason(customItemModal);
-    customItemModal();
+  customItem: function (el) {
+    var dept = el && el.dataset.dept ? Number(el.dataset.dept) : null;
+    if (T.mode === 'return' && !T.returnReason) return askReturnReason(function () { customItemModal(dept); });
+    customItemModal(dept);
   },
+  ctrView: function (el) { CTR.view = el.dataset.v === CTR.view ? 'home' : el.dataset.v; CTR.q = ''; if ($('ctrSearch')) $('ctrSearch').value = ''; renderArea(); },
+  clearSearch: function () { CTR.q = ''; $('ctrSearch').value = ''; renderArea(); $('ctrSearch').focus(); },
+  jump: function (el) { var t = $('L-' + el.dataset.l), box = $('allList'); if (t && box) box.scrollTop = t.offsetTop - box.offsetTop; },
+  findCustomer: function () { customerModal(); },
+  removeCustomer: function () { T.customer = newTicket().customer; renderTicket(); },
+  editCustomer: function () { customerForm(T.customer, true); },
+  newCustomer: function () { var q = (S.modal && S.modal.q) || ($('custQ') ? $('custQ').value : ''), pre = {};
+    if (/@/.test(q)) pre.email = q; else if (/\d{3}/.test(q)) pre.phone = q; else { var parts = q.trim().split(/\s+/); pre.first_name = parts.shift() || ''; pre.last_name = parts.join(' '); }
+    customerForm(pre, false); },
+  pickCustomer: function (el) {
+    var r = S.modal.results[Number(el.dataset.i)]; if (!r) return;
+    if (r.source === 'shipdesk') return customerForm({ first_name: r.first_name, last_name: r.last_name, phone: r.phone, email: r.email }, false);
+    setTicketCustomer(r); closeModal(); renderTicket();
+  },
+  saveCustomer: saveCustomer,
+  btnMove: function (el) { var i = Number(el.dataset.i); return moveButton(i, i + Number(el.dataset.d)); },
+  btnRemove: function (el) { var i = Number(el.dataset.i), ids = S.buttons.map(function (b) { return b.product_id; }).filter(function (id) { return S.prods.some(function (p) { return p.id === id; }); }); ids.splice(i, 1); return saveButtonOrder(ids); },
   customOk: function () {
     var pc = cents($('cPrice').value), qty = parseInt($('cQty').value, 10), dept = Number($('cDept').value);
     if (pc === null || isNaN(pc) || pc <= 0) return toast('Enter a price', true);
@@ -1397,7 +1549,6 @@ Object.assign(ACT, {
     await run(sb.rpc('pos_set_my_pin', { p_pin: a })); toast('PIN saved'); renderPin();
   }
 });
-document.addEventListener('input', function (e) { var t = e.target; if (t.dataset && t.dataset.cust) T.customer[t.dataset.cust] = t.value; });
 document.addEventListener('keydown', function (e) {
   if (e.key === 'Escape' && $('modalRoot') && $('modalRoot').innerHTML) { if (!(S.modal && S.modal.type === 'pay' && S.modal.pays.length)) closeModal(); }
   if (e.key === 'Enter' && e.target.id === 'pinIn') ACT.pinOk().catch(fail);
