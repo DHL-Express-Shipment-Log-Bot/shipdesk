@@ -2491,7 +2491,7 @@ async function renderFollowupBanner(storeId) {
   try {
     res = await withTimeout(
       getSB().from('customer_log')
-        .select('id,first_name,last_name,phone,email,log_date,service')
+        .select('id,first_name,last_name,phone,email,log_date,service,followup_notes')
         .eq('store_id', storeId)
         .eq('did_ship', false)
         .eq('no_contact_info', false)
@@ -2521,6 +2521,7 @@ async function renderFollowupBanner(storeId) {
           (r.service ? ' · ' + r.service : '') +
           ' <span style="color:rgba(255,255,255,0.3);">— logged ' + daysLabel + '</span>' +
         '</div>' +
+        (r.followup_notes ? '<div style="font-size:11px;color:#fbbf24;margin-top:3px;">Last: ' + escHtml(String(r.followup_notes).split('\n---\n').pop()) + '</div>' : '') +
       '</div>' +
       '<button onclick="markFollowupDone(\'' + r.id + '\',\'' + storeId + '\')" ' +
         'style="flex-shrink:0;background:#22c55e;border:none;color:#fff;padding:6px 12px;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">✓ Done</button>' +
@@ -2800,7 +2801,7 @@ function renderCustomersList(data) {
               (r.email ? '<span style="font-size:12px;color:#555;">✉ '+r.email+'</span>' : '') +
             '</div>' +
             (!r.did_ship && r.no_reason ? '<div style="font-size:12px;color:#d97706;margin-top:2px;">Reason: ' + r.no_reason + (r.no_reason_other ? ' — '+r.no_reason_other : '') + '</div>' : '') +
-            (r.followup_done && r.followup_method ? '<div style="font-size:12px;color:#555;margin-top:2px;">Follow-up: ' + r.followup_method + (r.followup_notes ? ' — '+r.followup_notes : '') + '</div>' : '') +
+            (!r.did_ship && r.followup_notes ? renderFollowupThread(r.followup_notes) : (r.followup_done && r.followup_method ? '<div style="font-size:12px;color:#555;margin-top:2px;">Follow-up: ' + r.followup_method + '</div>' : '')) +
             (r.notes ? '<div style="font-size:12px;color:#888;margin-top:2px;font-style:italic;">' + r.notes + '</div>' : '') +
           '</div>' +
           '<div style="display:flex;gap:6px;flex-shrink:0;align-items:flex-start;flex-wrap:wrap;justify-content:flex-end;">' +
@@ -3107,6 +3108,17 @@ async function deleteCustomer(id) {
 
 var _followupModalId = null;
 
+// Renders the follow-up note thread (newest first), one entry per line
+function renderFollowupThread(notes) {
+  if (!notes) return '';
+  var entries = String(notes).split('\n---\n').filter(Boolean).reverse();
+  return '<div style="margin-top:6px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;">' +
+    '<div style="font-size:10px;font-weight:700;color:#b45309;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px;">📞 Follow-up notes (' + entries.length + ')</div>' +
+    entries.map(function(e, i) {
+      return '<div style="font-size:12px;color:#444;padding:3px 0;' + (i < entries.length-1 ? 'border-bottom:1px solid #fef3c7;' : '') + '">' + escHtml(e).replace(/\n/g, '<br>') + '</div>';
+    }).join('') + '</div>';
+}
+
 function quickFollowup(id) {
   _followupModalId = id;
   var rec = (window._allCustomerData||[]).find(function(r){ return r.id === id; });
@@ -3120,8 +3132,8 @@ function quickFollowup(id) {
   var histEntries = document.getElementById('followup-modal-history-entries');
   if (rec && rec.followup_notes) {
     // Parse entries — stored as appended lines with timestamps
-    histEntries.innerHTML = rec.followup_notes.split('\n---\n').map(function(entry) {
-      return '<div style="padding:4px 0;border-bottom:1px solid #eee;last-child:border-bottom:none;">' + entry.replace(/\n/g, '<br>') + '</div>';
+    histEntries.innerHTML = rec.followup_notes.split('\n---\n').reverse().map(function(entry) {
+      return '<div style="padding:4px 0;border-bottom:1px solid #eee;">' + escHtml(entry).replace(/\n/g, '<br>') + '</div>';
     }).join('');
     histEl.style.display = 'block';
   } else {
@@ -3154,7 +3166,13 @@ async function submitFollowup(action) {
       var ln = (window._currentProfile.last_name || '').trim();
       initials = ((fn ? fn[0] : '') + (ln ? ln[0] : '')).toUpperCase();
     }
-    var nowStr = new Date().toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' })
+    if (!initials && window._currentProfile) {
+      var em = (window._currentProfile.email || window._currentProfile.first_name || '').trim();
+      initials = em ? em[0].toUpperCase() : '';
+    }
+    var _d = new Date();
+    var nowStr = _d.toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' })
+               + ' ' + _d.toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit' })
                + ' — ' + method + (initials ? ' [' + initials + ']' : '');
     var newEntry = newNote ? (nowStr + ': ' + newNote) : nowStr;
     var appendedNotes = existingNotes ? (existingNotes + '\n---\n' + newEntry) : newEntry;
