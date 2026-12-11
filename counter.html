@@ -174,6 +174,10 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(255,202,5,0.07)}
 .btnrow .handle{cursor:grab;color:var(--dim);font-size:16px;padding:0 4px;user-select:none}
 .btnrow .nm{flex:1;min-width:0;font-weight:700;font-size:13px}
 .btnrow .icon{width:32px;height:32px}
+.boxgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(66px,1fr));gap:8px}
+.box{height:58px;border-radius:10px;border:2px solid;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:2px;font-family:inherit;min-width:0}
+.box b{font-size:16px}
+.box small{font-size:10px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:0.9}
 #printArea{display:none}
 @media print{
   @page{size:80mm auto;margin:3mm}
@@ -347,7 +351,7 @@ async function afterLogin() {
   } else {
     S.store = S.profile.store_id;
   }
-  try { var t = localStorage.getItem('counter_tab'); if (t === 'products' || t === 'customers' || ((t === 'settings' || t === 'reports') && isAdmin())) S.tab = t; } catch (e) {}
+  try { var t = localStorage.getItem('counter_tab'); if (t === 'products' || t === 'customers' || t === 'mailboxes' || ((t === 'settings' || t === 'reports') && isAdmin())) S.tab = t; } catch (e) {}
   await loadCatalog();
   await loadStore();
   renderShell();
@@ -393,6 +397,7 @@ function renderShell() {
     '<nav class="tabs" aria-label="Sections">' +
     '<button data-act="tab" data-tab="counter" class="' + (S.tab === 'counter' ? 'on' : '') + '">Counter</button>' +
     '<button data-act="tab" data-tab="customers" class="' + (S.tab === 'customers' ? 'on' : '') + '">Customers</button>' +
+    '<button data-act="tab" data-tab="mailboxes" class="' + (S.tab === 'mailboxes' ? 'on' : '') + '">Mailboxes</button>' +
     '<button data-act="tab" data-tab="products" class="' + (S.tab === 'products' ? 'on' : '') + '">Products</button>' +
     (isAdmin() ? '<button data-act="tab" data-tab="reports" class="' + (S.tab === 'reports' ? 'on' : '') + '">Reports</button>' : '') +
     (isAdmin() ? '<button data-act="tab" data-tab="settings" class="' + (S.tab === 'settings' ? 'on' : '') + '">Settings</button>' : '') +
@@ -402,7 +407,7 @@ function renderShell() {
     if (T.lines.length) { toast('Finish, hold or cancel the current ticket before switching stores', true); e.target.value = S.store; return; }
     if (Object.keys(S.edits).length || Object.keys(S.setEdits).length) { if (!confirm('You have unsaved changes for this store. Switch anyway and lose them?')) { e.target.value = S.store; return; } }
     S.store = e.target.value; try { localStorage.setItem('counter_store', S.store); } catch (x) {}
-    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false;
+    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null;
     $('view').innerHTML = '<div class="spin">Loading…</div>';
     try { await loadStore(); renderView(); } catch (x) { fail(x); }
   });
@@ -414,6 +419,7 @@ function renderView() {
   else if (S.tab === 'reports' && isAdmin()) renderReports();
   else if (S.tab === 'products') renderProducts();
   else if (S.tab === 'customers') renderCustomers();
+  else if (S.tab === 'mailboxes') renderMailboxes();
   else { S.tab = 'counter'; renderCounter(); }
 }
 
@@ -1046,7 +1052,7 @@ function renderTicket() {
       (l.product_id ? '' : ' · ' + esc((deptById(l.department_id) || {}).name || '')) + (c.taxable ? '' : ' · no tax') +
       (l.disc ? ' · ' + esc(l.disc.type === 'pct' ? l.disc.value + '% off' : '$' + Number(l.disc.value).toFixed(2) + ' off') + ' (' + $c(-c.disc) + ')' : '') +
       (l.qty < 0 ? ' · Return: ' + esc(l.return_reason) : '') + '</span></div>' +
-      '<div class="qty"><button data-act="qty" data-key="' + l.key + '" data-d="-1" aria-label="One less">−</button><span>' + Math.abs(l.qty) + '</span><button data-act="qty" data-key="' + l.key + '" data-d="1" aria-label="One more">+</button></div>' +
+      (l.mbGroup ? '<div class="qty"><span>' + Math.abs(l.qty) + '</span></div>' : '<div class="qty"><button data-act="qty" data-key="' + l.key + '" data-d="-1" aria-label="One less">−</button><span>' + Math.abs(l.qty) + '</span><button data-act="qty" data-key="' + l.key + '" data-d="1" aria-label="One more">+</button></div>') +
       '<span class="amt">' + $c(c.net) + '</span>' +
       '<button class="icon" data-act="discount" data-key="' + l.key + '" aria-label="Discount ' + esc(l.description) + '" title="Discount">%</button>' +
       '<button class="icon x" data-act="voidLine" data-key="' + l.key + '" aria-label="Void ' + esc(l.description) + '" title="Void item">×</button></div>';
@@ -1139,8 +1145,9 @@ async function saveCustomer() {
   var rec = readCustFields(); if (!rec) return;
   var row = await upsertCustomer(S.modal.edit ? S.modal.id : null, rec);
   toast(S.modal.edit ? 'Customer saved' : 'Customer added');
-  setTicketCustomer(row); closeModal(); renderTicket();
+  setTicketCustomer(row); closeModal(); renderTicket(); afterCustomer();
 }
+function afterCustomer() { var f = S.afterCustomer; S.afterCustomer = null; if (f) f(); }
 
 // ---------- modals ----------
 function modal(html) { $('modalRoot').innerHTML = '<div class="modal-bg"><div class="modal" role="dialog" aria-modal="true">' + html + '</div></div>'; var f = $('modalRoot').querySelector('input,select,button.y'); if (f) f.focus(); }
@@ -1236,6 +1243,7 @@ async function completeSale() {
     receipt: M.receipt, tax_exempt: T.exempt, tax_exempt_reason: T.exemptReason, approval_pin: T.pin,
     lines: T.lines.map(function (l) { return { product_id: l.product_id, department_id: l.department_id, description: l.description, qty: l.qty, unit_price: l.price / 100,
       discount_type: l.disc ? l.disc.type : null, discount_value: l.disc ? Number(l.disc.value) : null, return_reason: l.return_reason }; }),
+    mailbox_actions: T.lines.filter(function (l) { return l.mbAction; }).map(function (l) { return l.mbAction; }),
     payments: M.pays.map(function (p) { return { method: p.method, amount: p.amount / 100, tendered: p.tendered != null ? p.tendered / 100 : null, reference: p.reference }; })
   };
   S.busy = true; receiptStep(t);
@@ -1471,7 +1479,7 @@ Object.assign(ACT, {
   openRegister: openRegister,
   closeRegister: closeRegisterModal,
   closeOk: closeRegister,
-  closeModal: function () { closeModal(); },
+  closeModal: function () { S.afterCustomer = null; closeModal(); },
   ctrDept: function (el) { CTR.dept = Number(el.dataset.id); CTR.view = 'depts'; renderArea(); },
   browseAll: function () { CTR.view = 'all'; renderArea(); },
   addProduct: function (el) { addProduct(Number(el.dataset.id)); },
@@ -1491,7 +1499,7 @@ Object.assign(ACT, {
   pickCustomer: function (el) {
     var r = S.modal.results[Number(el.dataset.i)]; if (!r) return;
     if (r.source === 'shipdesk') return customerForm({ first_name: r.first_name, last_name: r.last_name, phone: r.phone, email: r.email }, false);
-    setTicketCustomer(r); closeModal(); renderTicket();
+    setTicketCustomer(r); closeModal(); renderTicket(); afterCustomer();
   },
   saveCustomer: saveCustomer,
   cusNew: function () { CUS.sel = null; CUS.isNew = true; CUS.confirmDel = false; renderCusTable(); renderCusPanel(); if ($('cuFirst')) $('cuFirst').focus(); },
@@ -1528,7 +1536,7 @@ Object.assign(ACT, {
     closeModal(); renderTicket();
   },
   qty: function (el) {
-    var l = lineByKey(el); if (!l) return;
+    var l = lineByKey(el); if (!l || l.mbGroup) return;
     var d = Number(el.dataset.d), mag = Math.abs(l.qty) + d;
     if (mag < 1) return ACT.voidLine(el);
     l.qty = (l.qty < 0 ? -1 : 1) * mag;
@@ -1537,10 +1545,14 @@ Object.assign(ACT, {
   },
   voidLine: async function (el) {
     var l = lineByKey(el); if (!l) return;
-    var c = lineCalc(l);
-    T.lines = T.lines.filter(function (x) { return x !== l; });
+    var gone = l.mbGroup ? T.lines.filter(function (x) { return x.mbGroup === l.mbGroup; }) : [l];
+    T.lines = T.lines.filter(function (x) { return gone.indexOf(x) < 0; });
     renderTicket();
-    try { await logEvent('void_item', c.net / 100, Math.abs(l.qty) + ' x ' + l.description, null); } catch (e) { fail(e); }
+    if (!S.reg) return;
+    for (var i = 0; i < gone.length; i++) {
+      var c = lineCalc(gone[i]);
+      try { await logEvent('void_item', c.net / 100, Math.abs(gone[i].qty) + ' x ' + gone[i].description, null); } catch (e) { fail(e); }
+    }
   },
   discount: function (el) { discountModal(Number(el.dataset.key)); },
   dtype: function (el) { S.modal.dtype = el.dataset.t; var l = T.lines.find(function (x) { return x.key === S.modal.key; }); var v = $('dVal').value; discountModal(S.modal.key); S.modal.dtype = el.dataset.t; $('dVal').value = v; $('dPre').textContent = el.dataset.t === 'amt' ? '$' : ''; $('dSuf').textContent = el.dataset.t === 'pct' ? '%' : 'off'; document.querySelectorAll('.seg button[data-act=dtype]').forEach(function (b) { b.classList.toggle('on', b.dataset.t === el.dataset.t); }); void l; },
@@ -1621,6 +1633,7 @@ Object.assign(ACT, {
   recallOne: function (el) { return recallOne(Number(el.dataset.id)); },
   pay: function () {
     if (!T.lines.length) return;
+    if (T.lines.some(function (l) { return l.mbAction && l.mbAction.type === 'open'; }) && !T.customer.id) return toast('Pick the box holder as the customer before paying', true);
     if (T.lines.some(function (l) { return needsApproval(l); }) && !T.pin) return askPin('A discount on this ticket needs approval.', payModal);
     S.modal = null; payModal();
   },
@@ -1660,6 +1673,277 @@ document.addEventListener('keydown', function (e) {
   if (e.key === 'Enter' && e.target.id === 'browseQ') { var bq = e.target.value.trim().toLowerCase(); var hits = S.prods.filter(function (p) { return (p.sku || '').toLowerCase() === bq; });
     if (!hits.length) hits = S.prods.filter(function (p) { return p.name.toLowerCase().indexOf(bq) > -1; }); if (bq && hits.length === 1) addProduct(hits[0].id); }
   if (e.key === 'Enter' && e.target.id === 'floatIn') openRegister().catch(fail);
+});
+
+// ---------------------------------------------------------------------------
+// Mailboxes
+// ---------------------------------------------------------------------------
+var MB = { boxes: [], today: null, filter: 'all', q: '', sel: null, mode: null, view: 'grid', hist: [] };
+var LEVELS = [['personal', 'Personal'], ['business', 'Business'], ['corporate', 'Corporate']];
+var MB_STATUS = { open: ['Open', '#141414', 'rgba(255,255,255,0.75)', 'rgba(255,255,255,0.25)'], active: ['Active', '#1f3d33', '#8de3bb', '#2d6a4f'],
+  renew: ['Renews in 30 days', '#4a3a00', '#ffd84d', '#ffca05'], late: ['Past due', '#4a1620', '#ff9bab', '#d71736'], out: ['Out of service', '#2a2a2a', 'rgba(255,255,255,0.4)', 'rgba(255,255,255,0.12)'] };
+
+function deptByName(n) { return S.depts.find(function (d) { return d.name.toLowerCase() === n.toLowerCase(); }); }
+function mbDept() { var d = deptByName('Mailbox') || deptByName('Mailboxes'); return d ? d.id : (S.depts[0] && S.depts[0].id); }
+function shipDept() { var d = deptByName('Shipping') || deptByName('USPS Priority'); return d ? d.id : mbDept(); }
+function setC(k) { var v = num(S.settings[k]); return (v === null || isNaN(v)) ? null : Math.round(v * 100); }
+function setN(k, dflt) { var v = num(S.settings[k]); return (v === null || isNaN(v)) ? dflt : v; }
+function fmtD(d) { if (!d) return ''; var x = new Date(String(d).slice(0, 10) + 'T12:00:00'); return x.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }); }
+function addMonthsISO(iso, months) { var d = new Date(iso + 'T12:00:00'); var day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + months); var last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); d.setDate(Math.min(day, last)); d.setDate(d.getDate() - 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function nextDayISO(iso) { var d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function levelName(l) { return ({ personal: 'Personal', business: 'Business', corporate: 'Corporate' })[l] || l; }
+function termName(t, covered) { return t === '12' ? '12 months + ' + (covered - 12) + ' free' : t === '6' ? '6 months' : 'Month to month'; }
+function holderName(b) { return custName({ first_name: b.first_name, last_name: b.last_name, business_name: b.business_name }); }
+
+// price of a plan from this store's Settings. Returns { ok, missing[], monthly, addons, paid, covered, amount } in cents
+function planCalc(level, term, names, biz, isOpen) {
+  var missing = [];
+  var monthly = term === 'm2m' ? setC('mb_' + level + '_m2m') : setC('mb_' + level + '_rate');
+  if (monthly === null) missing.push(levelName(level) + (term === 'm2m' ? ' month to month rate' : ' rate'));
+  var an = setC('mb_addon_name'), ab = setC('mb_addon_business');
+  if (names > 0 && an === null) missing.push('Additional mail name price');
+  if (biz > 0 && ab === null) missing.push('Additional business price');
+  var free = setN('mb_free_months', 2), minM = setN('mb_m2m_min_months', 3);
+  var paid = term === '6' ? 6 : term === '12' ? 12 : (isOpen ? minM : 1);
+  var covered = term === '12' ? 12 + free : paid;
+  var addons = names * (an || 0) + biz * (ab || 0);
+  return { ok: !missing.length, missing: missing, monthly: monthly || 0, addons: addons, paid: paid, covered: covered, amount: ((monthly || 0) + addons) * paid };
+}
+
+async function loadBoard() {
+  var r = await run(sb.rpc('pos_mailbox_board', { p_store: S.store }));
+  MB.boxes = r.boxes || []; MB.today = r.today;
+}
+function boxById(id) { return MB.boxes.find(function (b) { return b.id === id; }); }
+
+async function renderMailboxes() {
+  $('view').innerHTML = '<div class="spin">Loading mailboxes…</div>';
+  try { await loadBoard(); } catch (e) { fail(e); $('view').innerHTML = '<div class="empty">Could not load mailboxes. Has 06_counter_mailboxes.sql been run in Supabase?</div>'; return; }
+  drawMailboxes();
+}
+function mbCounts() { var c = { all: MB.boxes.length, open: 0, active: 0, renew: 0, late: 0, out: 0 }; MB.boxes.forEach(function (b) { c[b.status]++; }); return c; }
+function drawMailboxes() {
+  var c = mbCounts();
+  var chip = function (k, label, color) { return '<button class="chip' + (MB.filter === k ? ' on' : '') + '" data-act="mbFilter" data-f="' + k + '">' + (color ? '<span style="display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px;background:' + color + '"></span>' : '') + label + ' ' + c[k] + '</button>'; };
+  $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Mailboxes</h1><div class="sub">' + esc(storeLabel(S.store)) + ' · ' + (c.all - c.open - c.out) + ' rented of ' + (c.all - c.out) + '</div></div>' +
+    '<div style="margin-left:auto" class="row" style="gap:8px"><button class="btn' + (MB.view === 'list' ? ' y' : '') + '" data-act="mbView">' + (MB.view === 'list' ? 'Show box grid' : 'Renewals and past due (' + (c.renew + c.late) + ')') + '</button>' +
+    (canEditStore() ? '<button class="btn" data-act="mbAddBoxes">+ Add boxes</button>' : '') + '</div></div>' +
+    '<div class="row" style="gap:8px">' + chip('all', 'All') + chip('open', 'Open', MB_STATUS.open[3]) + chip('active', 'Active', MB_STATUS.active[3]) + chip('renew', 'Renewing', MB_STATUS.renew[3]) + chip('late', 'Past due', MB_STATUS.late[3]) + (c.out ? chip('out', 'Out of service', MB_STATUS.out[3]) : '') + '</div>' +
+    '<div class="layout"><section class="content"><label class="fld" style="height:46px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
+    '<input id="mbQ" type="search" aria-label="Find a mailbox" placeholder="Find a box by number, name, business or phone" value="' + esc(MB.q) + '" autocomplete="off"></label><div id="mbMain"></div></section><aside class="drawer" id="mbPanel"></aside></div>';
+  $('mbQ').addEventListener('input', function (e) { MB.q = e.target.value; drawMbMain(); });
+  $('mbQ').addEventListener('keydown', function (e) { if (e.key === 'Enter') { var n = Number(e.target.value.trim()); var b = MB.boxes.find(function (x) { return x.number === n; }); if (b) selectBox(b.id).catch(fail); } });
+  drawMbMain(); drawMbPanel();
+}
+function mbVisible() {
+  var q = MB.q.trim().toLowerCase(), d = q.replace(/\D/g, '');
+  return MB.boxes.filter(function (b) {
+    if (MB.filter !== 'all' && b.status !== MB.filter) return false;
+    if (!q) return true;
+    if (String(b.number) === q || String(b.number).indexOf(q) === 0 && /^\d+$/.test(q)) return true;
+    return b.rental_id && ([holderName(b), b.business_name, b.email].some(function (x) { return (x || '').toLowerCase().indexOf(q) > -1; }) || (d.length >= 3 && (b.phone || '').replace(/\D/g, '').indexOf(d) > -1));
+  });
+}
+function drawMbMain() {
+  var el = $('mbMain'); if (!el) return;
+  if (MB.view === 'list') {
+    var rows = MB.boxes.filter(function (b) { return b.status === 'renew' || b.status === 'late'; }).sort(function (a, b) { return a.paid_through < b.paid_through ? -1 : 1; });
+    el.innerHTML = rows.length ? '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:8%">Box</th><th scope="col" style="width:24%">Holder</th><th scope="col" style="width:16%">Phone</th><th scope="col" style="width:20%">Email</th><th scope="col" style="width:16%">Paid through</th><th scope="col" style="width:16%">Plan</th></tr></thead><tbody>' +
+      rows.map(function (b) {
+        return '<tr><th scope="row"><button class="linkbtn" data-act="mbPick" data-id="' + b.id + '"><span class="pname">' + b.number + '</span></button></th><td>' + esc(holderName(b)) + '</td><td>' + esc(b.phone || '') + '</td><td>' + esc(b.email || '') + '</td>' +
+          '<td style="color:' + (b.status === 'late' ? 'var(--pink)' : 'var(--y)') + ';font-weight:700">' + esc(fmtD(b.paid_through)) + '<div class="psub">' + (b.days_left < 0 ? Math.abs(b.days_left) + ' days past due' : b.days_left === 0 ? 'Due today' : 'in ' + b.days_left + ' days') + '</div></td>' +
+          '<td>' + esc(levelName(b.service_level)) + '<div class="psub">' + esc(termName(b.term, 12 + setN('mb_free_months', 2))) + '</div></td></tr>';
+      }).join('') + '</tbody></table></div><div class="sub">Reminder emails and texts go out automatically once email sending is set up. For now, call or email these customers.</div>'
+      : '<div class="empty">No boxes renewing in the next 30 days or past due.</div>';
+    return;
+  }
+  var list = mbVisible();
+  el.innerHTML = list.length ? '<div class="boxgrid">' + list.map(function (b) {
+    var st = MB_STATUS[b.status];
+    return '<button class="box" data-act="mbPick" data-id="' + b.id + '" style="background:' + st[1] + ';color:' + st[2] + ';border-color:' + (MB.sel === b.id ? '#fff' : st[3]) + '" aria-label="Box ' + b.number + ', ' + st[0] + (b.rental_id ? ', ' + esc(holderName(b)) : '') + '">' +
+      '<b>' + b.number + '</b><small>' + esc(b.rental_id ? (b.last_name || b.business_name || b.first_name || '') : (b.status === 'out' ? 'Out' : (b.size || 'Open'))) + '</small></button>';
+  }).join('') + '</div>' : '<div class="empty">No boxes match.</div>';
+}
+
+async function selectBox(id) { MB.sel = id; MB.mode = null; MB.hist = []; drawMbMain(); drawMbPanel(); try { MB.hist = await run(sb.rpc('pos_mailbox_history', { p_mailbox: id })) || []; drawMbPanel(); } catch (e) { fail(e); } }
+
+function drawMbPanel() {
+  var el = $('mbPanel'); if (!el) return;
+  if (MB.mode === 'add') {
+    el.innerHTML = '<section class="card edit" style="display:flex;flex-direction:column;gap:12px;border-color:var(--y)"><h2>Add boxes</h2><div class="sub">Add one box or a range. Numbers that already exist are skipped.</div>' +
+      '<div class="grid2"><label class="lb"><span>From box</span><span class="fld"><input id="abFrom" inputmode="numeric"></span></label><label class="lb"><span>To box (optional)</span><span class="fld"><input id="abTo" inputmode="numeric"></span></label></div>' +
+      '<label class="lb"><span>Size (optional)</span><span class="fld"><input id="abSize" placeholder="For example Small, Medium, Large"></span></label>' +
+      '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbCancel">Cancel</button><button class="btn y" style="flex:1" data-act="mbAddOk">Add boxes</button></div></section>';
+    return;
+  }
+  var b = boxById(MB.sel);
+  if (!b) { el.innerHTML = '<section class="card sub">Pick a box to open, renew, forward mail or see its history. Type a box number and press Enter to jump to it.</section>'; return; }
+  var st = MB_STATUS[b.status], h = '<section class="card" style="display:flex;flex-direction:column;gap:12px">' +
+    '<div class="row" style="gap:12px;flex-wrap:nowrap"><span style="min-width:58px;height:52px;border-radius:12px;background:var(--y);color:#1a1a1a;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;padding:0 8px">' + b.number + '</span>' +
+    '<div style="flex:1;min-width:0"><b style="font-size:17px">' + (b.rental_id ? esc(holderName(b)) : 'Box ' + b.number) + '</b><div class="psub">' + esc([b.rental_id && b.business_name && (b.first_name || b.last_name) ? b.business_name : '', b.size, b.lock_number ? 'Lock ' + b.lock_number : ''].filter(Boolean).join(' · ') || 'No size or lock number yet') + '</div></div>' +
+    '<span class="tag" style="background:' + st[1] + ';color:' + st[2] + '">' + st[0] + '</span></div>';
+  if (b.rental_id) {
+    h += '<div class="grid2">' +
+      '<div class="stat"><div>Service level</div><div style="font-size:16px">' + esc(levelName(b.service_level)) + '</div></div>' +
+      '<div class="stat"><div>Term</div><div style="font-size:16px">' + esc(termName(b.term, 12 + setN('mb_free_months', 2))) + '</div></div>' +
+      '<div class="stat"><div>Paid through</div><div style="font-size:16px;color:' + (b.status === 'late' ? 'var(--pink)' : b.status === 'renew' ? 'var(--y)' : '#fff') + '">' + esc(fmtD(b.paid_through)) + '</div></div>' +
+      '<div class="stat"><div>Add-ons</div><div style="font-size:16px">' + ((b.addon_names || 0) + (b.addon_businesses || 0) ? (b.addon_names ? b.addon_names + ' name' + (b.addon_names > 1 ? 's' : '') : '') + (b.addon_names && b.addon_businesses ? ', ' : '') + (b.addon_businesses ? b.addon_businesses + ' business' : '') : 'None') + '</div></div></div>' +
+      '<div class="psub">' + esc([b.phone, b.email].filter(Boolean).join(' · ') || 'No phone or email on file') + ' · since ' + esc(fmtD(b.start_date)) + '</div>' +
+      (b.status === 'late' ? '<div class="danger" style="padding:10px 12px"><b>Past due since ' + esc(fmtD(nextDayISO(b.paid_through))) + '</b>' + (setC('mb_late_fee') ? '<div class="sub">The ' + $c(setC('mb_late_fee')) + ' late fee is added when it’s renewed.</div>' : '') + '</div>' : '') +
+      '<button class="btn y" style="height:50px;font-size:16px" data-act="mbRenew">Renew box ' + b.number + '</button>' +
+      '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbForward">Forward mail</button><button class="btn" style="flex:1" data-act="mbAskClose">Close box</button></div>';
+    if (MB.mode === 'close') h += '<div class="danger"><b>Close box ' + b.number + ' for ' + esc(holderName(b)) + '?</b><div class="sub">The box goes back to Open. Paid through ' + esc(fmtD(b.paid_through)) + '. Refunds, if any, are done on the Counter as a return.</div>' +
+      '<label class="lb"><span>Reason (optional)</span><span class="fld"><input id="mbCloseWhy" placeholder="For example: moved"></span></label><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbCancelMode">Keep it</button><button class="btn redf" style="flex:1" data-act="mbCloseOk">Close box</button></div></div>';
+  } else if (b.status === 'out') {
+    h += '<div class="sub">This box is out of service.' + (canEditStore() ? ' Edit the box to put it back in service.' : '') + '</div>';
+  } else {
+    h += '<div class="sub">Open' + (b.last_closed_on ? ' · last closed ' + esc(fmtD(b.last_closed_on)) : '') + '. Any service level can go on any box.</div>' +
+      '<button class="btn y" style="height:50px;font-size:16px" data-act="mbOpen">Open box ' + b.number + '</button>';
+  }
+  if (canEditStore()) {
+    h += MB.mode === 'edit'
+      ? '<div class="card" style="display:flex;flex-direction:column;gap:10px;background:#141414"><b>Edit box ' + b.number + '</b><div class="grid2"><label class="lb"><span>Size</span><span class="fld"><input id="ebSize" value="' + esc(b.size || '') + '"></span></label><label class="lb"><span>Lock number</span><span class="fld"><input id="ebLock" value="' + esc(b.lock_number || '') + '"></span></label></div>' +
+        '<label class="lb"><span>Notes</span><span class="fld"><input id="ebNotes" value="' + esc(b.notes || '') + '"></span></label><label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="ebIn"' + (b.in_service ? ' checked' : '') + (b.rental_id ? ' disabled' : '') + ' style="width:20px;height:20px;accent-color:#ffca05"><span>In service' + (b.rental_id ? ' (close the rental first to take it out)' : '') + '</span></label>' +
+        '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbCancelMode">Cancel</button><button class="btn y" style="flex:1" data-act="mbEditOk">Save box</button></div></div>'
+      : '<button class="btn" data-act="mbEdit">Edit box (size, lock, notes)</button>';
+  }
+  h += '</section>';
+  if (MB.hist.length) {
+    h += '<section class="card"><h2 style="margin-bottom:8px">History</h2>' + MB.hist.slice(0, 12).map(function (e) {
+      var label = ({ open: 'Opened', renew: 'Renewed', forward: 'Mail forwarded', late_fee: 'Late fee', late_fee_waived: 'Late fee waived', close: 'Closed', box_added: 'Box added', box_changed: 'Box changed' })[e.type] || e.type;
+      var det = e.type === 'open' || e.type === 'renew' ? 'through ' + fmtD((e.details || {}).paid_through) : e.type === 'forward' ? ((e.details || {}).tracking ? 'tracking ' + e.details.tracking : '') : e.type === 'close' ? ((e.details || {}).reason || '') : e.type === 'late_fee_waived' ? ((e.details || {}).reason || '') + ((e.details || {}).approved_by ? ' · ' + e.details.approved_by : '') : '';
+      return '<div class="kv"><span><b>' + esc(label) + '</b>' + (e.ticket_number ? ' · ticket ' + esc(e.ticket_number) : '') + '<span class="psub" style="display:block">' + esc(new Date(e.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + ' · ' + esc(e.user_name || '') + (det ? ' · ' + esc(det) : '') + '</span></span><span>' + (e.amount != null ? $c(Math.round(Number(e.amount) * 100)) : '') + '</span></div>';
+    }).join('') + '</section>';
+  }
+  el.innerHTML = h;
+}
+
+// ---------- open / renew ----------
+function boxOnTicket(id) { return T.lines.some(function (l) { return l.mbAction && l.mbAction.mailbox_id === id; }); }
+function planModal(mode) {
+  var b = boxById(MB.sel); if (!b) return;
+  var isOpen = mode === 'open';
+  if (boxOnTicket(b.id)) return toast('Box ' + b.number + ' is already on the ticket', true);
+  if (!isOpen && T.customer.id && T.customer.id !== b.customer_id) return toast('The ticket has a different customer. Finish or hold it first.', true);
+  var M = S.modal && S.modal.type === 'plan' && S.modal.box === b.id ? S.modal : { type: 'plan', mode: mode, box: b.id,
+    level: isOpen ? 'personal' : b.service_level, term: isOpen ? '6' : b.term, names: isOpen ? 0 : (b.addon_names || 0), biz: isOpen ? 0 : (b.addon_businesses || 0), waive: false, waiveWhy: '' };
+  S.modal = M;
+  var pc = planCalc(M.level, M.term, M.names, M.biz, isOpen);
+  var setup = isOpen ? (setC('mb_setup_fee') || 0) : 0;
+  var late = !isOpen && b.status === 'late' ? (setC('mb_late_fee') || 0) : 0;
+  var start = isOpen ? MB.today : nextDayISO(b.paid_through);
+  var through = addMonthsISO(start, pc.covered);
+  var total = pc.amount + setup + (M.waive ? 0 : late);
+  var cust = isOpen ? T.customer : { id: b.customer_id, first_name: b.first_name, last_name: b.last_name, business_name: b.business_name, phone: b.phone, email: b.email };
+  var seg = function (act, items, cur) { return '<div class="seg">' + items.map(function (x) { return '<button data-act="' + act + '" data-v="' + x[0] + '" class="' + (x[0] === cur ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>'; };
+  var free = setN('mb_free_months', 2);
+  modal('<h2>' + (isOpen ? 'Open box ' : 'Renew box ') + b.number + '</h2>' +
+    '<div class="custbox" style="padding:0;border:0">' + (cust && (cust.id || cust.name) ? '<div class="row" style="gap:10px;flex-wrap:nowrap"><span class="avatar">' + esc(initials(cust)) + '</span><div style="flex:1;min-width:0"><b>' + esc(custName(cust)) + '</b><div class="psub">' + esc([cust.phone, cust.email].filter(Boolean).join(' · ')) + '</div></div>' + (isOpen ? '<button class="btn sm" data-act="planCust">Change</button>' : '') + '</div>'
+      : '<button class="btn y" style="width:100%" data-act="planCust">+ Pick the box holder</button>') + '</div>' +
+    '<div class="sub">Service level</div>' + seg('planLevel', LEVELS.map(function (l) { var r = setC('mb_' + l[0] + '_rate'); return [l[0], l[1] + (r !== null ? ' ' + $c(r) : '')]; }), M.level) +
+    '<div class="sub">Term</div>' + seg('planTerm', [['6', '6 months'], ['12', '12 months +' + free + ' free'], ['m2m', 'Month to month']], M.term) +
+    (M.term === 'm2m' ? '<div class="sub">' + (isOpen ? setN('mb_m2m_min_months', 3) + ' month minimum paid up front, then monthly.' : 'Renews one month.') + '</div>' : '') +
+    '<div class="row" style="gap:8px;justify-content:space-between"><span>Additional mail names</span><div class="qty"><button data-act="planAdd" data-k="names" data-d="-1" aria-label="One less name">−</button><span>' + M.names + '</span><button data-act="planAdd" data-k="names" data-d="1" aria-label="One more name">+</button></div></div>' +
+    '<div class="row" style="gap:8px;justify-content:space-between"><span>Additional business</span><div class="qty"><button data-act="planAdd" data-k="biz" data-d="-1" aria-label="One less business">−</button><span>' + M.biz + '</span><button data-act="planAdd" data-k="biz" data-d="1" aria-label="One more business">+</button></div></div>' +
+    (pc.ok ? '<div>' +
+      '<div class="kv"><span>' + esc(levelName(M.level)) + ' ' + $c(pc.monthly) + (pc.addons ? ' + add-ons ' + $c(pc.addons) : '') + ' × ' + pc.paid + ' months</span><b>' + $c(pc.amount) + '</b></div>' +
+      (setup ? '<div class="kv"><span>Setup fee</span><b>' + $c(setup) + '</b></div>' : '') +
+      (late ? '<div class="kv"><span' + (M.waive ? ' style="text-decoration:line-through"' : '') + '>Late fee</span><b' + (M.waive ? ' style="text-decoration:line-through;color:var(--dim)"' : ' style="color:var(--pink)"') + '>' + $c(late) + '</b></div>' : '') +
+      '<div class="kv"><span>Covers</span><span>' + esc(fmtD(start)) + ' – ' + esc(fmtD(through)) + '</span></div>' +
+      '<div class="kv" style="font-size:18px"><b>Adds to the ticket</b><b style="color:var(--y)">' + $c(total) + '</b></div></div>'
+      : '<div class="danger"><b>Set these prices for this store first</b><div class="sub">' + esc(pc.missing.join(', ')) + '. ' + (isAdmin() ? 'Settings > Mailboxes.' : 'Ask a manager to set them in Settings.') + '</div></div>') +
+    (late ? (M.waive ? '<label class="lb"><span>Reason for waiving the late fee</span><span class="fld"><input id="waiveWhy" value="' + esc(M.waiveWhy) + '"></span></label><button class="btn" data-act="planWaive">Charge the late fee</button>'
+      : '<button class="btn" data-act="planWaive">Waive late fee' + (role() === 'associate' ? ' · manager PIN' : '') + '</button>') : '') +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="planOk"' + (pc.ok ? '' : ' disabled') + '>Add to ticket</button></div>');
+  if ($('waiveWhy')) $('waiveWhy').addEventListener('input', function (e) { M.waiveWhy = e.target.value; });
+}
+
+function planOk() {
+  var M = S.modal, b = boxById(M.box), isOpen = M.mode === 'open';
+  if (isOpen && !T.customer.id) return toast('Pick the box holder first', true);
+  var pc = planCalc(M.level, M.term, M.names, M.biz, isOpen); if (!pc.ok) return;
+  var late = !isOpen && b.status === 'late' ? (setC('mb_late_fee') || 0) : 0;
+  if (M.waive && !M.waiveWhy.trim()) return toast('Enter a reason for waiving the late fee', true);
+  var add = function () {
+    if (!isOpen && !T.customer.id) setTicketCustomer({ id: b.customer_id, first_name: b.first_name, last_name: b.last_name, business_name: b.business_name, email: b.email, phone: b.phone });
+    var g = 'mb' + (++_lineKey), md = mbDept();
+    var action = { type: M.mode, mailbox_id: b.id, rental_id: b.rental_id || null, service_level: M.level, term: M.term, addon_names: M.names, addon_businesses: M.biz,
+      months_covered: pc.covered, monthly_rate: pc.monthly / 100, amount: pc.amount / 100, late_fee: M.waive ? 0 : late / 100,
+      late_fee_waived: !!(late && M.waive), waived_amount: late && M.waive ? late / 100 : 0, waive_reason: late && M.waive ? M.waiveWhy.trim() : null };
+    T.mode = 'sale';
+    T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · ' + levelName(M.level) + ' Box · ' + termName(M.term, pc.covered) + (M.names || M.biz ? ' · add-ons' : ''), qty: 1, price: pc.amount, disc: null, mbGroup: g, mbAction: action });
+    if (isOpen && setC('mb_setup_fee')) T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · Setup fee', qty: 1, price: setC('mb_setup_fee'), disc: null, mbGroup: g });
+    if (late && !M.waive) T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · Late fee', qty: 1, price: late, disc: null, mbGroup: g });
+    closeModal(); toast('Box ' + b.number + ' added to the ticket');
+    S.tab = 'counter'; try { localStorage.setItem('counter_tab', 'counter'); } catch (e) {} renderShell();
+  };
+  if (M.waive && role() === 'associate' && !T.pin) return askPin('Waiving a late fee needs approval.', add);
+  add();
+}
+
+function forwardModal() {
+  var b = boxById(MB.sel); if (!b) return;
+  if (T.customer.id && T.customer.id !== b.customer_id) return toast('The ticket has a different customer. Finish or hold it first.', true);
+  var fee = setC('mb_forward_fee');
+  S.modal = { type: 'fwd', box: b.id };
+  modal('<h2>Forward mail · box ' + b.number + '</h2><div class="sub">' + esc(holderName(b)) + '. Buy the label in Stamps.com, then enter what it cost and the tracking number.</div>' +
+    '<div class="grid2"><label class="lb"><span>Stamps.com postage</span><span class="fld"><span class="pre">$</span><input id="fwPost" inputmode="decimal" placeholder="0.00"></span></label>' +
+    '<label class="lb"><span>Tracking number</span><span class="fld"><input id="fwTrack" placeholder="Scan or type"></span></label></div>' +
+    '<div class="kv"><span>Forwarding fee (store setting)</span><b>' + (fee !== null ? $c(fee) : 'Not set') + '</b></div>' +
+    (fee === null ? '<div class="sub">' + (isAdmin() ? 'Set the forwarding fee in Settings > Mailboxes.' : 'A manager can set the forwarding fee in Settings.') + ' Only the postage goes on the ticket for now.</div>' : '') +
+    '<div class="sub">Postage is charged at cost. It goes on the ticket, and the customer pays at the counter. Charging a card on file comes with Square.</div>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="fwdOk">Add to ticket</button></div>');
+  $('fwPost').focus();
+}
+function fwdOk() {
+  var b = boxById(S.modal.box), post = cents($('fwPost').value), track = $('fwTrack').value.trim(), fee = setC('mb_forward_fee') || 0;
+  if (post === null || isNaN(post) || post <= 0) return toast('Enter the postage', true);
+  if (!T.customer.id) setTicketCustomer({ id: b.customer_id, first_name: b.first_name, last_name: b.last_name, business_name: b.business_name, email: b.email, phone: b.phone });
+  var g = 'mb' + (++_lineKey);
+  T.mode = 'sale';
+  T.lines.push({ key: ++_lineKey, product_id: null, department_id: shipDept(), description: 'Box ' + b.number + ' · Forwarding postage' + (track ? ' · ' + track : ''), qty: 1, price: post, disc: null, mbGroup: g,
+    mbAction: { type: 'forward', mailbox_id: b.id, tracking: track || null, postage: post / 100, fee: fee / 100, amount: (post + fee) / 100 } });
+  if (fee) T.lines.push({ key: ++_lineKey, product_id: null, department_id: mbDept(), description: 'Box ' + b.number + ' · Mail forwarding fee', qty: 1, price: fee, disc: null, mbGroup: g });
+  closeModal(); toast('Forwarding added to the ticket');
+  S.tab = 'counter'; try { localStorage.setItem('counter_tab', 'counter'); } catch (e) {} renderShell();
+}
+
+Object.assign(ACT, {
+  mbFilter: function (el) { MB.filter = el.dataset.f; MB.view = 'grid'; drawMailboxes(); },
+  mbView: function () { MB.view = MB.view === 'list' ? 'grid' : 'list'; drawMailboxes(); },
+  mbPick: function (el) { if (MB.view === 'list') { MB.view = 'grid'; MB.filter = 'all'; drawMailboxes(); } return selectBox(Number(el.dataset.id)); },
+  mbAddBoxes: function () { MB.mode = 'add'; MB.sel = null; drawMbMain(); drawMbPanel(); if ($('abFrom')) $('abFrom').focus(); },
+  mbAddOk: async function () {
+    var f = parseInt($('abFrom').value, 10), t = $('abTo').value.trim() ? parseInt($('abTo').value, 10) : f;
+    if (!f || f < 1 || !t || t < f) return toast('Enter a box number, or a range like 181 to 200', true);
+    var n = await run(sb.rpc('pos_add_mailboxes', { p_store: S.store, p_from: f, p_to: t, p_size: $('abSize').value.trim() || null }));
+    toast(n ? 'Added ' + n + (n === 1 ? ' box' : ' boxes') : 'Those boxes already exist');
+    MB.mode = null; await loadBoard(); drawMailboxes();
+  },
+  mbCancel: function () { MB.mode = null; drawMbPanel(); },
+  mbCancelMode: function () { MB.mode = null; drawMbPanel(); },
+  mbEdit: function () { MB.mode = 'edit'; drawMbPanel(); },
+  mbEditOk: async function () {
+    var b = boxById(MB.sel);
+    await run(sb.from('pos_mailboxes').update({ size: $('ebSize').value.trim() || null, lock_number: $('ebLock').value.trim() || null, notes: $('ebNotes').value.trim() || null, in_service: b.rental_id ? true : $('ebIn').checked }).eq('id', b.id));
+    toast('Box saved'); MB.mode = null; await loadBoard(); drawMailboxes();
+  },
+  mbAskClose: function () { MB.mode = 'close'; drawMbPanel(); },
+  mbCloseOk: async function () {
+    var b = boxById(MB.sel);
+    await run(sb.rpc('pos_close_mailbox', { p_rental: b.rental_id, p_reason: $('mbCloseWhy').value }));
+    toast('Box ' + b.number + ' closed'); MB.mode = null; await loadBoard(); drawMailboxes(); return selectBox(b.id);
+  },
+  mbOpen: function () { S.modal = null; planModal('open'); },
+  mbRenew: function () { S.modal = null; planModal('renew'); },
+  mbForward: forwardModal,
+  fwdOk: fwdOk,
+  planLevel: function (el) { S.modal.level = el.dataset.v; planModal(S.modal.mode); },
+  planTerm: function (el) { S.modal.term = el.dataset.v; planModal(S.modal.mode); },
+  planAdd: function (el) { var k = el.dataset.k; S.modal[k] = Math.max(0, S.modal[k] + Number(el.dataset.d)); planModal(S.modal.mode); },
+  planWaive: function () { if ($('waiveWhy')) S.modal.waiveWhy = $('waiveWhy').value; S.modal.waive = !S.modal.waive; planModal(S.modal.mode); },
+  planCust: function () { var keep = S.modal; S.afterCustomer = function () { S.modal = keep; planModal(keep.mode); }; customerModal(); },
+  planOk: planOk
 });
 
 start();
