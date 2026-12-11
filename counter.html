@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShipDesk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.min.js"></script>
+<style>
+:root{--bg:#141414;--panel:#1f1f1f;--bar:#1a1a1a;--line:rgba(255,255,255,0.08);--line2:rgba(255,255,255,0.16);--mute:rgba(255,255,255,0.65);--dim:rgba(255,255,255,0.5);--y:#ffca05;--red:#d71736;--pink:#ff9bab;--green:#6ee7b7;--orange:#ffb38a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#fff;font-family:'DM Sans',system-ui,sans-serif;font-size:14px}
+a{color:inherit;text-decoration:none}
+button,input,select{font-family:inherit;font-size:inherit}
+input::placeholder{color:rgba(255,255,255,0.45)}
+.hidden{display:none !important}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:14px 24px;padding:12px 24px;border-bottom:1px solid var(--line);background:var(--bar)}
+.logo{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:700}
+.logo i{width:34px;height:34px;border-radius:9px;background:var(--y);display:flex;align-items:center;justify-content:center}
+nav.tabs{display:flex;flex-wrap:wrap;gap:6px}
+nav.tabs button{padding:9px 16px;border-radius:9px;border:0;background:transparent;color:rgba(255,255,255,0.75);font-weight:600;cursor:pointer}
+nav.tabs button.on{background:var(--y);color:#1a1a1a;font-weight:700}
+nav.tabs button:disabled{opacity:0.45;cursor:default}
+.hright{margin-left:auto;display:flex;align-items:center;gap:12px;color:var(--mute);font-size:13px}
+.pill{padding:6px 12px;border-radius:8px;background:rgba(255,255,255,0.07);font-weight:600;color:#fff}
+select.store{height:40px;padding:0 10px;border-radius:10px;background:#141414;color:#fff;border:1px solid var(--line2);font-weight:700}
+main{padding:20px 24px 32px;display:flex;flex-direction:column;gap:16px;max-width:1600px}
+h1{margin:0;font-size:24px;letter-spacing:-0.01em}
+h2{margin:0;font-size:16px}
+.sub{font-size:13px;color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
+.btn{height:44px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.22);background:transparent;color:#fff;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.y{background:var(--y);border-color:var(--y);color:#1a1a1a;font-weight:700}
+.btn.red{border-color:rgba(255,107,129,0.5);color:var(--pink);font-weight:700}
+.btn.redf{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+.btn.soft{background:rgba(255,202,5,0.16);border-color:transparent;color:var(--y);font-weight:700}
+.btn.sm{height:36px;padding:0 12px;font-size:12px;font-weight:700}
+.btn:disabled{opacity:0.45;cursor:default}
+.fld{display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;border-radius:10px;background:#141414;border:1px solid var(--line2)}
+.fld:focus-within{border-color:var(--y)}
+.fld input{flex:1;min-width:0;width:100%;background:transparent;border:0;outline:none;color:#fff;font-size:15px;font-weight:600}
+.fld .pre,.fld .suf{color:var(--dim);font-weight:600;white-space:nowrap;font-size:13px}
+.fld.edited{border-color:var(--y)}
+.fld.empty{border-color:rgba(255,138,76,0.45)}
+.fld.bad{border-color:var(--red)}
+label.lb{display:flex;flex-direction:column;gap:6px}
+label.lb>span{font-size:12px;font-weight:600;color:var(--mute)}
+select.sel{height:44px;padding:0 10px;border-radius:10px;background:#141414;color:#fff;border:1px solid var(--line2);font-weight:600}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+.bar.dirty{background:rgba(255,202,5,0.1);border-color:rgba(255,202,5,0.5)}
+.bar .t{font-size:14px;font-weight:700}
+.bar.dirty .t{color:var(--y)}
+.layout{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.side{flex:1 1 230px;max-width:270px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:10px;display:flex;flex-direction:column;gap:2px;max-height:calc(100vh - 220px);overflow-y:auto}
+.side .hd{padding:8px 10px 4px;font-size:12px;font-weight:700;color:var(--dim)}
+.side button.d{min-height:38px;padding:6px 10px;border-radius:9px;border:0;background:transparent;color:rgba(255,255,255,0.85);font-weight:600;display:flex;gap:8px;align-items:center;text-align:left;cursor:pointer;font-size:13px}
+.side button.d span:first-child{flex:1;min-width:0}
+.side button.d span:last-child{font-size:12px;opacity:0.7}
+.side button.d.on{background:rgba(255,202,5,0.14);color:var(--y)}
+.content{flex:999 1 600px;min-width:0;display:flex;flex-direction:column;gap:12px}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;background:rgba(255,255,255,0.1)}
+.tag.o{background:rgba(255,138,76,0.2);color:var(--orange)}
+.tag.g{background:rgba(52,211,153,0.16);color:var(--green)}
+.tag.y{background:rgba(255,202,5,0.18);color:var(--y)}
+.tablebox{overflow-x:auto}
+table.t{width:100%;min-width:720px;border-collapse:separate;border-spacing:0;overflow:clip;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+table.t th{font-size:12px;font-weight:600;color:var(--mute);text-align:left;padding:11px 14px;border-bottom:1px solid rgba(255,255,255,0.1)}
+table.t td,table.t tbody th{font-size:14px;padding:9px 14px;border-bottom:1px solid rgba(255,255,255,0.07);vertical-align:middle;text-align:left;color:#fff}
+table.t tbody tr:last-child td,table.t tbody tr:last-child th{border-bottom:0}
+table.t tr.sel td,table.t tr.sel th{background:rgba(255,202,5,0.07)}
+.r{text-align:right !important}
+.pname{font-weight:600}
+.psub{font-size:12px;color:var(--dim);margin-top:2px;font-weight:400}
+.pricebox{max-width:130px;height:40px}
+.low{color:var(--pink)}
+.drawer{flex:1 1 320px;max-width:380px;min-width:0;display:flex;flex-direction:column;gap:16px}
+.drawer .card.edit{border-color:var(--y);display:flex;flex-direction:column;gap:12px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.danger{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:12px;background:rgba(215,23,54,0.14);border:1px solid rgba(215,23,54,0.4)}
+.danger b{color:#ffb3bf}
+.slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.slot{min-height:46px;border-radius:10px;padding:8px;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;text-align:center;background:#141414;border:1px solid rgba(255,255,255,0.18)}
+.slot.empty{background:transparent;border-style:dashed;color:var(--dim)}
+.setrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:10px 0;border-top:1px solid rgba(255,255,255,0.07)}
+.setrow .lbl{flex:1 1 240px;min-width:0}
+.setrow .lbl b{font-size:14px}
+.setrow .lbl div{font-size:12px;color:var(--dim);margin-top:2px}
+.setrow .fld{width:180px}
+.colhd{display:flex;flex-wrap:wrap;gap:16px;margin-top:8px;font-size:12px;font-weight:600;color:var(--dim)}
+.colhd span:first-child{flex:1 1 240px}
+.colhd span{width:180px}
+.secnav{flex:1 1 220px;max-width:260px;display:flex;flex-direction:column;gap:4px;padding:8px;border-radius:16px;background:var(--panel);border:1px solid var(--line)}
+.secnav button{height:46px;padding:0 12px;border-radius:10px;border:0;background:transparent;color:rgba(255,255,255,0.85);font-weight:700;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px}
+.secnav button span{flex:1}
+.secnav button.on{background:rgba(255,202,5,0.14);color:var(--y)}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:12px 18px;border-radius:12px;background:#2d6a4f;color:#fff;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,0.4);z-index:50}
+.toast.err{background:var(--red)}
+.center{min-height:80vh;display:flex;align-items:center;justify-content:center;padding:24px}
+.login{width:100%;max-width:380px;display:flex;flex-direction:column;gap:14px}
+.empty{padding:28px;border-radius:14px;background:var(--panel);border:1px dashed rgba(255,255,255,0.2);color:rgba(255,255,255,0.75);line-height:1.6}
+.spin{color:var(--mute);padding:40px;text-align:center}
+</style>
+</head>
+<body>
+<div id="root"><div class="spin">Loading ShipDesk…</div></div>
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script>
+'use strict';
+// ---------------------------------------------------------------------------
+// Config: same Supabase project and logins as ShipDesk
+// ---------------------------------------------------------------------------
+var SUPABASE_URL = 'https://wbyjhjnhlcauwaxsufil.supabase.co';
+var SUPABASE_KEY = 'sb_publishable_zhHZxQxeEhJzLW_2QpDUxQ_QUHy5Lct';
+var sb = window.__COUNTER_SB__ || supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+var PER_PAGE = 25;
+var MAX_BUTTONS = 12;
+
+// Settings fields (keys are stored in pos_store_settings.settings)
+var PKG_TYPES = [['env', 'Envelope'], ['padded', 'Padded Envelope'], ['pak', 'Pak'], ['small', 'Small Box'], ['medium', 'Medium Box'], ['large', 'Large Box'], ['crate', 'Crate/Pallet'], ['other', 'Other']];
+function money(k) { return { k: k, pre: '$', type: 'num' }; }
+function permo(k) { return { k: k, pre: '$', suf: '/ mo', type: 'num' }; }
+function cnt(k, suf) { return { k: k, suf: suf, type: 'int' }; }
+var SECTIONS = [
+  { id: 'mail', label: 'Mailboxes', groups: [
+    { title: 'Service levels', note: 'Box size and service level are separate. The 6 and 12 month plans share one monthly rate.', cols: ['6 and 12 month rate', 'Month to month rate'], rows: [
+      { label: 'Personal Box', inputs: [permo('mb_personal_rate'), permo('mb_personal_m2m')] },
+      { label: 'Business Box', inputs: [permo('mb_business_rate'), permo('mb_business_m2m')] },
+      { label: 'Corporate Box', inputs: [permo('mb_corporate_rate'), permo('mb_corporate_m2m')] }] },
+    { title: 'Terms', cols: ['Value'], rows: [
+      { label: '12 month plan: free months added', help: 'Same monthly rate as 6 months, plus these months free.', inputs: [cnt('mb_free_months', 'months')] },
+      { label: 'Month to month: minimum paid up front', help: 'Then billed month to month.', inputs: [cnt('mb_m2m_min_months', 'months')] },
+      { label: 'Renewal reminders', help: 'Days before the due date, by email and text. Example: 30, 14, 3', inputs: [{ k: 'mb_reminder_days', suf: 'days', type: 'text' }] }] },
+    { title: 'Add-ons', note: 'Monthly add-ons a box can carry.', cols: ['Price per month'], rows: [
+      { label: 'Additional mail name', inputs: [permo('mb_addon_name')] },
+      { label: 'Additional business', inputs: [permo('mb_addon_business')] }] },
+    { title: 'Fees', cols: ['Amount'], rows: [
+      { label: 'Setup fee', help: 'Charged once when a box is opened. No key or service deposits.', inputs: [money('mb_setup_fee')] },
+      { label: 'Forwarding fee per shipment', help: 'Added on top of the Stamps.com postage.', inputs: [money('mb_forward_fee')] },
+      { label: 'Late fee', help: 'Added to the mailbox bill if unpaid by the due date.', inputs: [money('mb_late_fee')] }] }] },
+  { id: 'pkg', label: 'Packages', groups: [
+    { title: 'Storage fees by package type', note: 'Free days, then a fee for each extra day. Fees keep building up. Only managers and owners can waive them.', cols: ['Free days', 'Fee per extra day'],
+      rows: PKG_TYPES.map(function (t) { return { label: t[1], inputs: [cnt('pkg_' + t[0] + '_free_days', 'days'), money('pkg_' + t[0] + '_daily_fee')] }; }) },
+    { title: 'Staff alert', cols: ['Value'], rows: [{ label: 'Alert staff when a package has been held', inputs: [cnt('pkg_alert_days', 'days')] }] },
+    { title: 'Package hold agreement', note: 'For customers without a box who have non-USPS packages delivered to the store.', cols: ['Amount'], rows: [
+      { label: 'Setup fee', inputs: [money('hold_setup_fee')] },
+      { label: 'Charge per package', inputs: [money('hold_per_package')] },
+      { label: 'Free holding period', inputs: [cnt('hold_free_days', 'days')] },
+      { label: 'Daily fee after that', inputs: [money('hold_daily_fee')] }] }] },
+  { id: 'ship', label: 'Shipping and sales', groups: [
+    { title: 'USPS labels from Stamps.com', cols: ['Value'], rows: [
+      { label: 'Markup on Stamps.com cost', help: 'Added at the counter when the label cost is entered.', inputs: [{ k: 'usps_markup_pct', suf: '%', type: 'num' }] }] },
+    { title: 'Discounts', cols: ['Value'], rows: [
+      { label: 'Discounts above this need a manager PIN', inputs: [{ k: 'discount_pin_pct', suf: '%', type: 'num' }] }] },
+    { title: 'Product and service prices', note: 'Product prices for this store are set on the Products screen.', rows: [], link: 'products' }] },
+  { id: 'tax', label: 'Tax and register', groups: [
+    { title: 'Sales tax', note: 'Which departments are taxed is set per store on the Products screen, since state rules differ.', cols: ['Value'], rows: [
+      { label: 'Sales tax ID', inputs: [{ k: 'sales_tax_id', type: 'text' }] },
+      { label: 'Sales tax rate', inputs: [{ k: 'sales_tax_rate', suf: '%', type: 'num' }] }] },
+    { title: 'Register', cols: ['Amount'], rows: [
+      { label: 'Starting float', help: 'Counted when the register is opened.', inputs: [money('register_float')] }] }] },
+  { id: 'square', label: 'Square', owner: true, groups: [] },
+  { id: 'log', label: 'Change log', groups: [] }
+];
+var FIELD = {};
+SECTIONS.forEach(function (s) { s.groups.forEach(function (g) { g.rows.forEach(function (r) { r.inputs.forEach(function (f, i) {
+  f.label = r.label + (r.inputs.length > 1 ? ' · ' + g.cols[i].toLowerCase() : '');
+  if (s.id === 'mail' && g.title === 'Fees') f.label = 'Mailbox ' + f.label.charAt(0).toLowerCase() + f.label.slice(1);
+  if (g.title === 'Package hold agreement') f.label = 'Hold agreement ' + f.label.charAt(0).toLowerCase() + f.label.slice(1);
+  FIELD[f.k] = f;
+}); }); }); });
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+var S = {
+  user: null, profile: null, stores: [], store: null, tab: 'products',
+  depts: [], prods: [], prices: {}, tax: {}, stock: {}, buttons: [],
+  edits: {}, dept: null, q: '', page: 0, markup: '100',
+  drawer: null, confirmDel: false, deptMode: null, addingDept: false,
+  settings: {}, setEdits: {}, section: 'mail', log: [], logStore: 'all', busy: false
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+function $(id) { return document.getElementById(id); }
+function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function m2(n) { return '$' + Number(n).toFixed(2); }
+function num(v) { if (v === '' || v == null) return null; var n = Number(String(v).replace(/[$,%\s]/g, '')); return isFinite(n) ? n : NaN; }
+function role() { return S.profile ? S.profile.role : 'associate'; }
+function isOwner() { return role() === 'owner'; }
+function isAdmin() { return role() === 'owner' || role() === 'manager'; }
+function canEditStore() { return isOwner() || (role() === 'manager' && S.store === S.profile.store_id); }
+function storeName(id) { var s = S.stores.find(function (x) { return x.id === id; }); return s ? (s.name || s.id) : (id || ''); }
+function storeLabel(id) { var s = S.stores.find(function (x) { return x.id === id; }); if (!s) return id || ''; var n = String(s.id).replace(/^store/i, ''); return n + ' ' + (s.name || ''); }
+function toast(msg, err) { var t = $('toast'); t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); clearTimeout(toast._t); toast._t = setTimeout(function () { t.className = 'toast hidden'; }, err ? 6000 : 2600); }
+function fail(e) { console.error(e); toast((e && e.message) ? e.message : 'Something went wrong', true); }
+async function run(q) { var r = await q; if (r.error) throw r.error; return r.data; }
+async function fetchAll(build) {
+  var out = [], from = 0;
+  for (;;) {
+    var data = await run(build().range(from, from + 999));
+    out = out.concat(data || []);
+    if (!data || data.length < 1000) return out;
+    from += 1000;
+  }
+}
+function deptById(id) { return S.depts.find(function (d) { return d.id === id; }); }
+function taxable(deptId) { var v = S.tax[deptId]; return v === undefined ? true : v; }
+function priceOf(p) { return (p.id in S.edits) ? S.edits[p.id] : (S.prices[p.id] != null ? Number(S.prices[p.id]).toFixed(2) : ''); }
+function counts() { var c = {}; S.prods.forEach(function (p) { c[p.department_id] = (c[p.department_id] || 0) + 1; }); return c; }
+
+// ---------------------------------------------------------------------------
+// Auth and loading
+// ---------------------------------------------------------------------------
+async function start() {
+  try {
+    var sess = await sb.auth.getSession();
+    S.user = sess.data && sess.data.session ? sess.data.session.user : null;
+    if (!S.user) return renderLogin();
+    await afterLogin();
+  } catch (e) { fail(e); renderLogin(); }
+}
+
+function renderLogin(msg) {
+  $('root').innerHTML =
+    '<div class="center"><form class="login card" id="loginForm">' +
+    '<div class="logo"><i>' + LOGO + '</i>ShipDesk</div>' +
+    '<div class="sub">Sign in with your ShipDesk account.</div>' +
+    '<label class="lb"><span>Email</span><span class="fld"><input id="lemail" type="email" autocomplete="username" required></span></label>' +
+    '<label class="lb"><span>Password</span><span class="fld"><input id="lpass" type="password" autocomplete="current-password" required></span></label>' +
+    (msg ? '<div class="tag o" style="padding:8px 10px">' + esc(msg) + '</div>' : '') +
+    '<button class="btn y" type="submit">Sign in</button></form></div>';
+  $('loginForm').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var r = await sb.auth.signInWithPassword({ email: $('lemail').value.trim(), password: $('lpass').value });
+    if (r.error) return renderLogin(r.error.message);
+    S.user = r.data.user;
+    afterLogin().catch(fail);
+  });
+}
+
+async function afterLogin() {
+  $('root').innerHTML = '<div class="spin">Loading…</div>';
+  var prof = await run(sb.from('profiles').select('*').eq('id', S.user.id).limit(1));
+  S.profile = prof && prof[0];
+  if (!S.profile) { $('root').innerHTML = '<div class="center"><div class="card">Your login has no ShipDesk profile yet. Ask the owner to add you in ShipDesk.</div></div>'; return; }
+  S.stores = await run(sb.from('stores').select('*').order('id'));
+  if (isOwner()) {
+    var saved = null; try { saved = localStorage.getItem('counter_store'); } catch (e) {}
+    S.store = S.stores.some(function (s) { return s.id === saved; }) ? saved : (S.profile.store_id || (S.stores[0] && S.stores[0].id));
+  } else {
+    S.store = S.profile.store_id;
+  }
+  try { var t = localStorage.getItem('counter_tab'); if (t === 'settings' && isAdmin()) S.tab = 'settings'; } catch (e) {}
+  await loadCatalog();
+  await loadStore();
+  renderShell();
+}
+
+async function loadCatalog() {
+  S.depts = await fetchAll(function () { return sb.from('pos_departments').select('id,name,sort').is('deleted_at', null).order('sort').order('name'); });
+  S.prods = await fetchAll(function () { return sb.from('pos_products').select('id,department_id,name,sku,cost,reorder_level').is('deleted_at', null).order('name'); });
+  S.prods.forEach(function (p) { p.cost = Number(p.cost) || 0; });
+  if (!S.dept || !deptById(S.dept)) { var c = counts(); var first = S.depts.find(function (d) { return c[d.id]; }) || S.depts[0]; S.dept = first ? first.id : null; }
+}
+
+async function loadStore() {
+  var st = S.store;
+  var res = await Promise.all([
+    fetchAll(function () { return sb.from('pos_product_prices').select('product_id,price').eq('store_id', st); }),
+    fetchAll(function () { return sb.from('pos_department_tax').select('department_id,taxable').eq('store_id', st); }),
+    fetchAll(function () { return sb.from('pos_stock').select('product_id,on_hand').eq('store_id', st); }),
+    run(sb.from('pos_counter_buttons').select('product_id,position').eq('store_id', st).order('position')),
+    run(sb.from('pos_store_settings').select('settings').eq('store_id', st).limit(1))
+  ]);
+  S.prices = {}; res[0].forEach(function (r) { S.prices[r.product_id] = Number(r.price); });
+  S.tax = {}; res[1].forEach(function (r) { S.tax[r.department_id] = r.taxable; });
+  S.stock = {}; res[2].forEach(function (r) { S.stock[r.product_id] = r.on_hand; });
+  S.buttons = res[3] || [];
+  S.settings = (res[4] && res[4][0] && res[4][0].settings) || {};
+  S.edits = {}; S.setEdits = {};
+}
+
+// ---------------------------------------------------------------------------
+// Shell
+// ---------------------------------------------------------------------------
+var LOGO = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1a1a1a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"></path><path d="M3 8l9 5 9-5M12 13v8"></path></svg>';
+
+function renderShell() {
+  var name = ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() || S.user.email;
+  var storeCtl = isOwner()
+    ? '<select class="store" id="storeSel" aria-label="Store">' + S.stores.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === S.store ? ' selected' : '') + '>' + esc(storeLabel(s.id)) + '</option>'; }).join('') + '</select>'
+    : '<span class="pill">' + esc(storeLabel(S.store)) + '</span>';
+  $('root').innerHTML =
+    '<header><div class="logo"><i>' + LOGO + '</i>ShipDesk</div>' +
+    '<nav class="tabs" aria-label="Sections">' +
+    '<button disabled title="Build step 2">Counter</button>' +
+    '<button data-act="tab" data-tab="products" class="' + (S.tab === 'products' ? 'on' : '') + '">Products</button>' +
+    (isAdmin() ? '<button data-act="tab" data-tab="settings" class="' + (S.tab === 'settings' ? 'on' : '') + '">Settings</button>' : '') +
+    '</nav><div class="hright">' + storeCtl + '<span>' + esc(name) + ' · ' + esc(role()) + '</span><button class="btn sm" data-act="signout">Sign out</button></div></header>' +
+    '<main id="view"></main>';
+  if ($('storeSel')) $('storeSel').addEventListener('change', async function (e) {
+    if (Object.keys(S.edits).length || Object.keys(S.setEdits).length) { if (!confirm('You have unsaved changes for this store. Switch anyway and lose them?')) { e.target.value = S.store; return; } }
+    S.store = e.target.value; try { localStorage.setItem('counter_store', S.store); } catch (x) {}
+    S.drawer = null; S.deptMode = null; S.page = 0;
+    $('view').innerHTML = '<div class="spin">Loading…</div>';
+    try { await loadStore(); renderView(); } catch (x) { fail(x); }
+  });
+  renderView();
+}
+
+function renderView() { if (S.tab === 'settings' && isAdmin()) renderSettings(); else renderProducts(); }
+
+// ---------------------------------------------------------------------------
+// Products and prices
+// ---------------------------------------------------------------------------
+function renderProducts() {
+  var admin = isAdmin(), edit = canEditStore();
+  $('view').innerHTML =
+    '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Products and prices</h1>' +
+    '<div class="sub">Prices and tax for <b>' + esc(storeLabel(S.store)) + '</b> · one product list for all stores · ' + S.prods.length + ' products in ' + S.depts.length + ' departments</div></div>' +
+    (admin ? '<div style="margin-left:auto"><button class="btn y" data-act="newProduct">+ New product</button></div>' : '') + '</div>' +
+    '<div id="pbar"></div>' +
+    '<div class="layout"><nav class="side" id="deptNav" aria-label="Departments"></nav>' +
+    '<section class="content">' +
+    '<label class="fld" style="height:46px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
+    '<input id="search" type="search" aria-label="Search products" placeholder="Search all products by name or SKU, or scan" value="' + esc(S.q) + '"></label>' +
+    '<div class="card" id="deptHead"></div><div id="ptable"></div></section>' +
+    '<aside class="drawer" id="drawer"></aside></div>';
+  $('search').addEventListener('input', function (e) { S.q = e.target.value; S.page = 0; renderDeptNav(); renderDeptHead(); renderTable(); });
+  renderBar(); renderDeptNav(); renderDeptHead(); renderTable(); renderDrawer();
+  void edit;
+}
+
+function dirtyIds() { return Object.keys(S.edits).filter(function (id) { return S.edits[id] !== (S.prices[id] != null ? Number(S.prices[id]).toFixed(2) : ''); }); }
+
+function renderBar() {
+  var el = $('pbar'); if (!el) return;
+  var d = dirtyIds(), edit = canEditStore();
+  var bad = d.filter(function (id) { var n = num(S.edits[id]); return n !== null && (isNaN(n) || n < 0); });
+  var priced = S.prods.filter(function (p) { return priceOf(p) !== ''; }).length;
+  if (!isAdmin()) {
+    el.innerHTML = '<div class="bar"><div><div class="t">Read only</div><div class="sub">Only owners and managers can change prices, products or departments.</div></div></div>';
+    return;
+  }
+  el.innerHTML = '<div class="bar' + (d.length ? ' dirty' : '') + '"><div style="flex:1 1 420px;min-width:0">' +
+    '<div class="t">' + (d.length ? d.length + (d.length === 1 ? ' unsaved price change' : ' unsaved price changes') + ' for ' + esc(storeLabel(S.store)) : priced + ' of ' + S.prods.length + ' products have a price at ' + esc(storeLabel(S.store))) + '</div>' +
+    '<div class="sub">' + (bad.length ? '<span class="low">' + bad.length + ' price' + (bad.length > 1 ? 's are' : ' is') + ' not a valid amount.</span> ' : '') +
+    (edit ? 'Prices are per store. New prices apply to new sales only, and every change is logged.' : 'You can view this store but only change prices at your own store.') + '</div></div>' +
+    (d.length ? '<div class="row"><button class="btn" data-act="discard">Discard</button><button class="btn y" data-act="savePrices"' + (bad.length || S.busy ? ' disabled' : '') + '>Save prices</button></div>' : '') + '</div>';
+}
+
+function renderDeptNav() {
+  var c = counts(), q = S.q.trim();
+  function btn(d) { return '<button class="d' + (!q && S.dept === d.id ? ' on' : '') + '" data-act="dept" data-id="' + d.id + '"' + (!q && S.dept === d.id ? ' aria-current="page"' : '') + '><span>' + esc(d.name) + '</span><span>' + (c[d.id] || '') + '</span></button>'; }
+  var stock = S.depts.filter(function (d) { return c[d.id]; }), svc = S.depts.filter(function (d) { return !c[d.id]; });
+  $('deptNav').innerHTML = '<div class="hd">Departments with products</div>' + stock.map(btn).join('') +
+    '<div class="hd" style="margin-top:8px">Services and carriers (no stock)</div>' + svc.map(btn).join('') +
+    (isAdmin() ? (S.addingDept
+      ? '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 4px 4px"><span class="fld"><input id="newDept" aria-label="New department name" placeholder="Department name"></span><div class="row" style="gap:6px"><button class="btn" style="flex:1" data-act="cancelNewDept">Cancel</button><button class="btn y" style="flex:1" data-act="addDept">Add</button></div></div>'
+      : '<button class="btn" style="margin-top:8px;border-style:dashed" data-act="startNewDept">+ New department</button>') : '');
+  if (S.addingDept && $('newDept')) $('newDept').focus();
+}
+
+function currentList() {
+  var q = S.q.trim().toLowerCase();
+  return S.prods.filter(function (p) { return q ? (p.name.toLowerCase().indexOf(q) > -1 || (p.sku || '').toLowerCase().indexOf(q) > -1) : p.department_id === S.dept; });
+}
+
+function renderDeptHead() {
+  var el = $('deptHead'), q = S.q.trim(), d = deptById(S.dept), list = currentList(), edit = canEditStore();
+  if (q) { el.innerHTML = '<div style="font-size:17px;font-weight:700">Search results</div><div class="sub">' + list.length + ' products match</div>'; return; }
+  if (!d) { el.innerHTML = '<div class="sub">No departments yet.</div>'; return; }
+  var n = list.length, priced = list.filter(function (p) { return priceOf(p) !== ''; }).length;
+  var missing = list.filter(function (p) { return priceOf(p) === '' && p.cost > 0; });
+  var tx = taxable(d.id);
+  var h = '<div class="row" style="gap:10px 12px"><div style="flex:1 1 200px;min-width:0"><div style="font-size:17px;font-weight:700">' + esc(d.name) + '</div>' +
+    '<div class="sub">' + (n ? n + ' products · ' + priced + ' priced at this store' : 'No stocked products. Rung up as a custom amount in this department.') + '</div></div>' +
+    '<span class="tag ' + (tx ? '' : 'g') + '" style="padding:6px 10px">' + (tx ? 'Taxed' : 'Not taxed') + ' at ' + esc(storeName(S.store)) + '</span>' +
+    (edit ? '<button class="btn" data-act="toggleTax">' + (tx ? 'Make not taxable' : 'Make taxable') + '</button>' : '') +
+    (isAdmin() ? '<button class="btn" data-act="startRename">Rename</button><button class="btn red" data-act="startDeleteDept">Delete department</button>' : '') + '</div>';
+  if (S.deptMode === 'rename') {
+    h += '<div class="row" style="margin-top:12px"><span class="fld" style="flex:1 1 260px"><input id="renameIn" aria-label="Department name" value="' + esc(d.name) + '"></span><button class="btn" data-act="cancelDept">Cancel</button><button class="btn y" data-act="saveRename">Save name</button></div>';
+  }
+  if (S.deptMode === 'delete') {
+    var others = S.depts.filter(function (x) { return x.id !== d.id; });
+    h += '<div class="danger" style="margin-top:12px"><b>' + (n ? 'Delete ' + esc(d.name) + '? Its ' + n + ' products move to the department you pick.' : 'Delete ' + esc(d.name) + '? It has no products.') + '</b>' +
+      (n ? '<label class="row" style="gap:10px;font-size:13px">Move its products to <select class="sel" id="moveTo">' + others.map(function (o) { return '<option value="' + o.id + '">' + esc(o.name) + '</option>'; }).join('') + '</select></label>' : '') +
+      '<div class="sub">This changes the department list at every store. Past sales keep their department in reports. The deletion is logged.</div>' +
+      '<div class="row"><button class="btn" data-act="cancelDept">Keep department</button><button class="btn redf" data-act="confirmDeleteDept">' + (n ? 'Move products and delete' : 'Delete department') + '</button></div></div>';
+  }
+  if (edit && missing.length) {
+    h += '<div class="row" style="margin-top:12px;gap:8px"><span class="sub">Missing prices here:</span><label class="fld" style="width:auto"><span class="pre">Cost +</span><input id="markup" aria-label="Markup percent" value="' + esc(S.markup) + '" style="width:48px;text-align:right"><span class="suf">%</span></label>' +
+      '<button class="btn soft" data-act="fill">Fill ' + missing.length + ' missing ' + (missing.length === 1 ? 'price' : 'prices') + '</button><span class="sub">You review them before saving.</span></div>';
+  }
+  el.innerHTML = h;
+  if ($('markup')) $('markup').addEventListener('input', function (e) { S.markup = e.target.value; });
+  if ($('renameIn')) $('renameIn').focus();
+}
+
+function renderTable() {
+  var el = $('ptable'), list = currentList(), admin = isAdmin(), edit = canEditStore(), q = S.q.trim();
+  if (!list.length) { el.innerHTML = '<div class="empty">' + (q ? 'No product matches that search.' : 'No stocked products in this department. At the counter it is rung up as a custom amount: type the price and the sale goes to this department.') + '</div>'; return; }
+  var pages = Math.max(1, Math.ceil(list.length / PER_PAGE));
+  if (S.page > pages - 1) S.page = pages - 1;
+  var shown = list.slice(S.page * PER_PAGE, S.page * PER_PAGE + PER_PAGE);
+  var pinned = {}; S.buttons.forEach(function (b) { pinned[b.product_id] = true; });
+  var rows = shown.map(function (p) {
+    var v = priceOf(p), n = num(v), oh = S.stock[p.id] || 0, low = p.reorder_level > 0 && oh <= p.reorder_level;
+    var dirty = (p.id in S.edits) && S.edits[p.id] !== (S.prices[p.id] != null ? Number(S.prices[p.id]).toFixed(2) : '');
+    var margin = (n === null || isNaN(n) || n <= 0) ? '—' : (!p.cost ? 'No cost' : Math.round((n - p.cost) / n * 100) + '%');
+    var mc = margin.indexOf('%') < 0 ? 'var(--dim)' : (parseInt(margin, 10) < 30 ? 'var(--pink)' : 'var(--green)');
+    var sub = [q ? (deptById(p.department_id) || {}).name : '', p.sku ? 'SKU ' + p.sku : 'No SKU', pinned[p.id] ? 'Counter button' : ''].filter(Boolean).join(' · ');
+    var cls = 'fld pricebox' + (dirty ? ' edited' : '') + (v === '' ? ' empty' : '') + ((n !== null && (isNaN(n) || n < 0)) ? ' bad' : '');
+    return '<tr class="' + (S.drawer && S.drawer.id === p.id ? 'sel' : '') + '"><th scope="row"><div class="pname">' + esc(p.name) + '</div><div class="psub">' + esc(sub) + '</div></th>' +
+      '<td class="r"><b class="' + (low ? 'low' : '') + '">' + oh + '</b>' + (low ? '<div class="psub low">Reorder</div>' : '') + '</td>' +
+      (admin ? '<td class="r" style="color:rgba(255,255,255,0.8)">' + (p.cost ? m2(p.cost) : '—') + '</td>' : '') +
+      '<td>' + (edit ? '<label class="' + cls + '" data-row="' + p.id + '"><span class="pre">$</span><input data-price="' + p.id + '" aria-label="Price for ' + esc(p.name) + '" value="' + esc(v) + '" placeholder="Not set" inputmode="decimal"></label>'
+        : '<b style="color:' + (v === '' ? 'var(--orange)' : '#fff') + '">' + (v === '' ? 'Not set' : m2(v)) + '</b>') + '</td>' +
+      (admin ? '<td class="r" style="font-weight:700;color:' + mc + '">' + margin + '</td><td class="r"><button class="btn sm" data-act="edit" data-id="' + p.id + '" aria-label="Edit ' + esc(p.name) + '">Edit</button></td>' : '') + '</tr>';
+  }).join('');
+  el.innerHTML = '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:' + (admin ? 36 : 60) + '%">Product</th><th scope="col" class="r" style="width:10%">On hand</th>' +
+    (admin ? '<th scope="col" class="r" style="width:10%">Cost</th>' : '') + '<th scope="col" style="width:' + (admin ? 18 : 30) + '%">Price</th>' +
+    (admin ? '<th scope="col" class="r" style="width:12%">Margin</th><th scope="col" class="r" style="width:14%"><span class="hidden">Actions</span></th>' : '') + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    (pages > 1 ? '<div class="row" style="justify-content:space-between;margin-top:10px"><span class="sub">Showing ' + (S.page * PER_PAGE + 1) + '–' + Math.min(list.length, S.page * PER_PAGE + PER_PAGE) + ' of ' + list.length + '</span><div class="row" style="gap:8px"><button class="btn" data-act="page" data-dir="-1"' + (S.page === 0 ? ' disabled' : '') + '>Previous</button><button class="btn" data-act="page" data-dir="1"' + (S.page >= pages - 1 ? ' disabled' : '') + '>Next</button></div></div>' : '');
+}
+
+function renderDrawer() {
+  var el = $('drawer'); if (!el) return;
+  var h = '';
+  if (S.drawer && isAdmin()) {
+    var f = S.drawer, isNew = f.id == null, edit = canEditStore();
+    h += '<section class="card edit"><div class="row" style="justify-content:space-between"><h2>' + (isNew ? 'New product' : 'Edit product') + '</h2><span class="sub">' + esc(storeLabel(S.store)) + '</span></div>' +
+      '<label class="lb"><span>Product name</span><span class="fld"><input id="f_name" value="' + esc(f.name) + '"></span></label>' +
+      '<label class="lb"><span>SKU or barcode</span><span class="fld"><input id="f_sku" value="' + esc(f.sku) + '" placeholder="Scan or type"></span></label>' +
+      '<label class="lb"><span>Department</span><select class="sel" id="f_dept">' + S.depts.map(function (d) { return '<option value="' + d.id + '"' + (d.id === f.department_id ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select></label>' +
+      '<div class="grid2">' +
+      '<label class="lb"><span>Price at this store</span><span class="fld"><span class="pre">$</span><input id="f_price" value="' + esc(f.price) + '" placeholder="Not set" inputmode="decimal"' + (edit ? '' : ' disabled') + '></span></label>' +
+      '<label class="lb"><span>Cost per unit</span><span class="fld"><span class="pre">$</span><input id="f_cost" value="' + esc(f.cost) + '" placeholder="0.00" inputmode="decimal"></span></label>' +
+      '<label class="lb"><span>Reorder level</span><span class="fld"><input id="f_ro" value="' + esc(f.reorder_level) + '" inputmode="numeric"></span></label>' +
+      '<div class="lb" style="display:flex;flex-direction:column;gap:6px"><span style="font-size:12px;font-weight:600;color:var(--mute)">On hand here</span><b style="height:44px;display:flex;align-items:center;font-size:15px">' + (isNew ? 0 : (S.stock[f.id] || 0)) + '</b></div></div>' +
+      '<div class="sub">The product list is shared by all stores. Price and counter button are for this store only. On hand changes through receiving stock or an adjustment with a reason.</div>' +
+      (edit ? '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="f_pin"' + (f.pinned ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:#ffca05"><span>Counter button at this store</span></label>' : '') +
+      '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="closeDrawer">Cancel</button><button class="btn y" style="flex:1" data-act="saveProduct"' + (S.busy ? ' disabled' : '') + '>' + (isNew ? 'Add product' : 'Save product') + '</button></div>' +
+      (!isNew ? (S.confirmDel
+        ? '<div class="danger"><b>Delete ' + esc(f.name) + '?</b><div class="sub">It comes off the product list and counter buttons at every store. Past sales keep their record. The deletion is logged.</div><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="keepProduct">Keep it</button><button class="btn redf" style="flex:1" data-act="deleteProduct">Delete</button></div></div>'
+        : '<button class="btn red" data-act="askDelete">Delete product</button>') : '') + '</section>';
+  }
+  var slots = S.buttons.map(function (b) { var p = S.prods.find(function (x) { return x.id === b.product_id; }); return p ? '<div class="slot">' + esc(p.name) + '</div>' : ''; }).filter(Boolean);
+  var used = slots.length; while (slots.length < MAX_BUTTONS) slots.push('<div class="slot empty">Empty</div>');
+  h += '<section class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between"><h2>Counter buttons</h2><span class="sub">' + used + ' of ' + MAX_BUTTONS + ' used</span></div>' +
+    '<div class="sub">For ' + esc(storeLabel(S.store)) + '. Set them from a product’s Edit panel.</div><div class="slots">' + slots.join('') + '</div></section>';
+  el.innerHTML = h;
+}
+
+// ---------------------------------------------------------------------------
+// Products actions
+// ---------------------------------------------------------------------------
+async function savePrices() {
+  var ids = dirtyIds(); if (!ids.length) return;
+  var ups = [], dels = [];
+  ids.forEach(function (id) { var n = num(S.edits[id]); if (n === null) dels.push(Number(id)); else ups.push({ store_id: S.store, product_id: Number(id), price: Math.round(n * 100) / 100 }); });
+  S.busy = true; renderBar();
+  try {
+    if (ups.length) await run(sb.from('pos_product_prices').upsert(ups, { onConflict: 'store_id,product_id' }));
+    if (dels.length) await run(sb.from('pos_product_prices').delete().eq('store_id', S.store).in('product_id', dels));
+    ups.forEach(function (u) { S.prices[u.product_id] = u.price; });
+    dels.forEach(function (id) { delete S.prices[id]; });
+    S.edits = {};
+    toast('Saved ' + ids.length + (ids.length === 1 ? ' price' : ' prices'));
+  } catch (e) { fail(e); }
+  S.busy = false; renderBar(); renderDeptHead(); renderTable();
+}
+
+function openDrawer(p) {
+  var pinned = p ? S.buttons.some(function (b) { return b.product_id === p.id; }) : false;
+  S.drawer = p
+    ? { id: p.id, name: p.name, sku: p.sku || '', department_id: p.department_id, price: priceOf(p), cost: p.cost ? p.cost.toFixed(2) : '', reorder_level: String(p.reorder_level || 0), pinned: pinned }
+    : { id: null, name: '', sku: '', department_id: S.dept || (S.depts[0] && S.depts[0].id), price: '', cost: '', reorder_level: '0', pinned: false };
+  S.confirmDel = false;
+  renderDrawer(); renderTable();
+  if ($('f_name')) $('f_name').focus();
+}
+
+async function saveProduct() {
+  var f = S.drawer, isNew = f.id == null, edit = canEditStore();
+  var name = $('f_name').value.trim(), sku = $('f_sku').value.trim(), dept = Number($('f_dept').value);
+  var price = num($('f_price').value), cost = num($('f_cost').value), ro = num($('f_ro').value);
+  if (!name) return toast('Give the product a name', true);
+  if (price !== null && (isNaN(price) || price < 0)) return toast('Price is not a valid amount', true);
+  if (cost !== null && (isNaN(cost) || cost < 0)) return toast('Cost is not a valid amount', true);
+  if (ro !== null && (isNaN(ro) || ro < 0 || Math.floor(ro) !== ro)) return toast('Reorder level must be a whole number', true);
+  var pin = $('f_pin') ? $('f_pin').checked : f.pinned;
+  var rec = { name: name, sku: sku || null, department_id: dept, cost: cost === null ? 0 : Math.round(cost * 100) / 100, reorder_level: ro === null ? 0 : ro };
+  S.busy = true; renderDrawer();
+  try {
+    var id = f.id;
+    if (isNew) { var ins = await run(sb.from('pos_products').insert(rec).select('id').single()); id = ins.id; }
+    else {
+      var old = S.prods.find(function (p) { return p.id === id; }) || {};
+      var changed = old.name !== rec.name || (old.sku || null) !== rec.sku || old.department_id !== rec.department_id || Number(old.cost) !== rec.cost || Number(old.reorder_level) !== rec.reorder_level;
+      if (changed) await run(sb.from('pos_products').update(rec).eq('id', id));
+    }
+    if (edit) {
+      var oldPrice = S.prices[id] != null ? Number(S.prices[id]) : null, newPrice = price === null ? null : Math.round(price * 100) / 100;
+      if (newPrice !== oldPrice) {
+        if (newPrice === null) await run(sb.from('pos_product_prices').delete().eq('store_id', S.store).eq('product_id', id));
+        else await run(sb.from('pos_product_prices').upsert({ store_id: S.store, product_id: id, price: newPrice }, { onConflict: 'store_id,product_id' }));
+      }
+      var has = S.buttons.some(function (b) { return b.product_id === id; });
+      if (pin && !has) {
+        var used = S.buttons.map(function (b) { return b.position; }), pos = 1;
+        while (used.indexOf(pos) > -1) pos++;
+        if (pos > MAX_BUTTONS) toast('All 12 counter buttons are used. Remove one first.', true);
+        else await run(sb.from('pos_counter_buttons').insert({ store_id: S.store, product_id: id, position: pos }));
+      } else if (!pin && has) {
+        await run(sb.from('pos_counter_buttons').delete().eq('store_id', S.store).eq('product_id', id));
+      }
+    }
+    delete S.edits[id];
+    await loadCatalog(); await reloadStoreKeepEdits();
+    S.drawer = null; S.dept = dept; S.q = ''; if ($('search')) $('search').value = '';
+    toast(isNew ? 'Product added' : 'Product saved');
+  } catch (e) { fail(e); }
+  S.busy = false; renderProducts();
+}
+
+async function reloadStoreKeepEdits() { var e = S.edits, se = S.setEdits; await loadStore(); S.edits = e; S.setEdits = se; }
+
+async function deleteProduct() {
+  var id = S.drawer.id;
+  try {
+    await run(sb.from('pos_products').update({ deleted_at: new Date().toISOString() }).eq('id', id));
+    if (canEditStore()) await run(sb.from('pos_counter_buttons').delete().eq('store_id', S.store).eq('product_id', id));
+    delete S.edits[id];
+    S.drawer = null; S.confirmDel = false;
+    await loadCatalog(); await reloadStoreKeepEdits();
+    toast('Product deleted'); renderProducts();
+  } catch (e) { fail(e); }
+}
+
+async function toggleTax() {
+  var d = deptById(S.dept); if (!d) return;
+  var next = !taxable(d.id);
+  try {
+    await run(sb.from('pos_department_tax').upsert({ store_id: S.store, department_id: d.id, taxable: next }, { onConflict: 'store_id,department_id' }));
+    S.tax[d.id] = next; renderDeptHead();
+    toast(d.name + (next ? ' is taxed' : ' is not taxed') + ' at ' + storeName(S.store));
+  } catch (e) { fail(e); }
+}
+
+async function addDept() {
+  var name = ($('newDept').value || '').trim(); if (!name) return;
+  if (S.depts.some(function (d) { return d.name.toLowerCase() === name.toLowerCase(); })) return toast('That department already exists', true);
+  try {
+    var sort = S.depts.reduce(function (m, d) { return Math.max(m, d.sort || 0); }, 0) + 1;
+    var row = await run(sb.from('pos_departments').insert({ name: name, sort: sort }).select('id').single());
+    S.addingDept = false; await loadCatalog(); S.dept = row.id; S.q = '';
+    toast('Department added'); renderProducts();
+  } catch (e) { fail(e); }
+}
+
+async function saveRename() {
+  var d = deptById(S.dept), name = ($('renameIn').value || '').trim(); if (!d || !name || name === d.name) { S.deptMode = null; return renderDeptHead(); }
+  if (S.depts.some(function (x) { return x.id !== d.id && x.name.toLowerCase() === name.toLowerCase(); })) return toast('Another department already has that name', true);
+  try { await run(sb.from('pos_departments').update({ name: name }).eq('id', d.id)); S.deptMode = null; await loadCatalog(); toast('Department renamed'); renderDeptNav(); renderDeptHead(); }
+  catch (e) { fail(e); }
+}
+
+async function confirmDeleteDept() {
+  var d = deptById(S.dept); if (!d) return;
+  var to = $('moveTo') ? Number($('moveTo').value) : null;
+  try {
+    await run(sb.rpc('pos_delete_department', { p_department: d.id, p_move_to: to }));
+    S.deptMode = null; S.dept = to || null; await loadCatalog(); await reloadStoreKeepEdits();
+    toast('Department deleted'); renderProducts();
+  } catch (e) { fail(e); }
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+function setVal(k) { if (k in S.setEdits) return S.setEdits[k]; var v = S.settings[k]; return v == null ? '' : String(v); }
+function setDirty() { return Object.keys(S.setEdits).filter(function (k) { var v = S.settings[k]; return S.setEdits[k] !== (v == null ? '' : String(v)); }); }
+function setBad(k) { var f = FIELD[k], v = setVal(k); if (!f || f.type === 'text' || v === '') return false; var n = num(v); return isNaN(n) || n < 0 || (f.type === 'int' && Math.floor(n) !== n); }
+function visibleSections() { return SECTIONS.filter(function (s) { return !s.owner || isOwner(); }); }
+
+function renderSettings() {
+  var secs = visibleSections(); if (!secs.some(function (s) { return s.id === S.section; })) S.section = secs[0].id;
+  var sec = secs.find(function (s) { return s.id === S.section; });
+  $('view').innerHTML =
+    '<div style="display:flex;flex-direction:column;gap:4px"><h1>Settings · prices and fees</h1><div class="sub">' +
+    (isOwner() ? 'Owner view · pick the store at the top. Managers see their own store. Associates can’t open Settings.' : 'Manager view · your store only. Associates can’t open Settings.') + '</div></div>' +
+    '<div id="sbar"></div><div class="layout"><nav class="secnav" aria-label="Settings sections">' +
+    secs.map(function (s) {
+      var ns = 0; s.groups.forEach(function (g) { g.rows.forEach(function (r) { r.inputs.forEach(function (f) { if (setVal(f.k) === '') ns++; }); }); });
+      return '<button data-act="section" data-id="' + s.id + '" class="' + (s.id === S.section ? 'on' : '') + '"' + (s.id === S.section ? ' aria-current="page"' : '') + '><span>' + esc(s.label) + '</span>' + (ns ? '<span class="tag o" style="flex:none">' + ns + ' not set</span>' : '') + '</button>';
+    }).join('') + '</nav><div class="content" id="setBody"></div></div>';
+  renderSetBar();
+  if (sec.id === 'log') return renderLog();
+  if (sec.id === 'square') return renderSquare();
+  var edit = canEditStore();
+  $('setBody').innerHTML = sec.groups.map(function (g) {
+    return '<section class="card" style="display:flex;flex-direction:column;gap:6px"><h2>' + esc(g.title) + '</h2>' + (g.note ? '<div class="sub">' + esc(g.note) + '</div>' : '') +
+      (g.cols && g.rows.length ? '<div class="colhd"><span></span>' + g.cols.map(function (c) { return '<span>' + esc(c) + '</span>'; }).join('') + '</div>' : '') +
+      g.rows.map(function (r) {
+        return '<div class="setrow"><div class="lbl"><b>' + esc(r.label) + '</b>' + (r.help ? '<div>' + esc(r.help) + '</div>' : '') + '</div>' +
+          r.inputs.map(function (f) {
+            var v = setVal(f.k), cls = 'fld' + ((f.k in S.setEdits && S.setEdits[f.k] !== (S.settings[f.k] == null ? '' : String(S.settings[f.k]))) ? ' edited' : '') + (v === '' ? ' empty' : '') + (setBad(f.k) ? ' bad' : '');
+            return '<label class="' + cls + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
+              '<input data-set="' + f.k + '" aria-label="' + esc(f.label) + '" value="' + esc(v) + '" placeholder="Not set"' + (f.type === 'text' ? '' : ' inputmode="decimal"') + (edit ? '' : ' disabled') + '>' +
+              (f.suf ? '<span class="suf">' + esc(f.suf) + '</span>' : '') + '</label>';
+          }).join('') + '</div>';
+      }).join('') +
+      (g.link ? '<button class="btn" style="align-self:flex-start;margin-top:6px" data-act="tab" data-tab="products">Open Products</button>' : '') + '</section>';
+  }).join('');
+}
+
+function renderSetBar() {
+  var el = $('sbar'); if (!el) return;
+  var d = setDirty(), bad = d.filter(setBad);
+  el.innerHTML = '<div class="bar' + (d.length ? ' dirty' : '') + '"><div style="flex:1 1 420px;min-width:0"><div class="t">' +
+    (d.length ? d.length + (d.length === 1 ? ' unsaved change' : ' unsaved changes') + ' for ' + esc(storeLabel(S.store)) : 'All changes saved for ' + esc(storeLabel(S.store))) + '</div>' +
+    '<div class="sub">' + (bad.length ? '<span class="low">' + bad.length + ' value' + (bad.length > 1 ? 's are' : ' is') + ' not a valid number.</span> ' : '') +
+    'New prices apply to new sales from now on. Past sales keep the price they were sold at. Every change is logged.</div></div>' +
+    (d.length ? '<div class="row"><button class="btn" data-act="discardSet">Discard</button><button class="btn y" data-act="saveSet"' + (bad.length || S.busy ? ' disabled' : '') + '>Save changes</button></div>' : '') + '</div>';
+}
+
+async function saveSettings() {
+  var d = setDirty(); if (!d.length) return;
+  var next = Object.assign({}, S.settings);
+  d.forEach(function (k) {
+    var f = FIELD[k], v = S.setEdits[k].trim();
+    if (v === '') delete next[k];
+    else next[k] = f.type === 'text' ? v : Number(v.replace(/[$,%\s]/g, ''));
+  });
+  S.busy = true; renderSetBar();
+  try {
+    await run(sb.from('pos_store_settings').upsert({ store_id: S.store, settings: next }, { onConflict: 'store_id' }));
+    S.settings = next; S.setEdits = {};
+    toast('Saved ' + d.length + (d.length === 1 ? ' change' : ' changes'));
+  } catch (e) { fail(e); }
+  S.busy = false; renderSettings();
+}
+
+function fmtLog(area, item, v) {
+  if (v == null || v === '') return area === 'setting' ? 'Not set' : '—';
+  if (area === 'setting' && FIELD[item]) { var f = FIELD[item]; if (f.pre === '$') return '$' + Number(v).toFixed(2) + (f.suf ? ' ' + f.suf : ''); return v + (f.suf ? (f.suf === '%' ? '%' : ' ' + f.suf) : ''); }
+  return v;
+}
+
+async function renderLog() {
+  var body = $('setBody');
+  body.innerHTML = '<div class="spin">Loading the change log…</div>';
+  try {
+    var q = sb.from('pos_change_log').select('*').order('created_at', { ascending: false }).limit(300);
+    if (isOwner() && S.logStore !== 'all') q = S.logStore === 'shared' ? q.is('store_id', null) : q.eq('store_id', S.logStore);
+    var rows = await run(q);
+    var filt = isOwner() ? '<label class="row" style="gap:8px"><span class="sub">Show</span><select class="sel" id="logStore"><option value="all">All stores</option><option value="shared"' + (S.logStore === 'shared' ? ' selected' : '') + '>Product list (all stores)</option>' +
+      S.stores.map(function (s) { return '<option value="' + esc(s.id) + '"' + (S.logStore === s.id ? ' selected' : '') + '>' + esc(storeLabel(s.id)) + '</option>'; }).join('') + '</select></label>' : '<div class="sub">Changes for your store and to the shared product list.</div>';
+    body.innerHTML = filt + (rows.length ? '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:15%">When</th><th scope="col" style="width:15%">Who</th><th scope="col" style="width:13%">Store</th><th scope="col" style="width:27%">What</th><th scope="col" style="width:15%">Old</th><th scope="col" style="width:15%">New</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        var item = r.area === 'setting' && FIELD[r.item] ? FIELD[r.item].label : r.item;
+        return '<tr><td class="sub">' + esc(new Date(r.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</td><td>' + esc(r.user_name || '') + '</td><td>' + esc(r.store_id ? storeLabel(r.store_id) : 'All stores') + '</td>' +
+          '<td><span class="tag">' + esc(r.area) + '</span> ' + esc(item) + '</td><td class="sub">' + esc(fmtLog(r.area, r.item, r.old_value)) + '</td><td style="font-weight:700;color:var(--y)">' + esc(fmtLog(r.area, r.item, r.new_value)) + '</td></tr>';
+      }).join('') + '</tbody></table></div>' + (rows.length === 300 ? '<div class="sub">Showing the latest 300 changes.</div>' : '') : '<div class="empty">No changes logged yet.</div>');
+    if ($('logStore')) $('logStore').addEventListener('change', function (e) { S.logStore = e.target.value; renderLog(); });
+  } catch (e) { fail(e); body.innerHTML = '<div class="empty">Could not load the change log.</div>'; }
+}
+
+function renderSquare() {
+  $('setBody').innerHTML = '<section class="card" style="display:flex;flex-direction:column;gap:12px"><div class="row"><h2>Square for ' + esc(storeLabel(S.store)) + '</h2><span class="tag">Owner only</span></div>' +
+    '<div class="sub">Each store links its own Square account and Terminal. You will sign in on Square’s own page, so ShipDesk never sees the password, and the connection key stays on the server.</div>' +
+    ['Link the Square account', 'Pair the Square Terminal', 'Run a $1 test charge'].map(function (t, i) {
+      return '<div class="setrow"><span class="tag y" style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:50%">' + (i + 1) + '</span><div class="lbl"><b>' + t + '</b></div><span class="tag">Not linked</span><button class="btn" disabled>' + ['Connect Square', 'Pair Terminal', 'Run test'][i] + '</button></div>';
+    }).join('') + '<div class="sub">Square linking arrives with the counter in the next build step.</div></section>';
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+var ACT = {
+  tab: function (el) { S.tab = el.dataset.tab; try { localStorage.setItem('counter_tab', S.tab); } catch (e) {} renderShell(); },
+  signout: async function () { await sb.auth.signOut(); location.reload(); },
+  dept: function (el) { S.dept = Number(el.dataset.id); S.q = ''; S.page = 0; S.deptMode = null; if ($('search')) $('search').value = ''; renderDeptNav(); renderDeptHead(); renderTable(); },
+  page: function (el) { S.page += Number(el.dataset.dir); renderTable(); },
+  discard: function () { S.edits = {}; renderBar(); renderDeptHead(); renderTable(); },
+  savePrices: savePrices,
+  fill: function () {
+    var mk = num(S.markup); if (mk === null || isNaN(mk) || mk < 0) return toast('Enter a markup percent', true);
+    currentList().forEach(function (p) { if (priceOf(p) === '' && p.cost > 0) S.edits[p.id] = (Math.round(p.cost * (1 + mk / 100) * 100) / 100).toFixed(2); });
+    renderBar(); renderDeptHead(); renderTable();
+  },
+  newProduct: function () { openDrawer(null); },
+  edit: function (el) { openDrawer(S.prods.find(function (p) { return p.id === Number(el.dataset.id); })); },
+  closeDrawer: function () { S.drawer = null; renderDrawer(); renderTable(); },
+  saveProduct: saveProduct,
+  askDelete: function () { S.confirmDel = true; renderDrawer(); },
+  keepProduct: function () { S.confirmDel = false; renderDrawer(); },
+  deleteProduct: deleteProduct,
+  toggleTax: toggleTax,
+  startRename: function () { S.deptMode = 'rename'; renderDeptHead(); },
+  startDeleteDept: function () { S.deptMode = 'delete'; renderDeptHead(); },
+  cancelDept: function () { S.deptMode = null; renderDeptHead(); },
+  saveRename: saveRename,
+  confirmDeleteDept: confirmDeleteDept,
+  startNewDept: function () { S.addingDept = true; renderDeptNav(); },
+  cancelNewDept: function () { S.addingDept = false; renderDeptNav(); },
+  addDept: addDept,
+  section: function (el) { S.section = el.dataset.id; renderSettings(); },
+  discardSet: function () { S.setEdits = {}; renderSettings(); },
+  saveSet: saveSettings
+};
+document.addEventListener('click', function (e) {
+  var el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
+  var fn = ACT[el.dataset.act]; if (!fn) return;
+  Promise.resolve(fn(el)).catch(fail);
+});
+document.addEventListener('input', function (e) {
+  var t = e.target;
+  if (t.dataset && t.dataset.price) {
+    S.edits[t.dataset.price] = t.value.trim();
+    var box = t.closest('[data-row]'), id = Number(t.dataset.price), n = num(t.value.trim());
+    var saved = S.prices[id] != null ? Number(S.prices[id]).toFixed(2) : '';
+    if (box) { box.classList.toggle('edited', t.value.trim() !== saved); box.classList.toggle('empty', t.value.trim() === ''); box.classList.toggle('bad', n !== null && (isNaN(n) || n < 0)); }
+    renderBar();
+  } else if (t.dataset && t.dataset.set) {
+    S.setEdits[t.dataset.set] = t.value;
+    var lb = t.closest('[data-setrow]'), k = t.dataset.set, sv = S.settings[k] == null ? '' : String(S.settings[k]);
+    if (lb) { lb.classList.toggle('edited', t.value !== sv); lb.classList.toggle('empty', t.value === ''); lb.classList.toggle('bad', setBad(k)); }
+    renderSetBar();
+  }
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Enter' && e.target.id === 'newDept') ACT.addDept().catch(fail);
+  if (e.key === 'Enter' && e.target.id === 'renameIn') saveRename().catch(fail);
+});
+window.addEventListener('beforeunload', function (e) { if (dirtyIds().length || setDirty().length) { e.preventDefault(); e.returnValue = ''; } });
+
+start();
+</script>
+</body>
+</html>
