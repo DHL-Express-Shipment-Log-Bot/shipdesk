@@ -300,12 +300,13 @@ function num(v) { if (v === '' || v == null) return null; var n = Number(String(
 function role() { return S.profile ? S.profile.role : 'associate'; }
 function isOwner() { return role() === 'owner'; }
 function isAdmin() { return role() === 'owner' || role() === 'manager'; }
-function canEditStore() { return isOwner() || (role() === 'manager' && S.store === S.profile.store_id); }
+function canEditStore() { return isOwner() || (role() === 'manager' && (S.myStores || [S.profile.store_id]).indexOf(S.store) > -1); }
+function multiStore() { return S.stores.length > 1; }
 function storeName(id) { var s = S.stores.find(function (x) { return x.id === id; }); return s ? (s.name || s.id) : (id || ''); }
 function storeLabel(id) {
   var s = S.stores.find(function (x) { return x.id === id; }); if (!s) return id || '';
-  var n = String(s.id).replace(/^store/i, ''), name = (s.name || '').trim(), loc = (s.location || '').trim();
-  var base = !name ? 'Store ' + n : (name.indexOf(n) > -1 ? name : n + ' ' + name);
+  var numbered = /^store\d+$/i.test(s.id), n = String(s.id).replace(/^store/i, ''), name = (s.name || '').trim(), loc = (s.location || '').trim();
+  var base = !numbered ? (name || s.id) : !name ? 'Store ' + n : (name.indexOf(n) > -1 ? name : n + ' ' + name);
   return loc && base.toLowerCase().indexOf(loc.toLowerCase()) < 0 ? base + ' · ' + loc : base;
 }
 function toast(msg, err) { var t = $('toast'); t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); clearTimeout(toast._t); toast._t = setTimeout(function () { t.className = 'toast hidden'; }, err ? 6000 : 2600); }
@@ -361,12 +362,13 @@ async function afterLogin() {
   S.profile = prof && prof[0];
   if (!S.profile) { $('root').innerHTML = '<div class="center"><div class="card">Your login has no ShipDesk profile yet. Ask the owner to add you in ShipDesk.</div></div>'; return; }
   S.stores = await run(sb.from('stores').select('*').order('id'));
-  if (isOwner()) {
-    var saved = null; try { saved = localStorage.getItem('counter_store'); } catch (e) {}
-    S.store = S.stores.some(function (s) { return s.id === saved; }) ? saved : (S.profile.store_id || (S.stores[0] && S.stores[0].id));
-  } else {
-    S.store = S.profile.store_id;
-  }
+  // the stores this login works at (owners: all; managers can have extra stores, for example Ship Utah)
+  var mine = null; try { mine = await run(sb.rpc('pos_my_stores')); } catch (e) { mine = null; }
+  S.myStores = Array.isArray(mine) && mine.length ? mine : (isOwner() ? S.stores.map(function (x) { return x.id; }) : [S.profile.store_id]);
+  S.stores = S.stores.filter(function (x) { return S.myStores.indexOf(x.id) > -1 || x.id === S.profile.store_id; })
+    .sort(function (a, b) { var na = /^store\d+$/i.test(a.id), nb = /^store\d+$/i.test(b.id); return na !== nb ? (na ? -1 : 1) : a.id.localeCompare(b.id); });
+  var saved = null; try { saved = localStorage.getItem('counter_store'); } catch (e) {}
+  S.store = S.myStores.indexOf(saved) > -1 ? saved : (S.myStores.indexOf(S.profile.store_id) > -1 ? S.profile.store_id : (S.stores[0] && S.stores[0].id));
   try { var t = localStorage.getItem('counter_tab'); if (t === 'products' || t === 'customers' || t === 'mailboxes' || t === 'packages' || ((t === 'settings' || t === 'reports') && isAdmin())) S.tab = t; } catch (e) {}
   await loadCatalog();
   await loadStore();
@@ -405,7 +407,7 @@ var LOGO = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="
 
 function renderShell() {
   var name = ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() || S.user.email;
-  var storeCtl = isOwner()
+  var storeCtl = multiStore()
     ? '<select class="store" id="storeSel" aria-label="Store">' + S.stores.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === S.store ? ' selected' : '') + '>' + esc(storeLabel(s.id)) + '</option>'; }).join('') + '</select>'
     : '<span class="pill">' + esc(storeLabel(S.store)) + '</span>';
   $('root').innerHTML =
@@ -753,7 +755,7 @@ function renderSettings() {
   var sec = secs.find(function (s) { return s.id === S.section; });
   $('view').innerHTML =
     '<div style="display:flex;flex-direction:column;gap:4px"><h1>Settings · prices and fees</h1><div class="sub">' +
-    (isOwner() ? 'Owner view · pick the store at the top. Managers see their own store. Associates can’t open Settings.' : 'Manager view · your store only. Associates can’t open Settings.') + '</div></div>' +
+    (isOwner() ? 'Owner view · pick the store at the top. Managers see the stores they work at. Associates can’t open Settings.' : multiStore() ? 'Manager view · pick one of your stores at the top. Associates can’t open Settings.' : 'Manager view · your store only. Associates can’t open Settings.') + '</div></div>' +
     '<div id="sbar"></div><div class="layout"><nav class="secnav" aria-label="Settings sections">' +
     secs.map(function (s) {
       var ns = 0; s.groups.forEach(function (g) { g.rows.forEach(function (r) { r.inputs.forEach(function (f) { if (setVal(f.k) === '') ns++; }); }); });
