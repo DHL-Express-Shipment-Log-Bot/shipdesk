@@ -1,5 +1,6 @@
 // ShipDesk POS: send-receipt (Supabase Edge Function)
 // Emails a sale's receipt, or a "package arrived" notice, through Resend from the store's own address (Settings > Receipts).
+// Adds the store's Perks QR code, social links and message at the bottom (Settings > Receipts).
 // Secret needed: RESEND_API_KEY (Edge Functions > Secrets). Called by the POS with the signed-in user's login,
 // so a user can only email receipts for tickets at stores they can see.
 
@@ -89,10 +90,173 @@ ${pays}${change ? row('Change', money(change)) : ''}
   return { html, text, subject };
 }
 
+
+// ---------------------------------------------------------------------------
+// Receipt extras: Perks QR code (an inline PNG image), social links, a message
+// ---------------------------------------------------------------------------
+export type Extras = { perks_url: string | null; perks_text: string | null; facebook: string | null; instagram: string | null; tiktok: string | null; message: string | null };
+type Attachment = { filename: string; content: string; content_id: string };
+
+// Small QR code maker (byte mode, error correction M, versions 1-20). Returns { size, dark(x, y) }.
+export function qrMatrix(text: string): { size: number; dark: (x: number, y: number) => boolean } {
+  var ECC = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26];
+  var BLOCKS = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16];
+  var data = Array.from(new TextEncoder().encode(String(text)));
+  function rawModules(v: any) { var r = (16 * v + 128) * v + 64; if (v >= 2) { var n = Math.floor(v / 7) + 2; r -= (25 * n - 10) * n - 55; if (v >= 7) r -= 36; } return r; }
+  function dataCodewords(v: any) { return Math.floor(rawModules(v) / 8) - ECC[v] * BLOCKS[v]; }
+  var ver = 1;
+  for (; ver <= 20; ver++) if (4 + (ver < 10 ? 8 : 16) + 8 * data.length <= dataCodewords(ver) * 8) break;
+  if (ver > 20) throw new Error('Text too long for a QR code');
+  var size = ver * 4 + 17, mod: boolean[][] = [], fn: boolean[][] = [], i, j, x, y;
+  for (y = 0; y < size; y++) { mod.push(new Array(size).fill(false)); fn.push(new Array(size).fill(false)); }
+  function set(x: any, y: any, d: any) { mod[y][x] = d; fn[y][x] = true; }
+  // timing, finders, alignment
+  for (i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  [[3, 3], [size - 4, 3], [3, size - 4]].forEach(function (c: any) {
+    for (var dy = -4; dy <= 4; dy++) for (var dx = -4; dx <= 4; dx++) {
+      var xx = c[0] + dx, yy = c[1] + dy, d = Math.max(Math.abs(dx), Math.abs(dy));
+      if (xx >= 0 && xx < size && yy >= 0 && yy < size) set(xx, yy, d !== 2 && d !== 4);
+    }
+  });
+  var al: number[] = [];
+  if (ver > 1) {
+    var na = Math.floor(ver / 7) + 2, step = Math.ceil((ver * 4 + 4) / (na * 2 - 2)) * 2;
+    al = [6]; for (var pos = size - 7; al.length < na; pos -= step) al.splice(1, 0, pos);
+  }
+  al.forEach(function (ay: any, a: any) { al.forEach(function (ax: any, b: any) {
+    if ((a === 0 && b === 0) || (a === 0 && b === al.length - 1) || (a === al.length - 1 && b === 0)) return;
+    for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) set(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+  }); });
+  function drawFormat(mask: any) {
+    var d = (0 << 3) | mask, r = d; for (var k = 0; k < 10; k++) r = (r << 1) ^ ((r >>> 9) * 0x537);
+    var bits = ((d << 10) | r) ^ 0x5412, bit = function (n: any) { return ((bits >>> n) & 1) !== 0; };
+    for (var k2 = 0; k2 <= 5; k2++) set(8, k2, bit(k2));
+    set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
+    for (k2 = 9; k2 < 15; k2++) set(14 - k2, 8, bit(k2));
+    for (k2 = 0; k2 < 8; k2++) set(size - 1 - k2, 8, bit(k2));
+    for (k2 = 8; k2 < 15; k2++) set(8, size - 15 + k2, bit(k2));
+    set(8, size - 8, true);
+  }
+  drawFormat(0);
+  if (ver >= 7) {
+    var r = ver; for (i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1F25);
+    var vb = (ver << 12) | r;
+    for (i = 0; i < 18; i++) { var bt = ((vb >>> i) & 1) !== 0, a = size - 11 + i % 3, b = Math.floor(i / 3); set(a, b, bt); set(b, a, bt); }
+  }
+  // data bits
+  var bb: number[] = [];
+  function push(val: any, len: any) { for (var k = len - 1; k >= 0; k--) bb.push((val >>> k) & 1); }
+  push(4, 4); push(data.length, ver < 10 ? 8 : 16); data.forEach(function (c: any) { push(c, 8); });
+  var cap = dataCodewords(ver) * 8;
+  push(0, Math.min(4, cap - bb.length)); push(0, (8 - bb.length % 8) % 8);
+  for (var pad = 0xEC; bb.length < cap; pad ^= 0xEC ^ 0x11) push(pad, 8);
+  var cw: number[] = []; for (i = 0; i < bb.length; i += 8) { var v8 = 0; for (j = 0; j < 8; j++) v8 = (v8 << 1) | bb[i + j]; cw.push(v8); }
+  // Reed-Solomon
+  function gmul(a: any, b: any) { var z = 0; for (var k = 7; k >= 0; k--) { z = (z << 1) ^ ((z >>> 7) * 0x11D); z ^= ((b >>> k) & 1) * a; } return z & 0xFF; }
+  var deg = ECC[ver], div = new Array(deg).fill(0), root = 1; div[deg - 1] = 1;
+  for (i = 0; i < deg; i++) { for (j = 0; j < deg; j++) { div[j] = gmul(div[j], root); if (j + 1 < deg) div[j] ^= div[j + 1]; } root = gmul(root, 2); }
+  function rsRem(d: any) { var res: number[] = new Array(deg).fill(0); d.forEach(function (b: any) { var f = b ^ (res.shift() as number); res.push(0); for (var k = 0; k < deg; k++) res[k] ^= gmul(div[k], f); }); return res; }
+  var nb = BLOCKS[ver], raw = Math.floor(rawModules(ver) / 8), nShort = nb - raw % nb, shortLen = Math.floor(raw / nb), blocks: number[][] = [], k3 = 0;
+  for (i = 0; i < nb; i++) {
+    var dat = cw.slice(k3, k3 + shortLen - deg + (i < nShort ? 0 : 1)); k3 += dat.length;
+    var ecc = rsRem(dat); if (i < nShort) dat.push(0); blocks.push(dat.concat(ecc));
+  }
+  var all: number[] = [];
+  for (i = 0; i < blocks[0].length; i++) for (j = 0; j < nb; j++) if (i !== shortLen - deg || j >= nShort) all.push(blocks[j][i]);
+  var bi = 0;
+  for (var right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (var vert = 0; vert < size; vert++) for (j = 0; j < 2; j++) {
+      x = right - j; var up = ((right + 1) & 2) === 0; y = up ? size - 1 - vert : vert;
+      if (!fn[y][x] && bi < all.length * 8) { mod[y][x] = ((all[bi >>> 3] >>> (7 - (bi & 7))) & 1) !== 0; bi++; }
+    }
+  }
+  // pick the mask with the lowest penalty
+  var MASKS = [function (x: any, y: any) { return (x + y) % 2 === 0; }, function (x: any, y: any) { return y % 2 === 0; }, function (x: any) { return x % 3 === 0; }, function (x: any, y: any) { return (x + y) % 3 === 0; },
+    function (x: any, y: any) { return (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0; }, function (x: any, y: any) { return x * y % 2 + x * y % 3 === 0; },
+    function (x: any, y: any) { return (x * y % 2 + x * y % 3) % 2 === 0; }, function (x: any, y: any) { return ((x + y) % 2 + x * y % 3) % 2 === 0; }];
+  function applyMask(m: any) { for (var yy = 0; yy < size; yy++) for (var xx = 0; xx < size; xx++) if (!fn[yy][xx] && MASKS[m](xx, yy)) mod[yy][xx] = !mod[yy][xx]; }
+  function penalty() {
+    var p = 0, dark = 0, yy, xx;
+    for (yy = 0; yy < size; yy++) { var run = 1; for (xx = 1; xx < size; xx++) { if (mod[yy][xx] === mod[yy][xx - 1]) { run++; if (run === 5) p += 3; else if (run > 5) p++; } else run = 1; } }
+    for (xx = 0; xx < size; xx++) { var run2 = 1; for (yy = 1; yy < size; yy++) { if (mod[yy][xx] === mod[yy - 1][xx]) { run2++; if (run2 === 5) p += 3; else if (run2 > 5) p++; } else run2 = 1; } }
+    for (yy = 0; yy < size - 1; yy++) for (xx = 0; xx < size - 1; xx++) { var c = mod[yy][xx]; if (c === mod[yy][xx + 1] && c === mod[yy + 1][xx] && c === mod[yy + 1][xx + 1]) p += 3; }
+    for (yy = 0; yy < size; yy++) for (xx = 0; xx < size; xx++) if (mod[yy][xx]) dark++;
+    return p + Math.floor(Math.abs(dark * 20 - size * size * 10) / (size * size)) * 10;
+  }
+  var best = 0, bestP = Infinity;
+  for (var m = 0; m < 8; m++) { applyMask(m); drawFormat(m); var pp = penalty(); if (pp < bestP) { bestP = pp; best = m; } applyMask(m); }
+  applyMask(best); drawFormat(best);
+  return { size: size, dark: function (x: any, y: any) { return mod[y][x]; } };
+}
+
+const CRC_TABLE = (() => { const t: number[] = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t.push(c >>> 0); } return t; })();
+function crc32(b: Uint8Array) { let c = 0xFFFFFFFF; for (const x of b) c = CRC_TABLE[(c ^ x) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+async function deflate(b: Uint8Array) {
+  const stream = new Blob([b as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream('deflate'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+// black-and-white PNG of a QR code, 4-module quiet zone
+export async function qrPng(text: string, scale = 6) {
+  const q = qrMatrix(text), n = (q.size + 8) * scale, raw = new Uint8Array(n * (n + 1));
+  for (let y = 0; y < n; y++) {
+    raw[y * (n + 1)] = 0;
+    for (let x = 0; x < n; x++) {
+      const mx = Math.floor(x / scale) - 4, my = Math.floor(y / scale) - 4;
+      raw[y * (n + 1) + 1 + x] = mx >= 0 && my >= 0 && mx < q.size && my < q.size && q.dark(mx, my) ? 0 : 255;
+    }
+  }
+  const chunk = (type: string, data: Uint8Array) => {
+    const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer);
+    dv.setUint32(0, data.length); out.set(new TextEncoder().encode(type), 4); out.set(data, 8);
+    dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+    return out;
+  };
+  const ihdr = new Uint8Array(13), hv = new DataView(ihdr.buffer);
+  hv.setUint32(0, n); hv.setUint32(4, n); ihdr[8] = 8; ihdr[9] = 0; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', await deflate(raw)), chunk('IEND', new Uint8Array(0))];
+  const png = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of parts) { png.set(p, o); o += p.length; }
+  let bin = ''; for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function safeUrl(u: string | null) { return u && /^https?:\/\/\S+$/i.test(u) ? u : null; }
+// HTML block under the email (and the plain-text version); the QR code is attached inline as cid:perks-qr
+export async function extrasBlock(x: Extras | null) {
+  const empty = { html: '', text: '', attachments: [] as Attachment[] };
+  if (!x) return empty;
+  const perks = safeUrl(x.perks_url), attachments: Attachment[] = [];
+  let html = '', text = '';
+  if (perks) {
+    let img = '';
+    try { attachments.push({ filename: 'perks-qr.png', content: await qrPng(perks), content_id: 'perks-qr' }); img = '<img src="cid:perks-qr" width="132" height="132" alt="Perks QR code" style="display:block;margin:0 auto 8px;border:0">'; } catch { /* button only */ }
+    html += `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;background:#fff8d6;border-radius:10px"><tr><td align="center" style="padding:16px">${img}` +
+      `<div style="font-size:15px;font-weight:700;color:#111">${esc(x.perks_text || 'Join Perks for coupons and rewards')}</div>` +
+      `<a href="${esc(perks)}" style="display:inline-block;margin-top:10px;padding:10px 22px;background:#d40511;color:#fff;font-weight:700;text-decoration:none;border-radius:8px">Join Perks</a></td></tr></table>`;
+    text += `\n${x.perks_text || 'Join Perks for coupons and rewards'}: ${perks}`;
+  }
+  const socials = ([['Facebook', x.facebook], ['Instagram', x.instagram], ['TikTok', x.tiktok]] as [string, string | null][])
+    .map(([n, u]) => [n, safeUrl(u)] as [string, string | null]).filter(([, u]) => u);
+  if (socials.length) {
+    html += `<div style="text-align:center;margin-top:16px;font-size:13px;color:#666">Follow us<div style="margin-top:6px">` +
+      socials.map(([n, u]) => `<a href="${esc(u)}" style="display:inline-block;margin:0 4px;padding:6px 12px;border:1px solid #ddd;border-radius:16px;color:#111;text-decoration:none;font-weight:700">${n}</a>`).join('') + '</div></div>';
+    text += '\nFollow us: ' + socials.map(([n, u]) => `${n} ${u}`).join(' · ');
+  }
+  if (x.message) {
+    html += `<div style="text-align:center;margin-top:16px;font-size:13px;color:#444;white-space:pre-line">${esc(x.message)}</div>`;
+    text += '\n' + x.message;
+  }
+  return { html, text: text.trim(), attachments };
+}
+function addExtras(m: { html: string; text: string; subject: string }, ex: { html: string; text: string }) {
+  if (!ex.html) return m;
+  const marker = '</td></tr></table></td></tr></table></body>';
+  return { ...m, html: m.html.replace(marker, ex.html + marker), text: m.text + '\n\n' + ex.text };
+}
+
 const PKG_TYPES: Record<string, string> = { env: 'Envelope', padded: 'Padded envelope', pak: 'Pak', small: 'Small box', medium: 'Medium box', large: 'Large box', crate: 'Crate or pallet', other: 'Package' };
 type Fee = { free_days: number; daily_fee: number; per_package: number };
 export type Notice = {
-  store_name: string; from_email: string | null; from_name: string | null; reply_to: string | null; address: string | null; location: string | null; timezone: string;
+  store_id: string; store_name: string; from_email: string | null; from_name: string | null; reply_to: string | null; address: string | null; location: string | null; timezone: string;
   customer: { first_name: string | null; last_name: string | null; business_name: string | null; email: string | null };
   packages: { id: number; carrier: string; pkg_type: string; tracking: string | null; received_at: string; plan: string; fee: Fee }[];
 };
@@ -140,14 +304,19 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   const rpc = (fn: string, args: unknown) => doFetch(`${env.url}/rest/v1/rpc/${fn}`, {
     method: 'POST', headers: { apikey, Authorization: auth, 'Content-Type': 'application/json' }, body: JSON.stringify(args),
   });
-  const sendMail = async (from: string, fromName: string, to: string, replyTo: string | null, m: { html: string; text: string; subject: string }) => {
+  const sendMail = async (from: string, fromName: string, to: string, replyTo: string | null, m: { html: string; text: string; subject: string }, attachments: Attachment[] = []) => {
     const send = await doFetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.resendKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: `${fromName.replace(/[<>"]/g, '')} <${from}>`, to: [to], reply_to: replyTo || from, subject: m.subject, html: m.html, text: m.text }),
+      body: JSON.stringify({ from: `${fromName.replace(/[<>"]/g, '')} <${from}>`, to: [to], reply_to: replyTo || from, subject: m.subject, html: m.html, text: m.text, ...(attachments.length ? { attachments } : {}) }),
     });
     const out = await send.json().catch(() => ({}));
     return send.ok ? { ok: true as const, id: out.id as string } : { ok: false as const, error: String((out && (out.message || out.error)) || `Resend error ${send.status}`) };
+  };
+  // extras are optional: an older database (before 09) or an error just leaves them off
+  const getExtras = async (store: string) => {
+    try { const r = await rpc('pos_receipt_extras', { p_store: store }); return r.ok ? await extrasBlock(await r.json() as Extras) : await extrasBlock(null); }
+    catch { return await extrasBlock(null); }
   };
 
   if (body.kind === 'package') {
@@ -164,7 +333,8 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     const to = String(body.to || d.customer.email || '').trim().toLowerCase();
     if (!EMAIL_RE.test(to)) return json(400, { error: 'This customer has no email on file' });
     if (!d.from_email || !EMAIL_RE.test(d.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
-    const r = await sendMail(d.from_email, d.from_name || d.store_name, to, d.reply_to, buildPackageEmail(d));
+    const ex = await getExtras(d.store_id);
+    const r = await sendMail(d.from_email, d.from_name || d.store_name, to, d.reply_to, addExtras(buildPackageEmail(d), ex), ex.attachments);
     await rpc('pos_mark_package_notice', { p_ids: ids, p_to: to, p_ok: r.ok, p_error: r.ok ? null : r.error });
     return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
   }
@@ -184,7 +354,8 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   if (!EMAIL_RE.test(to)) return json(400, { error: 'No valid customer email for this sale' });
   if (!r.from_email || !EMAIL_RE.test(r.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
 
-  const sent = await sendMail(r.from_email, r.from_name || r.store_name || '', to, r.reply_to, buildEmail(r));
+  const ex = await getExtras(r.store_id);
+  const sent = await sendMail(r.from_email, r.from_name || r.store_name || '', to, r.reply_to, addExtras(buildEmail(r), ex), ex.attachments);
   await rpc('pos_mark_receipt', { p_ticket: r.id, p_to: to, p_ok: sent.ok, p_error: sent.ok ? null : sent.error });
   return sent.ok ? json(200, { ok: true, id: sent.id, to }) : json(502, { error: 'Email not sent: ' + sent.error });
 }
