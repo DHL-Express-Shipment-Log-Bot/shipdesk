@@ -357,7 +357,7 @@ async function afterLogin() {
   } else {
     S.store = S.profile.store_id;
   }
-  try { var t = localStorage.getItem('counter_tab'); if (t === 'products' || t === 'customers' || t === 'mailboxes' || ((t === 'settings' || t === 'reports') && isAdmin())) S.tab = t; } catch (e) {}
+  try { var t = localStorage.getItem('counter_tab'); if (t === 'products' || t === 'customers' || t === 'mailboxes' || t === 'packages' || ((t === 'settings' || t === 'reports') && isAdmin())) S.tab = t; } catch (e) {}
   await loadCatalog();
   await loadStore();
   renderShell();
@@ -404,6 +404,7 @@ function renderShell() {
     '<button data-act="tab" data-tab="counter" class="' + (S.tab === 'counter' ? 'on' : '') + '">Counter</button>' +
     '<button data-act="tab" data-tab="customers" class="' + (S.tab === 'customers' ? 'on' : '') + '">Customers</button>' +
     '<button data-act="tab" data-tab="mailboxes" class="' + (S.tab === 'mailboxes' ? 'on' : '') + '">Mailboxes</button>' +
+    '<button data-act="tab" data-tab="packages" class="' + (S.tab === 'packages' ? 'on' : '') + '">Packages</button>' +
     '<button data-act="tab" data-tab="products" class="' + (S.tab === 'products' ? 'on' : '') + '">Products</button>' +
     (isAdmin() ? '<button data-act="tab" data-tab="reports" class="' + (S.tab === 'reports' ? 'on' : '') + '">Reports</button>' : '') +
     (isAdmin() ? '<button data-act="tab" data-tab="settings" class="' + (S.tab === 'settings' ? 'on' : '') + '">Settings</button>' : '') +
@@ -413,7 +414,7 @@ function renderShell() {
     if (T.lines.length) { toast('Finish, hold or cancel the current ticket before switching stores', true); e.target.value = S.store; return; }
     if (Object.keys(S.edits).length || Object.keys(S.setEdits).length) { if (!confirm('You have unsaved changes for this store. Switch anyway and lose them?')) { e.target.value = S.store; return; } }
     S.store = e.target.value; try { localStorage.setItem('counter_store', S.store); } catch (x) {}
-    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null;
+    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null; PK.sel = null; PK.recv = null; PK.session = []; PK.boxes = null;
     $('view').innerHTML = '<div class="spin">Loading…</div>';
     try { await loadStore(); renderView(); } catch (x) { fail(x); }
   });
@@ -426,6 +427,7 @@ function renderView() {
   else if (S.tab === 'products') renderProducts();
   else if (S.tab === 'customers') renderCustomers();
   else if (S.tab === 'mailboxes') renderMailboxes();
+  else if (S.tab === 'packages') renderPackages();
   else { S.tab = 'counter'; renderCounter(); }
 }
 
@@ -1250,6 +1252,7 @@ async function completeSale() {
     lines: T.lines.map(function (l) { return { product_id: l.product_id, department_id: l.department_id, description: l.description, qty: l.qty, unit_price: l.price / 100,
       discount_type: l.disc ? l.disc.type : null, discount_value: l.disc ? Number(l.disc.value) : null, return_reason: l.return_reason }; }),
     mailbox_actions: T.lines.filter(function (l) { return l.mbAction; }).map(function (l) { return l.mbAction; }),
+    package_actions: T.lines.filter(function (l) { return l.pkAction; }).map(function (l) { return l.pkAction; }),
     payments: M.pays.map(function (p) { return { method: p.method, amount: p.amount / 100, tendered: p.tendered != null ? p.tendered / 100 : null, reference: p.reference }; })
   };
   S.busy = true; receiptStep(t);
@@ -1282,7 +1285,10 @@ async function emailReceipt(ticketId, to) {
   if (r.error) {
     msg = r.error.message || 'Email not sent';
     try { if (r.error.context && r.error.context.json) { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } } catch (x) {}
-    if (/Failed to send a request|not found|404/i.test(msg)) msg = 'The email function isn’t set up in Supabase yet.';
+    var st = r.error.context && r.error.context.status;
+    if (r.error.name === 'FunctionsFetchError' || /Failed to send a request/i.test(msg)) msg = 'Couldn’t reach the send-receipt function in Supabase. Check it is deployed with exactly that name.';
+    else if (st === 404 && !/Ticket not found|database/i.test(msg)) msg = 'There is no function named send-receipt in Supabase yet.';
+    else if (st === 401 && !/Sign in/i.test(msg)) msg = 'Supabase refused the request (401). Sign out and back in, then try Email receipt again.';
   } else if (r.data && r.data.error) msg = r.data.error;
   if (msg) {
     box('<div class="danger" style="padding:10px 12px"><b>Email not sent</b><div class="sub">' + esc(msg) + '</div></div>');
@@ -1409,7 +1415,7 @@ async function logEvent(type, amount, description, reason) {
 // ---------------------------------------------------------------------------
 // Customers screen
 // ---------------------------------------------------------------------------
-var CUS = { list: [], q: '', sel: null, isNew: false, confirmDel: false, sales: [] };
+var CUS = { list: [], q: '', sel: null, isNew: false, confirmDel: false, sales: [], pickups: [] };
 async function renderCustomers() {
   $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Customers</h1><div class="sub" id="cusSub">' + esc(storeLabel(S.store)) + '</div></div>' +
     '<div style="margin-left:auto"><button class="btn y" data-act="cusNew">+ New customer</button></div></div>' +
@@ -1450,12 +1456,16 @@ function renderCusPanel() {
       : '<button class="btn red" data-act="cusAskDel">Remove customer</button>') : '') + '</section>' +
     (!CUS.isNew ? '<section class="card"><h2 style="margin-bottom:8px">Recent sales</h2>' + (CUS.sales.length ? CUS.sales.map(function (t) {
       return '<div class="kv"><span>Ticket ' + esc(t.number) + ' · ' + esc(new Date(t.completed_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + '</span><b>' + $c(Math.round(Number(t.total) * 100)) + '</b></div>'; }).join('')
-      : '<div class="sub">No sales yet.</div>') + (CUS.sel && CUS.sel.sales ? '<div class="kv"><span>All time · ' + CUS.sel.sales + ' sales</span><b>' + $c(Math.round(Number(CUS.sel.spent) * 100)) + '</b></div>' : '') + '</section>' : '');
+      : '<div class="sub">No sales yet.</div>') + (CUS.sel && CUS.sel.sales ? '<div class="kv"><span>All time · ' + CUS.sel.sales + ' sales</span><b>' + $c(Math.round(Number(CUS.sel.spent) * 100)) + '</b></div>' : '') + '</section>' +
+      '<section class="card"><h2 style="margin-bottom:4px">Authorized to pick up packages</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(CUS.pickups, 'cuPu') + '</section>' : '');
 }
 async function cusPick(id) {
-  CUS.sel = CUS.list.find(function (c) { return c.id === id; }) || null; CUS.isNew = false; CUS.confirmDel = false; CUS.sales = [];
+  CUS.sel = CUS.list.find(function (c) { return c.id === id; }) || null; CUS.isNew = false; CUS.confirmDel = false; CUS.sales = []; CUS.pickups = [];
   renderCusTable(); renderCusPanel();
-  if (CUS.sel) { CUS.sales = await run(sb.from('pos_tickets').select('number,completed_at,total').eq('customer_id', id).order('completed_at', { ascending: false }).limit(10)) || []; renderCusPanel(); }
+  if (CUS.sel) {
+    var res = await Promise.all([run(sb.from('pos_tickets').select('number,completed_at,total').eq('customer_id', id).order('completed_at', { ascending: false }).limit(10)), listPickups(id).catch(function () { return []; })]);
+    CUS.sales = res[0] || []; CUS.pickups = res[1] || []; renderCusPanel();
+  }
 }
 // ---------------------------------------------------------------------------
 // Reports (owners and managers)
@@ -1985,6 +1995,477 @@ Object.assign(ACT, {
   planWaive: function () { if ($('waiveWhy')) S.modal.waiveWhy = $('waiveWhy').value; S.modal.waive = !S.modal.waive; planModal(S.modal.mode); },
   planCust: function () { var keep = S.modal; S.afterCustomer = function () { S.modal = keep; planModal(keep.mode); }; customerModal(); },
   planOk: planOk
+});
+
+// ---------------------------------------------------------------------------
+// Packages: receive from delivery drivers, hold on a shelf, release with a signature
+// ---------------------------------------------------------------------------
+var PK = { data: null, view: 'shelf', q: '', shelf: 'all', sel: null, recv: null, session: [], log: [], logQ: '', pickups: [], boxes: null, notice: null };
+var CARRIERS = ['Amazon', 'DHL', 'FedEx', 'UPS', 'OnTrac', 'Other'];
+function pkgTypeName(t) { var x = PKG_TYPES.find(function (p) { return p[0] === t; }); return x ? x[1] : 'Other'; }
+function pkFee(k) { return Math.round(Number((k.fee || {}).fee || 0) * 100); }
+function pkCust(k) { return { id: k.customer_id, first_name: k.first_name, last_name: k.last_name, business_name: k.business_name, email: k.email, phone: k.phone }; }
+function pkTail(t) { return t ? (t.length > 10 ? '…' + t.slice(-8) : t) : 'No tracking'; }
+function pkDept() { var d = deptByName('Pick Up') || deptByName('PickUp') || deptByName('Mailbox'); return d ? d.id : (S.depts[0] && S.depts[0].id); }
+
+async function loadPackages() { PK.data = await run(sb.rpc('pos_package_board', { p_store: S.store })); }
+function pkHeld() { return (PK.data && PK.data.packages) || []; }
+function pkShelves() { return (PK.data && PK.data.shelves) || []; }
+
+async function renderPackages() {
+  $('view').innerHTML = '<div class="spin">Loading packages…</div>';
+  try { await loadPackages(); } catch (e) { fail(e); $('view').innerHTML = '<div class="empty">Could not load packages. Has 08_counter_packages.sql been run in Supabase?</div>'; return; }
+  drawPackages();
+}
+
+// group held packages by customer
+function pkGroups() {
+  var q = PK.q.trim().toLowerCase(), d = q.replace(/\D/g, ''), by = {};
+  pkHeld().forEach(function (k) {
+    if (PK.shelf !== 'all' && k.shelf !== PK.shelf) return;
+    if (q) {
+      var hit = [custName(pkCust(k)), k.business_name, k.recipient_name, k.tracking, k.email].some(function (x) { return (x || '').toLowerCase().indexOf(q) > -1; }) ||
+        (k.box && String(k.box) === q) || (d.length >= 3 && (k.phone || '').replace(/\D/g, '').indexOf(d) > -1);
+      if (!hit) return;
+    }
+    (by[k.customer_id] = by[k.customer_id] || []).push(k);
+  });
+  return Object.keys(by).map(function (id) { return by[id]; }).sort(function (a, b) { return custName(pkCust(a[0])).localeCompare(custName(pkCust(b[0]))); });
+}
+
+function drawPackages() {
+  var held = pkHeld(), alert = (PK.data && PK.data.alert_days) || 30;
+  var old = held.filter(function (k) { return k.fee.days >= alert; }).length;
+  var people = {}; held.forEach(function (k) { people[k.customer_id] = 1; });
+  var chip = function (v, label, n) { return '<button class="chip' + (PK.shelf === v ? ' on' : '') + '" data-act="pkShelf" data-v="' + esc(v) + '">' + esc(label) + (n != null ? ' ' + n : '') + '</button>'; };
+  var cnt = {}; held.forEach(function (k) { cnt[k.shelf] = (cnt[k.shelf] || 0) + 1; });
+  $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Packages</h1><div class="sub">' + esc(storeLabel(S.store)) + ' · ' +
+    held.length + (held.length === 1 ? ' package' : ' packages') + ' on the shelf for ' + Object.keys(people).length + (Object.keys(people).length === 1 ? ' customer' : ' customers') +
+    (old ? ' · <span class="low">' + old + ' held ' + alert + '+ days</span>' : '') + '</div></div>' +
+    '<div style="margin-left:auto" class="row"><button class="btn' + (PK.view === 'log' ? ' y' : '') + '" data-act="pkView">' + (PK.view === 'log' ? 'Show the shelf' : 'Released and returned') + '</button>' +
+    '<button class="btn y" data-act="pkReceive">+ Receive packages</button></div></div>' +
+    (PK.view === 'log' ? '' : '<div class="row" style="gap:8px">' + chip('all', 'All shelves', held.length) + pkShelves().map(function (s) { return chip(s.name, s.name, cnt[s.name] || 0); }).join('') +
+      (canEditStore() ? '<button class="chip" data-act="pkShelves" style="background:transparent;border:1px dashed rgba(255,255,255,0.3)">Manage shelves</button>' : '') + '</div>') +
+    '<div class="layout"><section class="content"><label class="fld" style="height:46px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
+    '<input id="pkQ" type="search" aria-label="Find a package" placeholder="' + (PK.view === 'log' ? 'Search released packages by name, tracking, box or who picked up' : 'Find by name, tracking number, box number or phone') + '" value="' + esc(PK.view === 'log' ? PK.logQ : PK.q) + '" autocomplete="off"></label>' +
+    '<div id="pkMain"></div></section><aside class="drawer" id="pkPanel"></aside></div>';
+  $('pkQ').addEventListener('input', function (e) {
+    if (PK.view === 'log') { PK.logQ = e.target.value; clearTimeout(drawPackages._t); drawPackages._t = setTimeout(function () { loadPkLog().catch(fail); }, 250); }
+    else { PK.q = e.target.value; drawPkMain(); }
+  });
+  $('pkQ').addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' || PK.view === 'log') return;
+    var g = pkGroups(); if (g.length === 1) pkPick(g[0][0].customer_id).catch(fail);
+  });
+  if (PK.view === 'log') loadPkLog().catch(fail); else drawPkMain();
+  drawPkPanel();
+}
+
+function drawPkMain() {
+  var el = $('pkMain'); if (!el) return;
+  var alert = (PK.data && PK.data.alert_days) || 30, groups = pkGroups();
+  if (!groups.length) { el.innerHTML = '<div class="empty">' + (pkHeld().length ? 'No package matches.' : 'No packages on the shelf. Use Receive packages when a driver drops some off.') + '</div>'; return; }
+  el.innerHTML = '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:30%">Customer</th><th scope="col" style="width:12%">Packages</th><th scope="col" style="width:18%">Shelf</th><th scope="col" style="width:14%">Oldest</th><th scope="col" class="r" style="width:12%">Fees today</th><th scope="col" style="width:14%">Notified</th></tr></thead><tbody>' +
+    groups.map(function (g) {
+      var k = g[0], c = pkCust(k), oldest = Math.max.apply(null, g.map(function (x) { return x.fee.days; }));
+      var fee = g.reduce(function (a, x) { return a + pkFee(x); }, 0), shelves = g.map(function (x) { return x.shelf; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+      var notified = g.every(function (x) { return x.notified_at; }), err = g.some(function (x) { return x.notify_error; });
+      return '<tr class="' + (PK.sel === k.customer_id ? 'sel' : '') + '"><th scope="row"><button class="linkbtn" data-act="pkPick" data-id="' + k.customer_id + '"><span class="pname">' + esc(custName(c)) + '</span></button>' +
+        '<div class="psub">' + esc([k.box ? 'Box ' + k.box : 'Hold agreement', k.phone].filter(Boolean).join(' · ')) + '</div></th>' +
+        '<td><b>' + g.length + '</b></td><td>' + esc(shelves.join(', ')) + '</td>' +
+        '<td' + (oldest >= alert ? ' style="color:var(--pink);font-weight:700"' : '') + '>' + (oldest === 0 ? 'Today' : oldest + (oldest === 1 ? ' day' : ' days')) + '</td>' +
+        '<td class="r"><b' + (fee ? '' : ' style="color:var(--dim)"') + '>' + (fee ? $c(fee) : 'None') + '</b></td>' +
+        '<td>' + (notified ? '<span class="tag g">Emailed</span>' : err ? '<span class="tag o">Not sent</span>' : !k.email ? '<span class="tag">No email</span>' : '<span class="tag o">Not yet</span>') + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
+
+async function loadPkLog() {
+  var el = $('pkMain'); if (!el) return;
+  PK.log = await run(sb.rpc('pos_package_log', { p_store: S.store, p_q: PK.logQ })) || [];
+  if (!$('pkMain') || PK.view !== 'log') return;
+  el.innerHTML = PK.log.length ? '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:24%">Customer</th><th scope="col" style="width:22%">Package</th><th scope="col" style="width:20%">Released</th><th scope="col" style="width:22%">Picked up by</th><th scope="col" class="r" style="width:12%">Fee</th></tr></thead><tbody>' +
+    PK.log.map(function (k) {
+      var c = pkCust(k), when = new Date(k.released_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      return '<tr><th scope="row"><div class="pname">' + esc(custName(c)) + '</div><div class="psub">' + (k.box ? 'Box ' + k.box : 'Hold agreement') + '</div></th>' +
+        '<td>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '<div class="psub">' + esc(pkTail(k.tracking)) + '</div></td>' +
+        '<td>' + esc(when) + '<div class="psub">' + esc(k.released_by_name || '') + (k.ticket_number ? ' · ticket ' + esc(k.ticket_number) : '') + '</div></td>' +
+        '<td>' + (k.status === 'returned' ? '<span class="tag o">Returned to sender</span><div class="psub">' + esc(k.returned_reason || '') + '</div>'
+          : esc(k.picked_up_by || '') + '<div class="psub">' + (k.id_checked ? 'ID checked' : 'ID not checked') + (k.release_notes ? ' · ' + esc(k.release_notes) : '') + '</div>' +
+            (k.signed ? '<button class="btn sm" style="margin-top:4px" data-act="pkSig" data-id="' + k.id + '">Signature</button>' : '')) + '</td>' +
+        '<td class="r">' + (k.fee_waived ? '<span class="sub">Waived ' + $c(Math.round(Number(k.fee_waived) * 100)) + '</span>' : k.fee_charged ? $c(Math.round(Number(k.fee_charged) * 100)) : '—') + '</td></tr>';
+    }).join('') + '</tbody></table></div>' + (PK.log.length === 150 ? '<div class="sub">Showing the latest 150. Search to narrow it down.</div>' : '')
+    : '<div class="empty">No released or returned packages' + (PK.logQ ? ' match that search.' : ' yet.') + '</div>';
+}
+
+async function pkPick(id) {
+  PK.sel = id; PK.recv = null; PK.pickups = [];
+  drawPkMain(); drawPkPanel();
+  PK.pickups = await run(sb.from('pos_customer_pickups').select('id,name,phone,notes').eq('customer_id', id).is('deleted_at', null).order('name')) || [];
+  drawPkPanel();
+}
+
+function pickupListHtml(list, act) {
+  return (list.length ? list.map(function (p) {
+    return '<div class="kv"><span><b>' + esc(p.name) + '</b>' + (p.phone || p.notes ? '<span class="psub" style="display:block">' + esc([p.phone, p.notes].filter(Boolean).join(' · ')) + '</span>' : '') + '</span>' +
+      '<button class="icon x" data-act="' + act + 'Del" data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + '">×</button></div>';
+  }).join('') : '<div class="sub">No one else yet.</div>') +
+    '<div class="row" style="gap:6px;margin-top:8px"><span class="fld" style="flex:2 1 140px"><input id="' + act + 'Name" placeholder="Name" aria-label="Authorized person name"></span>' +
+    '<span class="fld" style="flex:1 1 110px"><input id="' + act + 'Phone" placeholder="Phone (optional)" aria-label="Authorized person phone" type="tel"></span><button class="btn" data-act="' + act + 'Add">Add</button></div>';
+}
+
+function drawPkPanel() {
+  var el = $('pkPanel'); if (!el) return;
+  if (PK.recv) return drawReceive();
+  if (PK.view === 'log') { el.innerHTML = '<section class="card sub">Every released package keeps who picked it up, whether ID was checked, staff notes and the signature.</section>'; return; }
+  var mine = pkHeld().filter(function (k) { return k.customer_id === PK.sel; });
+  if (!PK.sel || !mine.length) { PK.sel = null; el.innerHTML = '<section class="card sub">Pick a customer to release their packages, or press <b>+ Receive packages</b> when a driver drops some off.</section>'; return; }
+  var c = pkCust(mine[0]), alert = (PK.data && PK.data.alert_days) || 30;
+  var total = mine.reduce(function (a, k) { return a + pkFee(k); }, 0);
+  el.innerHTML = '<section class="card" style="display:flex;flex-direction:column;gap:12px"><div class="row" style="gap:10px;flex-wrap:nowrap"><span class="avatar">' + esc(initials(c)) + '</span>' +
+    '<div style="flex:1;min-width:0"><b style="font-size:17px">' + esc(custName(c)) + '</b><div class="psub">' + esc([mine[0].box ? 'Box ' + mine[0].box : 'Hold agreement', c.phone, c.email].filter(Boolean).join(' · ')) + '</div></div></div>' +
+    mine.map(function (k) {
+      var f = pkFee(k);
+      return '<div style="padding:10px 12px;border-radius:12px;background:#141414;border:1px solid ' + (k.fee.days >= alert ? 'rgba(215,23,54,0.5)' : 'rgba(255,255,255,0.1)') + ';display:flex;flex-direction:column;gap:6px">' +
+        '<div class="row" style="gap:8px;justify-content:space-between"><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="tag y">' + esc(k.shelf) + '</span></div>' +
+        '<div class="psub">' + esc(pkTail(k.tracking)) + ' · in ' + esc(new Date(k.received_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' by ' + esc(k.received_by_name || '') +
+        (k.recipient_name ? ' · label: ' + esc(k.recipient_name) : '') + (k.notes ? ' · ' + esc(k.notes) : '') + '</div>' +
+        '<div class="row" style="gap:8px;justify-content:space-between"><span class="sub"' + (k.fee.days >= alert ? ' style="color:var(--pink)"' : '') + '>' + (k.fee.days === 0 ? 'Arrived today' : k.fee.days + (k.fee.days === 1 ? ' day' : ' days')) +
+        (k.fee.extra_days ? ' · ' + k.fee.extra_days + ' past the free days' : '') + '</span><b>' + (f ? $c(f) : 'No fee yet') + '</b></div>' +
+        (PK.move === k.id
+          ? '<div class="row" style="gap:6px"><select class="sel" id="pkMoveTo" style="flex:1">' + pkShelves().map(function (s) { return '<option' + (s.name === k.shelf ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select><button class="btn sm" data-act="pkMoveCancel">Cancel</button><button class="btn sm y" data-act="pkMoveOk" data-id="' + k.id + '">Move</button></div>'
+          : PK.ret === k.id
+          ? '<div class="danger" style="padding:10px"><b>Return to sender?</b><span class="fld"><input id="pkRetWhy" placeholder="Reason, for example: refused, wrong address"></span><div class="row" style="gap:6px"><button class="btn sm" data-act="pkRetCancel">Keep</button><button class="btn sm redf" data-act="pkRetOk" data-id="' + k.id + '">Return to sender</button></div></div>'
+          : '<div class="row" style="gap:6px"><button class="btn sm" data-act="pkMove" data-id="' + k.id + '">Move shelf</button><button class="btn sm" data-act="pkRet" data-id="' + k.id + '">Return to sender</button></div>') +
+        '</div>';
+    }).join('') +
+    '<div class="kv" style="font-size:16px"><b>Fees today</b><b style="color:' + (total ? 'var(--y)' : 'var(--dim)') + '">' + (total ? $c(total) : 'None') + '</b></div>' +
+    '<button class="btn y" style="height:52px;font-size:16px" data-act="pkRelease">Release ' + (mine.length === 1 ? 'package' : mine.length + ' packages') + '</button>' +
+    (c.email ? '<button class="btn" data-act="pkNotify">Email "ready for pickup" again</button>' : '<div class="sub">No email on file, so no pickup notice was sent. Add one on the Customers tab.</div>') +
+    '</section><section class="card"><h2 style="margin-bottom:4px">Authorized to pick up</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(PK.pickups, 'pkPu') + '</section>';
+}
+
+// ---------- receive ----------
+function newRecv(keep) { return { carrier: keep ? keep.carrier : 'Amazon', type: keep ? keep.type : 'small', shelf: keep ? keep.shelf : ((pkShelves()[0] || {}).name || ''), cust: null, results: [], newCust: false, q: '' }; }
+function drawReceive() {
+  var R = PK.recv, el = $('pkPanel');
+  var chips = function (act, items, cur) { return '<div class="chips">' + items.map(function (x) { var v = Array.isArray(x) ? x[0] : x, l = Array.isArray(x) ? x[1] : x; return '<button class="chip' + (v === cur ? ' on' : '') + '" data-act="' + act + '" data-v="' + esc(v) + '">' + esc(l) + '</button>'; }).join('') + '</div>'; };
+  var who;
+  if (R.cust) {
+    who = '<div class="row" style="gap:10px;flex-wrap:nowrap;padding:10px;border-radius:12px;background:#141414"><span class="avatar">' + esc(initials(R.cust)) + '</span><div style="flex:1;min-width:0"><b>' + esc(custName(R.cust)) + '</b>' +
+      '<div class="psub">' + esc([R.cust.box ? 'Box ' + R.cust.box : 'No box · hold agreement fees', R.cust.email || 'no email'].filter(Boolean).join(' · ')) + '</div></div><button class="btn sm" data-act="rcChange">Change</button></div>';
+  } else if (R.newCust) {
+    var f = function (id, label, type, ph) { return '<label class="lb"><span>' + label + '</span><span class="fld"><input id="' + id + '"' + (type ? ' type="' + type + '"' : '') + (ph ? ' placeholder="' + esc(ph) + '"' : '') + ' value="' + esc((R.prefill || {})[id] || '') + '"></span></label>'; };
+    who = '<div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:#141414"><b>New customer from the label</b>' +
+      '<div class="grid2">' + f('rcFirst', 'First name') + f('rcLast', 'Last name') + '</div>' + f('rcBiz', 'Business (optional)') +
+      '<div class="grid2">' + f('rcPhone', 'Phone (optional)', 'tel') + f('rcEmail', 'Email (optional)', 'email') + '</div>' +
+      '<div class="sub">They are added as a customer with hold agreement fees, and the fees start today.</div>' +
+      '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="rcNewCancel">Back to search</button><button class="btn y" style="flex:1" data-act="rcNewOk">Use this person</button></div></div>';
+  } else {
+    who = '<span class="fld"><input id="rcQ" placeholder="Name on the label, box number, phone or email" autocomplete="off" aria-label="Who is the package for" value="' + esc(R.q) + '"></span>' +
+      '<div id="rcRes">' + rcResultsHtml() + '</div><button class="btn" style="border-style:dashed" data-act="rcNew">+ Not a customer yet: add from the label</button>';
+  }
+  el.innerHTML = '<section class="card edit" style="display:flex;flex-direction:column;gap:12px;border-color:var(--y)"><div class="row" style="justify-content:space-between"><h2>Receive a package</h2><button class="btn sm" data-act="rcClose">Done</button></div>' +
+    '<label class="lb"><span>Tracking number</span><span class="fld" style="height:50px"><input id="rcTrack" placeholder="Scan the barcode" autocomplete="off" value="' + esc(R.track || '') + '"></span></label>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Carrier</span>' + chips('rcCarrier', CARRIERS, R.carrier) + '</div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Package type</span>' + chips('rcType', PKG_TYPES, R.type) + '</div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Shelf</span>' + chips('rcShelf', pkShelves().map(function (s) { return s.name; }), R.shelf) + '</div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">For</span>' + who + '</div>' +
+    '<label class="lb"><span>Notes (optional)</span><span class="fld"><input id="rcNotes" placeholder="For example: damaged box, needs signature" value="' + esc(R.notes || '') + '"></span></label>' +
+    '<button class="btn y" style="height:50px;font-size:16px" data-act="rcSave"' + (R.cust ? '' : ' disabled') + '>Save package</button></section>' +
+    (PK.session.length ? '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>Received just now (' + PK.session.length + ')</h2>' +
+      sessionGroups().map(function (g) {
+        var c = g.cust, st = PK.notice && PK.notice[c.id];
+        return '<div class="kv"><span><b>' + esc(custName(c)) + '</b><span class="psub" style="display:block">' + g.items.map(function (k) { return esc(k.carrier) + ' ' + esc(pkTail(k.tracking)) + ' · ' + esc(k.shelf); }).join('<br>') + '</span></span>' +
+          '<span>' + (st ? (st.ok ? '<span class="tag g">Emailed</span>' : '<span class="tag o" title="' + esc(st.error) + '">Not sent</span>') : c.email ? '<span class="tag">Will email</span>' : '<span class="tag">No email</span>') + '</span></div>';
+      }).join('') +
+      (PK.notice && PK.notice._errors ? '<div class="sub low">' + esc(PK.notice._errors) + '</div>' : '') +
+      '<button class="btn y" data-act="rcFinish">' + (sessionGroups().some(function (g) { return g.cust.email; }) ? 'Finish and email customers' : 'Finish') + '</button></section>' : '');
+  var tr = $('rcTrack');
+  tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); R.track = tr.value; var q = $('rcQ'); if (q) q.focus(); else if (R.cust) ACT.rcSave().catch(fail); } });
+  tr.addEventListener('input', function () { R.track = tr.value; });
+  $('rcNotes').addEventListener('input', function (e) { R.notes = e.target.value; });
+  var q = $('rcQ');
+  if (q) q.addEventListener('input', function (e) { R.q = e.target.value; clearTimeout(drawReceive._t); drawReceive._t = setTimeout(function () { rcSearch(R.q).catch(fail); }, 200); });
+  if (!R.track && !R.cust) tr.focus(); else if (q && !R.q) q.focus();
+}
+function sessionGroups() {
+  var by = {}, out = [];
+  PK.session.forEach(function (k) { if (!by[k.cust.id]) { by[k.cust.id] = { cust: k.cust, items: [] }; out.push(by[k.cust.id]); } by[k.cust.id].items.push(k); });
+  return out;
+}
+function rcResultsHtml() {
+  var R = PK.recv;
+  if (!R.q || R.q.trim().length < 2) return '<div class="sub" style="padding:4px 2px">Type at least 2 letters, or a box number.</div>';
+  if (!R.results.length) return '<div class="sub" style="padding:4px 2px">No customer found. Add them from the label below.</div>';
+  return R.results.map(function (r, i) {
+    return '<button class="cres" data-act="rcPick" data-i="' + i + '"><span class="avatar">' + esc(initials(r)) + '</span><span style="flex:1;min-width:0"><b>' + esc(custName(r)) + '</b>' +
+      '<span class="psub" style="display:block">' + esc([r.box ? 'Box ' + r.box : '', r.phone, r.email].filter(Boolean).join(' · ') || 'No phone or email') + '</span></span>' +
+      (r.source === 'shipdesk' ? '<span class="tag">From ShipDesk visits</span>' : r.box ? '<span class="tag y">Box ' + r.box + '</span>' : '') + '</button>';
+  }).join('');
+}
+async function rcSearch(q) {
+  var R = PK.recv; if (!R || R.q !== q) return;
+  if (q.trim().length < 1) { R.results = []; if ($('rcRes')) $('rcRes').innerHTML = rcResultsHtml(); return; }
+  if (!PK.boxes) { var b = await run(sb.rpc('pos_mailbox_board', { p_store: S.store })); PK.boxes = (b.boxes || []).filter(function (x) { return x.rental_id; }); }
+  var out = [], seen = {};
+  var n = q.trim().replace(/^box\s*/i, '');
+  if (/^\d{1,5}$/.test(n)) PK.boxes.filter(function (x) { return String(x.number) === n; }).forEach(function (x) {
+    seen[x.customer_id] = 1; out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: x.number });
+  });
+  if (q.trim().length >= 2) {
+    var rows = await run(sb.rpc('pos_find_customers', { p_store: S.store, p_q: q })) || [];
+    rows.forEach(function (r) {
+      if (r.source === 'customer' && seen[Number(r.id)]) return;
+      var bx = r.source === 'customer' ? PK.boxes.find(function (x) { return x.customer_id === Number(r.id); }) : null;
+      out.push(Object.assign({}, r, { id: r.source === 'customer' ? Number(r.id) : r.id, box: bx ? bx.number : null }));
+    });
+  }
+  if (!PK.recv || PK.recv.q !== q) return;
+  R.results = out; if ($('rcRes')) $('rcRes').innerHTML = rcResultsHtml();
+}
+
+async function rcSave() {
+  var R = PK.recv; if (!R || !R.cust) return toast('Pick who the package is for', true);
+  R.track = ($('rcTrack').value || '').trim(); R.notes = ($('rcNotes').value || '').trim();
+  if (!R.shelf) return toast('Pick a shelf', true);
+  if (!R.track && !confirm('Save without a tracking number?')) return;
+  var row = await run(sb.rpc('pos_receive_package', { p: { store_id: S.store, customer_id: R.cust.id, recipient_name: R.label || null, tracking: R.track, carrier: R.carrier, pkg_type: R.type, shelf: R.shelf, notes: R.notes } }));
+  PK.session.push({ id: row.id, tracking: row.tracking, carrier: row.carrier, shelf: row.shelf, cust: R.cust });
+  toast('Saved · ' + row.shelf + ' · ' + custName(R.cust));
+  PK.recv = newRecv(R); PK.notice = null;
+  await loadPackages(); drawPkMain(); drawReceive();
+}
+
+async function sendPackageNotice(ids, to) {
+  var r; try { r = await sb.functions.invoke('send-receipt', { body: { kind: 'package', package_ids: ids, to: to || undefined } }); } catch (e) { r = { error: e }; }
+  if (r.error) {
+    var msg = r.error.message || 'Email not sent';
+    try { if (r.error.context && r.error.context.json) { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } } catch (x) {}
+    if (r.error.name === 'FunctionsFetchError' || /Failed to send a request/i.test(msg)) msg = 'Couldn’t reach the send-receipt function in Supabase.';
+    return { ok: false, error: msg };
+  }
+  return r.data && r.data.error ? { ok: false, error: r.data.error } : { ok: true, to: r.data && r.data.to };
+}
+async function rcFinish() {
+  var groups = sessionGroups(), errs = [];
+  PK.notice = PK.notice || {};
+  for (var i = 0; i < groups.length; i++) {
+    var g = groups[i]; if (!g.cust.email || (PK.notice[g.cust.id] && PK.notice[g.cust.id].ok)) continue;
+    var res = await sendPackageNotice(g.items.map(function (k) { return k.id; }));
+    PK.notice[g.cust.id] = res; if (!res.ok) errs.push(custName(g.cust) + ': ' + res.error);
+  }
+  if (errs.length) { PK.notice._errors = errs.join(' · '); drawReceive(); return toast('Some pickup emails were not sent', true); }
+  var sentN = groups.filter(function (g) { return g.cust.email; }).length;
+  toast(sentN ? 'Pickup email sent to ' + sentN + (sentN === 1 ? ' customer' : ' customers') : 'Packages saved');
+  PK.session = []; PK.notice = null; PK.recv = null;
+  await loadPackages(); drawPackages();
+}
+
+// ---------- release ----------
+function releaseModal() {
+  var mine = pkHeld().filter(function (k) { return k.customer_id === PK.sel; }); if (!mine.length) return;
+  var c = pkCust(mine[0]);
+  var M = S.modal && S.modal.type === 'release' && S.modal.cust === PK.sel ? S.modal
+    : { type: 'release', cust: PK.sel, ids: mine.map(function (k) { return k.id; }), who: 'self', other: '', idOk: false, notes: '', waive: false, waiveWhy: '', pin: '', ink: false };
+  S.modal = M;
+  var chosen = mine.filter(function (k) { return M.ids.indexOf(k.id) > -1; });
+  var fees = chosen.reduce(function (a, k) { return a + pkFee(k); }, 0);
+  var setup = (!mine[0].hold_agreement_on && chosen.some(function (k) { return k.plan === 'hold'; }) && Number(PK.data.setup_fee) > 0) ? Math.round(Number(PK.data.setup_fee) * 100) : 0;
+  var owed = M.waive ? 0 : fees + setup;
+  var opts = [['self', custName(c)]].concat(PK.pickups.map(function (p) { return [String(p.id), p.name + ' (authorized)']; }));
+  modal('<h2>Release to ' + esc(custName(c)) + '</h2>' +
+    '<div>' + mine.map(function (k) {
+      var f = pkFee(k);
+      return '<label class="kv" style="cursor:pointer;align-items:center"><span class="row" style="gap:10px;flex-wrap:nowrap"><input type="checkbox" data-pkid="' + k.id + '"' + (M.ids.indexOf(k.id) > -1 ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:#ffca05">' +
+        '<span><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="psub" style="display:block">' + esc(pkTail(k.tracking)) + ' · ' + esc(k.shelf) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days') + '</span></span></span>' +
+        '<b' + (M.waive && f ? ' style="text-decoration:line-through;color:var(--dim)"' : '') + '>' + (f ? $c(f) : '—') + '</b></label>';
+    }).join('') +
+    (setup ? '<div class="kv"><span>Package hold agreement setup (first time)</span><b' + (M.waive ? ' style="text-decoration:line-through;color:var(--dim)"' : '') + '>' + $c(setup) + '</b></div>' : '') +
+    '<div class="kv" style="font-size:17px"><b>Owed</b><b style="color:' + (owed ? 'var(--y)' : 'var(--green)') + '">' + (owed ? $c(owed) : 'Nothing') + '</b></div></div>' +
+    (fees + setup ? (M.waive
+      ? '<div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:#141414"><b>Waiving ' + $c(fees + setup) + '</b><span class="fld"><input id="rlWaiveWhy" placeholder="Reason for waiving" value="' + esc(M.waiveWhy) + '"></span>' +
+        (role() === 'associate' ? '<span class="fld"><input id="rlPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Manager PIN" aria-label="Manager PIN" value="' + esc(M.pin) + '"></span>' : '') +
+        '<button class="btn sm" data-act="rlWaive">Charge the fees</button></div>'
+      : '<button class="btn sm" style="align-self:flex-start" data-act="rlWaive">Waive fees' + (role() === 'associate' ? ' · manager PIN' : '') + '</button>') : '') +
+    '<label class="lb"><span>Picked up by</span><select class="sel" id="rlWho">' + opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (M.who === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') +
+    '<option value="add"' + (M.who === 'add' ? ' selected' : '') + '>+ Add an authorized person…</option></select></label>' +
+    (M.who === 'add' ? '<div class="row" style="gap:6px"><span class="fld" style="flex:2"><input id="rlNewName" placeholder="Name of the person picking up" value="' + esc(M.other) + '"></span><span class="fld" style="flex:1"><input id="rlNewPhone" type="tel" placeholder="Phone (optional)"></span></div><div class="sub">They are saved to ' + esc(custName(c)) + '’s authorized pickup list.</div>' : '') +
+    '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="rlId"' + (M.idOk ? ' checked' : '') + ' style="width:22px;height:22px;accent-color:#ffca05"><span><b>Photo ID checked</b></span></label>' +
+    '<label class="lb"><span>Staff notes (who picked up, anything else)</span><span class="fld"><input id="rlNotes" placeholder="For example: husband, showed driver license" value="' + esc(M.notes) + '"></span></label>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Signature</span><div style="position:relative;border-radius:12px;background:#fff;overflow:hidden;touch-action:none">' +
+    '<canvas id="sigPad" style="display:block;width:100%;height:160px;cursor:crosshair"></canvas><span id="sigHint" style="position:absolute;left:14px;bottom:10px;color:#999;font-size:13px;pointer-events:none">Customer signs here</span></div>' +
+    '<button class="btn sm" style="align-self:flex-start" data-act="sigClear">Clear signature</button></div>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="rlOk"' + (chosen.length ? '' : ' disabled') + '>' +
+    (owed ? 'Add ' + $c(owed) + ' to ticket' : 'Release ' + (chosen.length === 1 ? 'package' : chosen.length + ' packages')) + '</button></div>');
+  if (M.who === 'add' && $('rlNewName')) $('rlNewName').focus();
+  $('rlWho').addEventListener('change', function (e) { rlRead(); M.who = e.target.value; releaseModal(); });
+  document.querySelectorAll('[data-pkid]').forEach(function (cb) { cb.addEventListener('change', function () { rlRead(); var id = Number(cb.dataset.pkid); M.ids = cb.checked ? M.ids.concat([id]) : M.ids.filter(function (x) { return x !== id; }); releaseModal(); }); });
+  sigPad(M);
+}
+function rlRead() {
+  var M = S.modal; if (!M || M.type !== 'release') return;
+  if ($('rlId')) M.idOk = $('rlId').checked;
+  if ($('rlNotes')) M.notes = $('rlNotes').value;
+  if ($('rlWaiveWhy')) M.waiveWhy = $('rlWaiveWhy').value;
+  if ($('rlPin')) M.pin = $('rlPin').value;
+  if ($('rlNewName')) M.other = $('rlNewName').value;
+  var cv = $('sigPad'); if (cv && M.ink) { try { M.sig = cv.toDataURL('image/png'); } catch (e) {} }
+}
+function sigPad(M) {
+  var cv = $('sigPad'); if (!cv) return;
+  var ctx = cv.getContext && cv.getContext('2d'); if (!ctx) return;
+  var ratio = window.devicePixelRatio || 1, w = cv.clientWidth || 460, h = cv.clientHeight || 160;
+  cv.width = w * ratio; cv.height = h * ratio; ctx.scale(ratio, ratio);
+  ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
+  if (M.sig && M.ink) { var img = new Image(); img.onload = function () { ctx.drawImage(img, 0, 0, w, h); }; img.src = M.sig; if ($('sigHint')) $('sigHint').style.display = 'none'; }
+  var down = false, last = null;
+  var pos = function (e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('pointerdown', function (e) { down = true; last = pos(e); try { cv.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
+  cv.addEventListener('pointermove', function (e) {
+    if (!down) return; var p = pos(e);
+    ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p;
+    if (!M.ink) { M.ink = true; if ($('sigHint')) $('sigHint').style.display = 'none'; }
+  });
+  var up = function () { if (down && M.ink) { try { M.sig = cv.toDataURL('image/png'); } catch (x) {} } down = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointerleave', up); cv.addEventListener('pointercancel', up);
+}
+
+async function releaseOk() {
+  rlRead();
+  var M = S.modal, mine = pkHeld().filter(function (k) { return k.customer_id === M.cust; }), c = pkCust(mine[0]);
+  var chosen = mine.filter(function (k) { return M.ids.indexOf(k.id) > -1; }); if (!chosen.length) return toast('Pick at least one package', true);
+  var fees = chosen.reduce(function (a, k) { return a + pkFee(k); }, 0);
+  var setup = (!mine[0].hold_agreement_on && chosen.some(function (k) { return k.plan === 'hold'; }) && Number(PK.data.setup_fee) > 0) ? Math.round(Number(PK.data.setup_fee) * 100) : 0;
+  if (!M.ink || !M.sig) return toast('The customer needs to sign', true);
+  if (M.waive && !M.waiveWhy.trim()) return toast('Enter a reason for waiving the fees', true);
+  if (M.waive && role() === 'associate' && !M.pin.trim()) return toast('A manager enters their PIN to waive fees', true);
+  var who = custName(c), pickupId = null;
+  if (M.who === 'add') {
+    if (!M.other.trim()) return toast('Enter the name of the person picking up', true);
+    var pu = await run(sb.from('pos_customer_pickups').insert({ store_id: S.store, customer_id: M.cust, name: M.other.trim(), phone: ($('rlNewPhone') && $('rlNewPhone').value.trim()) || null }).select('id,name').single());
+    who = pu.name + ' (authorized)'; pickupId = pu.id; PK.pickups.push(pu); M.who = String(pu.id);
+  } else if (M.who !== 'self') {
+    var p = PK.pickups.find(function (x) { return String(x.id) === M.who; }); if (p) { who = p.name + ' (authorized)'; pickupId = p.id; }
+  }
+  var action = { package_ids: chosen.map(function (k) { return k.id; }), customer_id: M.cust, picked_up_by: who, pickup_id: pickupId, id_checked: M.idOk,
+    signature: M.sig, notes: M.notes.trim(), setup_fee: !!setup && !M.waive,
+    waived: M.waive ? chosen.map(function (k) { return k.id; }) : [], waive_setup: !!(M.waive && setup), waive_reason: M.waive ? M.waiveWhy.trim() : null };
+  if (M.waive || fees + setup === 0) {
+    await run(sb.rpc('pos_release_packages', { p: Object.assign({ store_id: S.store, approval_pin: M.pin.trim() || null }, action) }));
+    closeModal(); toast('Released ' + chosen.length + (chosen.length === 1 ? ' package' : ' packages') + ' to ' + who);
+    await loadPackages(); drawPackages(); return;
+  }
+  // fees go on the Counter ticket; the packages are released when it is paid
+  if (T.customer.id && T.customer.id !== M.cust) return toast('The ticket on the Counter has a different customer. Finish or hold it first.', true);
+  if (T.lines.some(function (l) { return l.pkAction && l.pkAction.package_ids.some(function (id) { return action.package_ids.indexOf(id) > -1; }); })) return toast('These packages are already on the ticket', true);
+  if (!T.customer.id) setTicketCustomer(c);
+  var g = 'pk' + (++_lineKey), dept = pkDept(), first = true;
+  T.mode = 'sale';
+  chosen.forEach(function (k) {
+    var f = pkFee(k); if (!f) return;
+    T.lines.push({ key: ++_lineKey, product_id: null, department_id: dept, description: 'Package ' + (k.plan === 'hold' ? 'hold' : 'storage') + ' · ' + k.carrier + ' ' + pkTail(k.tracking) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days'),
+      qty: 1, price: f, disc: null, mbGroup: g, pkAction: first ? action : undefined });
+    first = false;
+  });
+  if (setup) T.lines.push({ key: ++_lineKey, product_id: null, department_id: dept, description: 'Package hold agreement setup', qty: 1, price: setup, disc: null, mbGroup: g, pkAction: first ? action : undefined });
+  closeModal(); toast('Fees added to the ticket. The packages are released when it’s paid.');
+  S.tab = 'counter'; try { localStorage.setItem('counter_tab', 'counter'); } catch (e) {} renderShell();
+}
+
+async function showSignature(id) {
+  var sig = await run(sb.rpc('pos_package_signature', { p_id: id }));
+  var k = PK.log.find(function (x) { return x.id === id; }) || {};
+  S.modal = { type: 'sig' };
+  modal('<h2>Signature</h2><div class="sub">' + esc(k.picked_up_by || '') + ' · ' + esc(k.released_at ? new Date(k.released_at).toLocaleString() : '') + (k.id_checked ? ' · ID checked' : ' · ID not checked') + '</div>' +
+    (sig ? '<img alt="Signature of ' + esc(k.picked_up_by || 'the customer') + '" src="' + esc(sig) + '" style="width:100%;background:#fff;border-radius:12px">' : '<div class="sub">No signature saved.</div>') +
+    (k.release_notes ? '<div class="sub">Notes: ' + esc(k.release_notes) + '</div>' : '') + '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Close</button></div>');
+}
+
+function shelvesModal() {
+  S.modal = { type: 'shelves' };
+  var cnt = {}; pkHeld().forEach(function (k) { cnt[k.shelf] = (cnt[k.shelf] || 0) + 1; });
+  modal('<h2>Shelves at ' + esc(storeLabel(S.store)) + '</h2>' + pkShelves().map(function (s) {
+    return '<div class="kv"><span><b>' + esc(s.name) + '</b> <span class="sub">' + (cnt[s.name] || 0) + ' on it</span></span>' +
+      (cnt[s.name] ? '<span class="sub">Move its packages to remove it</span>' : '<button class="icon x" data-act="shelfDel" data-id="' + s.id + '" aria-label="Remove ' + esc(s.name) + '">×</button>') + '</div>';
+  }).join('') +
+    '<div class="row" style="gap:8px"><span class="fld" style="flex:1"><input id="shelfNew" placeholder="Shelf number or name, for example 5 or Back room"></span><button class="btn y" data-act="shelfAdd">Add shelf</button></div>' +
+    '<div class="sub">A number becomes “Shelf 5”.</div><div class="row"><button class="btn" style="flex:1" data-act="closeModal">Done</button></div>');
+}
+
+Object.assign(ACT, {
+  pkView: function () { PK.view = PK.view === 'log' ? 'shelf' : 'log'; PK.recv = null; drawPackages(); },
+  pkShelf: function (el) { PK.shelf = el.dataset.v; drawPackages(); },
+  pkPick: function (el) { return pkPick(Number(el.dataset.id)); },
+  pkReceive: function () { PK.view = 'shelf'; PK.sel = null; PK.recv = newRecv(); PK.boxes = null; drawPackages(); },
+  rcClose: function () { if (PK.session.length && !confirm('Close without emailing the customers about these packages?')) return; PK.recv = null; PK.session = []; PK.notice = null; drawPackages(); },
+  rcCarrier: function (el) { PK.recv.carrier = el.dataset.v; drawReceive(); },
+  rcType: function (el) { PK.recv.type = el.dataset.v; drawReceive(); },
+  rcShelf: function (el) { PK.recv.shelf = el.dataset.v; drawReceive(); },
+  rcPick: function (el) {
+    var R = PK.recv, r = R.results[Number(el.dataset.i)]; if (!r) return;
+    if (r.source === 'shipdesk') { R.newCust = true; R.prefill = { rcFirst: r.first_name, rcLast: r.last_name, rcPhone: r.phone, rcEmail: r.email }; return drawReceive(); }
+    R.cust = { id: Number(r.id), first_name: r.first_name, last_name: r.last_name, business_name: r.business_name, email: r.email, phone: r.phone, box: r.box };
+    R.label = null; drawReceive();
+  },
+  rcChange: function () { var R = PK.recv; R.cust = null; R.q = ''; R.results = []; drawReceive(); },
+  rcNew: function () { var R = PK.recv, q = (R.q || '').trim(), parts = q.split(/\s+/); R.newCust = true; R.prefill = /@/.test(q) ? { rcEmail: q } : /\d{3}/.test(q) ? { rcPhone: q } : { rcFirst: parts.shift() || '', rcLast: parts.join(' ') }; drawReceive(); if ($('rcFirst')) $('rcFirst').focus(); },
+  rcNewCancel: function () { PK.recv.newCust = false; drawReceive(); },
+  rcNewOk: async function () {
+    var v = function (id) { return ($(id).value || '').trim(); };
+    var rec = { first_name: v('rcFirst') || null, last_name: v('rcLast') || null, business_name: v('rcBiz') || null, phone: v('rcPhone') || null, email: v('rcEmail').toLowerCase() || null };
+    if (!rec.first_name && !rec.last_name && !rec.business_name) return toast('Enter the name on the label', true);
+    if (rec.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rec.email)) return toast('That email doesn’t look right', true);
+    var row = await upsertCustomer(null, rec);
+    var R = PK.recv; R.newCust = false; R.cust = Object.assign({}, row, { box: null }); R.label = [rec.first_name, rec.last_name].filter(Boolean).join(' ') || rec.business_name;
+    toast('Customer added'); drawReceive();
+  },
+  rcSave: rcSave,
+  rcFinish: rcFinish,
+  pkRelease: function () { S.modal = null; releaseModal(); },
+  rlWaive: function () { rlRead(); S.modal.waive = !S.modal.waive; releaseModal(); },
+  sigClear: function () { var M = S.modal; M.ink = false; M.sig = null; releaseModal(); },
+  rlOk: releaseOk,
+  pkSig: function (el) { return showSignature(Number(el.dataset.id)); },
+  pkNotify: async function () {
+    var ids = pkHeld().filter(function (k) { return k.customer_id === PK.sel; }).map(function (k) { return k.id; });
+    var r = await sendPackageNotice(ids);
+    if (!r.ok) return toast('Email not sent: ' + r.error, true);
+    toast('Pickup email sent to ' + r.to); await loadPackages(); drawPkMain(); drawPkPanel();
+  },
+  pkMove: function (el) { PK.move = Number(el.dataset.id); PK.ret = null; drawPkPanel(); },
+  pkMoveCancel: function () { PK.move = null; drawPkPanel(); },
+  pkMoveOk: async function (el) { await run(sb.rpc('pos_update_package', { p_id: Number(el.dataset.id), p: { shelf: $('pkMoveTo').value } })); PK.move = null; toast('Moved to ' + $('pkMoveTo').value); await loadPackages(); drawPackages(); },
+  pkRet: function (el) { PK.ret = Number(el.dataset.id); PK.move = null; drawPkPanel(); if ($('pkRetWhy')) $('pkRetWhy').focus(); },
+  pkRetCancel: function () { PK.ret = null; drawPkPanel(); },
+  pkRetOk: async function (el) {
+    var why = $('pkRetWhy').value.trim(); if (!why) return toast('Enter a reason', true);
+    await run(sb.rpc('pos_return_package', { p_id: Number(el.dataset.id), p_reason: why })); PK.ret = null; toast('Marked returned to sender'); await loadPackages(); drawPackages();
+  },
+  pkShelves: shelvesModal,
+  shelfAdd: async function () {
+    var n = $('shelfNew').value.trim(); if (!n) return toast('Enter a shelf number or name', true);
+    await run(sb.rpc('pos_add_shelf', { p_store: S.store, p_name: n })); await loadPackages(); shelvesModal(); drawPackages(); shelvesModal();
+  },
+  shelfDel: async function (el) { await run(sb.rpc('pos_remove_shelf', { p_shelf: Number(el.dataset.id) })); await loadPackages(); drawPackages(); shelvesModal(); },
+  // authorized pickup lists (Packages panel and Customers panel)
+  pkPuAdd: async function () { await addPickup(PK.sel, 'pkPu'); PK.pickups = await listPickups(PK.sel); drawPkPanel(); },
+  pkPuDel: async function (el) { await delPickup(Number(el.dataset.id)); PK.pickups = await listPickups(PK.sel); drawPkPanel(); },
+  cuPuAdd: async function () { await addPickup(CUS.sel.id, 'cuPu'); CUS.pickups = await listPickups(CUS.sel.id); renderCusPanel(); },
+  cuPuDel: async function (el) { await delPickup(Number(el.dataset.id)); CUS.pickups = await listPickups(CUS.sel.id); renderCusPanel(); }
+});
+async function listPickups(cid) { return await run(sb.from('pos_customer_pickups').select('id,name,phone,notes').eq('customer_id', cid).is('deleted_at', null).order('name')) || []; }
+async function addPickup(cid, pre) {
+  var name = ($(pre + 'Name').value || '').trim(), phone = ($(pre + 'Phone').value || '').trim();
+  if (!name) return toast('Enter the person’s name', true);
+  await run(sb.from('pos_customer_pickups').insert({ store_id: S.store, customer_id: cid, name: name, phone: phone || null }));
+  toast(name + ' can now pick up');
+}
+async function delPickup(id) { await run(sb.from('pos_customer_pickups').update({ deleted_at: new Date().toISOString() }).eq('id', id)); toast('Removed from the pickup list'); }
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Enter' && e.target.id === 'rcQ') { e.preventDefault(); var R = PK.recv; if (R && R.results.length === 1) ACT.rcPick({ dataset: { i: '0' } }); }
+  if (e.key === 'Enter' && e.target.id === 'shelfNew') ACT.shelfAdd().catch(fail);
+  if (e.key === 'Enter' && (e.target.id === 'pkPuName' || e.target.id === 'pkPuPhone')) ACT.pkPuAdd().catch(fail);
+  if (e.key === 'Enter' && (e.target.id === 'cuPuName' || e.target.id === 'cuPuPhone')) ACT.cuPuAdd().catch(fail);
 });
 
 start();
