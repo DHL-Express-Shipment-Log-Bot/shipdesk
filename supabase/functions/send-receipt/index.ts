@@ -1,5 +1,5 @@
 // ShipDesk POS: send-receipt (Supabase Edge Function)
-// Emails a sale's receipt through Resend, from the store's own address (Settings > Receipts).
+// Emails a sale's receipt, or a "package arrived" notice, through Resend from the store's own address (Settings > Receipts).
 // Secret needed: RESEND_API_KEY (Edge Functions > Secrets). Called by the POS with the signed-in user's login,
 // so a user can only email receipts for tickets at stores they can see.
 
@@ -89,44 +89,104 @@ ${pays}${change ? row('Change', money(change)) : ''}
   return { html, text, subject };
 }
 
+const PKG_TYPES: Record<string, string> = { env: 'Envelope', padded: 'Padded envelope', pak: 'Pak', small: 'Small box', medium: 'Medium box', large: 'Large box', crate: 'Crate or pallet', other: 'Package' };
+type Fee = { free_days: number; daily_fee: number; per_package: number };
+export type Notice = {
+  store_name: string; from_email: string | null; from_name: string | null; reply_to: string | null; address: string | null; location: string | null; timezone: string;
+  customer: { first_name: string | null; last_name: string | null; business_name: string | null; email: string | null };
+  packages: { id: number; carrier: string; pkg_type: string; tracking: string | null; received_at: string; plan: string; fee: Fee }[];
+};
+
+export function buildPackageEmail(d: Notice) {
+  const n = d.packages.length, first = (d.customer.first_name || d.customer.business_name || '').trim();
+  const day = (iso: string) => { try { return new Date(iso).toLocaleString('en-US', { timeZone: d.timezone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch { return iso; } };
+  const tail = (t: string | null) => t ? (t.length > 8 ? '…' + t.slice(-6) : t) : '';
+  const items = d.packages.map((k) => `<tr><td style="padding:8px 0;border-top:1px solid #eee"><b>${esc(k.carrier)}</b> · ${esc(PKG_TYPES[k.pkg_type] || 'Package')}` +
+    `${k.tracking ? `<div style="color:#666;font-size:12px">Tracking ${esc(tail(k.tracking))}</div>` : ''}</td><td style="padding:8px 0;border-top:1px solid #eee;text-align:right;color:#666;font-size:13px">Arrived ${esc(day(k.received_at))}</td></tr>`).join('');
+  const f = d.packages[0].fee;
+  const feeNote = d.packages.some((k) => k.plan === 'hold' && (Number(k.fee.per_package) || Number(k.fee.daily_fee)))
+    ? `Package holding is ${Number(f.per_package) ? money(f.per_package) + ' per package' : 'free'}${Number(f.daily_fee) ? `, free for ${f.free_days} day${f.free_days === 1 ? '' : 's'}, then ${money(f.daily_fee)} per day` : ''}.`
+    : d.packages.some((k) => Number(k.fee.daily_fee)) ? `Please pick up within ${f.free_days} day${f.free_days === 1 ? '' : 's'} to avoid a storage fee of ${money(f.daily_fee)} per day.` : '';
+  const where = [d.address, d.location].filter(Boolean).join(', ');
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fff;border-radius:10px;overflow:hidden">
+<tr><td style="background:#ffcc00;padding:18px 24px;font-size:18px;font-weight:700;color:#d40511">${esc(d.store_name)}</td></tr>
+<tr><td style="padding:20px 24px">
+<div style="font-size:17px;font-weight:700">${n === 1 ? 'A package is' : n + ' packages are'} ready for pickup</div>
+<div style="font-size:15px;margin-top:8px">${first ? 'Hi ' + esc(first) + ', we' : 'We'} received ${n === 1 ? 'a package' : 'packages'} for you and ${n === 1 ? 'it is' : 'they are'} waiting at the counter.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;font-size:14px">${items}</table>
+<div style="font-size:14px;margin-top:16px;padding:12px;background:#f7f7f7;border-radius:8px">Bring a photo ID. Someone else can pick up for you if they are on your authorized pickup list.${feeNote ? '<br><br>' + esc(feeNote) : ''}</div>
+${where ? `<div style="color:#666;font-size:13px;margin-top:14px">${esc(where)}</div>` : ''}
+<div style="color:#666;font-size:12px;margin-top:20px">Questions? Just reply to this email.</div>
+</td></tr></table></td></tr></table></body></html>`;
+  const text = [d.store_name, '', `${first ? 'Hi ' + first + ', w' : 'W'}e received ${n === 1 ? 'a package' : n + ' packages'} for you. ${n === 1 ? 'It is' : 'They are'} ready for pickup.`, '',
+    ...d.packages.map((k) => `- ${k.carrier} ${PKG_TYPES[k.pkg_type] || 'Package'}${k.tracking ? ' (tracking ' + tail(k.tracking) + ')' : ''}, arrived ${day(k.received_at)}`), '',
+    'Bring a photo ID. Someone else can pick up for you if they are on your authorized pickup list.', ...(feeNote ? [feeNote] : []), ...(where ? ['', where] : [])].join('\n');
+  const subject = `${n === 1 ? 'Your package is' : n + ' packages are'} ready for pickup at ${d.from_name || d.store_name}`;
+  return { html, text, subject };
+}
+
 export async function handle(req: Request, env: { url: string; key: string; resendKey: string }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
   const auth = req.headers.get('Authorization');
   if (!auth) return json(401, { error: 'Sign in first' });
   if (!env.resendKey) return json(500, { error: 'Email is not set up yet: add the RESEND_API_KEY secret in Supabase.' });
-  let body: { ticket_id?: number; to?: string };
+  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[] };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
-  if (!body.ticket_id) return json(400, { error: 'Missing ticket' });
 
   const apikey = req.headers.get('apikey') || env.key;
   const rpc = (fn: string, args: unknown) => doFetch(`${env.url}/rest/v1/rpc/${fn}`, {
     method: 'POST', headers: { apikey, Authorization: auth, 'Content-Type': 'application/json' }, body: JSON.stringify(args),
   });
+  const sendMail = async (from: string, fromName: string, to: string, replyTo: string | null, m: { html: string; text: string; subject: string }) => {
+    const send = await doFetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.resendKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: `${fromName.replace(/[<>"]/g, '')} <${from}>`, to: [to], reply_to: replyTo || from, subject: m.subject, html: m.html, text: m.text }),
+    });
+    const out = await send.json().catch(() => ({}));
+    return send.ok ? { ok: true as const, id: out.id as string } : { ok: false as const, error: String((out && (out.message || out.error)) || `Resend error ${send.status}`) };
+  };
+
+  if (body.kind === 'package') {
+    const ids = (body.package_ids || []).map(Number).filter(Boolean);
+    if (!ids.length) return json(400, { error: 'Missing packages' });
+    const res = await rpc('pos_package_notice_data', { p_ids: ids });
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({})) as { message?: string; code?: string };
+      const m = e.message || `database error ${res.status}`;
+      if (e.code === 'PGRST202' || /Could not find the function/i.test(m)) return json(500, { error: 'The packages database update is missing. Run 08_counter_packages.sql in Supabase.' });
+      return json(400, { error: m });
+    }
+    const d = await res.json() as Notice;
+    const to = String(body.to || d.customer.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(to)) return json(400, { error: 'This customer has no email on file' });
+    if (!d.from_email || !EMAIL_RE.test(d.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
+    const r = await sendMail(d.from_email, d.from_name || d.store_name, to, d.reply_to, buildPackageEmail(d));
+    await rpc('pos_mark_package_notice', { p_ids: ids, p_to: to, p_ok: r.ok, p_error: r.ok ? null : r.error });
+    return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
+  }
+
+  if (!body.ticket_id) return json(400, { error: 'Missing ticket' });
 
   const res = await rpc('pos_receipt_data', { p_ticket: body.ticket_id });
-  if (!res.ok) return json(res.status === 401 ? 401 : 404, { error: 'Ticket not found, or you can’t see it' });
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({})) as { message?: string; code?: string };
+    const m = e.message || `database error ${res.status}`;
+    if (e.code === 'PGRST202' || /Could not find the function/i.test(m)) return json(500, { error: 'The receipts database update is missing. Run 07_counter_receipts.sql in Supabase.' });
+    return json(res.status === 401 ? 401 : 400, { error: /Ticket not found/i.test(m) ? 'Ticket not found, or you can’t see it' : m });
+  }
   const r = await res.json() as Receipt;
 
   const to = String(body.to || r.customer_email || '').trim().toLowerCase();
   if (!EMAIL_RE.test(to)) return json(400, { error: 'No valid customer email for this sale' });
   if (!r.from_email || !EMAIL_RE.test(r.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
 
-  const { html, text, subject } = buildEmail(r);
-  const fromName = (r.from_name || r.store_name || '').replace(/[<>"]/g, '');
-  const send = await doFetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.resendKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: `${fromName} <${r.from_email}>`, to: [to], reply_to: r.reply_to || r.from_email, subject, html, text }),
-  });
-  const out = await send.json().catch(() => ({}));
-  if (!send.ok) {
-    const msg = (out && (out.message || out.error)) || `Resend error ${send.status}`;
-    await rpc('pos_mark_receipt', { p_ticket: r.id, p_to: to, p_ok: false, p_error: String(msg) });
-    return json(502, { error: 'Email not sent: ' + msg });
-  }
-  await rpc('pos_mark_receipt', { p_ticket: r.id, p_to: to, p_ok: true, p_error: null });
-  return json(200, { ok: true, id: out.id, to });
+  const sent = await sendMail(r.from_email, r.from_name || r.store_name || '', to, r.reply_to, buildEmail(r));
+  await rpc('pos_mark_receipt', { p_ticket: r.id, p_to: to, p_ok: sent.ok, p_error: sent.ok ? null : sent.error });
+  return sent.ok ? json(200, { ok: true, id: sent.id, to }) : json(502, { error: 'Email not sent: ' + sent.error });
 }
 
 if (Deno.env.get('SHIPDESK_TEST') !== '1') {
