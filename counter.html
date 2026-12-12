@@ -92,6 +92,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(255,202,5,0.07)}
 .setrow .lbl b{font-size:14px}
 .setrow .lbl div{font-size:12px;color:var(--dim);margin-top:2px}
 .setrow .fld{width:180px}
+.setrow .fld.wide{width:300px}
 .colhd{display:flex;flex-wrap:wrap;gap:16px;margin-top:8px;font-size:12px;font-weight:600;color:var(--dim)}
 .colhd span:first-child{flex:1 1 240px}
 .colhd span{width:180px}
@@ -251,6 +252,11 @@ var SECTIONS = [
       { label: 'Sales tax rate', inputs: [{ k: 'sales_tax_rate', suf: '%', type: 'num' }] }] },
     { title: 'Register', cols: ['Amount'], rows: [
       { label: 'Starting float', help: 'Counted when the register is opened.', inputs: [money('register_float')] }] }] },
+  { id: 'receipts', label: 'Receipts', groups: [
+    { title: 'Emailed receipts', note: 'Receipts are emailed through Resend from this store\u2019s own address. The address must be on a domain verified in Resend (expressparcelgroup.com).', cols: ['Value'], rows: [
+      { label: 'Send from', help: 'For example store003@expressparcelgroup.com', inputs: [{ k: 'receipt_from_email', type: 'text' }] },
+      { label: 'Sender name', help: 'What customers see as the sender. For example DHL Express - Denver, CO', inputs: [{ k: 'receipt_from_name', type: 'text' }] },
+      { label: 'Replies go to (optional)', help: 'Leave empty to send replies to the address above.', inputs: [{ k: 'receipt_reply_to', type: 'text' }] }] }] },
   { id: 'square', label: 'Square', owner: true, groups: [] },
   { id: 'pin', label: 'My approval PIN', groups: [] },
   { id: 'log', label: 'Change log', groups: [] }
@@ -727,7 +733,7 @@ async function confirmDeleteDept() {
 // ---------------------------------------------------------------------------
 function setVal(k) { if (k in S.setEdits) return S.setEdits[k]; var v = S.settings[k]; return v == null ? '' : String(v); }
 function setDirty() { return Object.keys(S.setEdits).filter(function (k) { var v = S.settings[k]; return S.setEdits[k] !== (v == null ? '' : String(v)); }); }
-function setBad(k) { var f = FIELD[k], v = setVal(k); if (!f || f.type === 'text' || v === '') return false; var n = num(v); return isNaN(n) || n < 0 || (f.type === 'int' && Math.floor(n) !== n); }
+function setBad(k) { var f = FIELD[k], v = setVal(k); if (f && (k === 'receipt_from_email' || k === 'receipt_reply_to') && v !== '') return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim()); if (!f || f.type === 'text' || v === '') return false; var n = num(v); return isNaN(n) || n < 0 || (f.type === 'int' && Math.floor(n) !== n); }
 function visibleSections() { return SECTIONS.filter(function (s) { return !s.owner || isOwner(); }); }
 
 function renderSettings() {
@@ -753,7 +759,7 @@ function renderSettings() {
         return '<div class="setrow"><div class="lbl"><b>' + esc(r.label) + '</b>' + (r.help ? '<div>' + esc(r.help) + '</div>' : '') + '</div>' +
           r.inputs.map(function (f) {
             var v = setVal(f.k), cls = 'fld' + ((f.k in S.setEdits && S.setEdits[f.k] !== (S.settings[f.k] == null ? '' : String(S.settings[f.k]))) ? ' edited' : '') + (v === '' ? ' empty' : '') + (setBad(f.k) ? ' bad' : '');
-            return '<label class="' + cls + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
+            return '<label class="' + cls + (f.type === 'text' && /receipt_/.test(f.k) ? ' wide' : '') + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
               '<input data-set="' + f.k + '" aria-label="' + esc(f.label) + '" value="' + esc(v) + '" placeholder="Not set"' + (f.type === 'text' ? '' : ' inputmode="decimal"') + (edit ? '' : ' disabled') + '>' +
               (f.suf ? '<span class="suf">' + esc(f.suf) + '</span>' : '') + '</label>';
           }).join('') + '</div>';
@@ -1227,7 +1233,7 @@ function receiptStep(t) {
   var M = S.modal, change = M.pays.reduce(function (a, p) { return a + (p.tendered ? p.tendered - p.amount : 0); }, 0);
   modal('<h2>' + (change ? 'Change due ' + $c(change) : (t.total < 0 ? 'Refund ' : 'Paid ') + $c(Math.abs(t.total))) + '</h2>' +
     '<div class="sub">Receipt</div><div class="seg">' + ['print', 'email', 'both', 'none'].map(function (r) { return '<button data-act="rcpt" data-r="' + r + '" class="' + (M.receipt === r ? 'on' : '') + '">' + ({ print: 'Print', email: 'Email', both: 'Both', none: 'None' })[r] + '</button>'; }).join('') + '</div>' +
-    (M.receipt === 'email' || M.receipt === 'both' ? '<span class="fld"><input id="rcptEmail" type="email" placeholder="Customer email" value="' + esc(T.customer.email) + '" aria-label="Customer email"></span><div class="sub">Saved with the sale' + (T.customer.id && !T.customer.email ? ' and to the customer' : '') + '. Sending email receipts is switched on in a later step.</div>' : '') +
+    (M.receipt === 'email' || M.receipt === 'both' ? '<span class="fld"><input id="rcptEmail" type="email" placeholder="Customer email" value="' + esc(T.customer.email) + '" aria-label="Customer email"></span><div class="sub">Saved with the sale' + (T.customer.id && !T.customer.email ? ' and to the customer' : '') + '. It\u2019s emailed from this store\u2019s address when you complete the sale.</div>' : '') +
     '<div class="row"><button class="btn" style="flex:1" data-act="payBack">Back</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="complete"' + (S.busy ? ' disabled' : '') + '>Complete sale</button></div>');
 }
 
@@ -1259,9 +1265,32 @@ async function completeSale() {
   var change = Math.round(Number(res.change) * 100);
   modal('<h2>Sale complete · ticket ' + esc(res.number) + '</h2>' + (change ? '<div style="font-size:34px;font-weight:700;color:var(--y)">Change ' + $c(change) + '</div>' : '') +
     '<div class="kv"><span>Total</span><b>' + $c(Math.round(Number(res.total) * 100)) + '</b></div>' +
-    (sale.receipt === 'email' || sale.receipt === 'both' ? '<div class="sub">Email saved: ' + esc(sale.customer.email) + '</div>' : '') +
-    '<div class="row"><button class="btn" style="flex:1" data-act="reprint">Print receipt</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="newSale">New sale</button></div>');
+    '<div id="emailStatus"></div>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="reprint">Print receipt</button><button class="btn" style="flex:1" data-act="emailAgain">Email receipt</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="newSale">New sale</button></div>');
   renderTicket();
+  if (sale.receipt === 'email' || sale.receipt === 'both') emailReceipt(res.id, sale.customer.email).catch(fail);
+}
+
+// ---------- emailed receipts (Supabase function send-receipt, sent through Resend from the store's address) ----------
+async function emailReceipt(ticketId, to) {
+  var box = function (h) { var el = $('emailStatus'); if (el) el.innerHTML = h; };
+  box('<div class="sub">Sending the receipt to ' + esc(to) + '…</div>');
+  var r;
+  try { r = await sb.functions.invoke('send-receipt', { body: { ticket_id: ticketId, to: to } }); }
+  catch (e) { r = { error: e }; }
+  var msg = null;
+  if (r.error) {
+    msg = r.error.message || 'Email not sent';
+    try { if (r.error.context && r.error.context.json) { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } } catch (x) {}
+    if (/Failed to send a request|not found|404/i.test(msg)) msg = 'The email function isn’t set up in Supabase yet.';
+  } else if (r.data && r.data.error) msg = r.data.error;
+  if (msg) {
+    box('<div class="danger" style="padding:10px 12px"><b>Email not sent</b><div class="sub">' + esc(msg) + '</div></div>');
+    if (S.lastSale) S.lastSale.emailFailed = true;
+    return false;
+  }
+  box('<div class="tag g" style="padding:8px 10px">Receipt emailed to ' + esc((r.data && r.data.to) || to) + '</div>');
+  return true;
 }
 
 // ---------- printing (the Citizen driver opens the cash drawer on each print) ----------
@@ -1650,6 +1679,18 @@ Object.assign(ACT, {
   payBack: function () { S.modal.pays = []; S.modal.step = 'pay'; payModal(); },
   complete: completeSale,
   reprint: function () { if (S.lastSale) printReceipt(S.lastSale); },
+  emailAgain: function () {
+    var sale = S.lastSale; if (!sale) return;
+    var el = $('emailStatus'); if (!el) return;
+    el.innerHTML = '<div class="row" style="gap:8px"><span class="fld" style="flex:1"><input id="emailTo" type="email" aria-label="Email the receipt to" placeholder="Customer email" value="' + esc(sale.customer.email || '') + '"></span><button class="btn y" data-act="emailSend">Send</button></div>';
+    $('emailTo').focus();
+  },
+  emailSend: async function () {
+    var to = $('emailTo').value.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return toast('Enter the customer\u2019s email', true);
+    S.lastSale.customer.email = to;
+    await emailReceipt(S.lastSale.res.id, to);
+  },
   newSale: function () { closeModal(); renderTicket(); renderQuick(); renderBrowse(); },
   printReport: function () {
     var s = S.repData; if (!s) return;
