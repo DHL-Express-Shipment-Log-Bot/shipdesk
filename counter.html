@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ShipDesk POS</title>
+<link rel="icon" type="image/png" href="brand/shipdesk-icon.png">
+<link rel="apple-touch-icon" href="brand/shipdesk-icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.min.js"></script>
@@ -435,9 +437,9 @@ function applyBrand() {
   ['--y', '--on-y', '--y-rgb', '--bar', '--panel', '--bg', '--field'].forEach(function (k) { st.removeProperty(k); });
   if (c) { st.setProperty('--y', c); st.setProperty('--on-y', lum(c) > 0.42 ? '#1a1a1a' : '#ffffff'); st.setProperty('--y-rgb', hexRgb(c).join(',')); }
   if (hd) { st.setProperty('--bar', hd); st.setProperty('--panel', mixHex(hd, '#000000', 0.12)); st.setProperty('--bg', mixHex(hd, '#000000', 0.38)); st.setProperty('--field', mixHex(hd, '#000000', 0.52)); }
-  var ic = brandSet('brand_icon_url'), link = document.querySelector('link[rel=icon]');
-  if (ic) { if (!link) { link = document.createElement('link'); link.rel = 'icon'; document.head.appendChild(link); } link.href = ic; }
-  else if (link) link.remove();
+  var ic = brandSet('brand_icon_url') || 'brand/shipdesk-icon.png', link = document.querySelector('link[rel=icon]');
+  if (!link) { link = document.createElement('link'); link.rel = 'icon'; document.head.appendChild(link); }
+  if (link.getAttribute('href') !== ic) link.setAttribute('href', ic);
   document.title = (brandSet('brand_logo_dark_url') ? storeName(S.store) + ' · ' : '') + 'ShipDesk POS';
 }
 var LOGO = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"></path><path d="M3 8l9 5 9-5M12 13v8"></path></svg>';
@@ -466,7 +468,7 @@ function renderShell() {
     S.store = e.target.value; try { localStorage.setItem('counter_store', S.store); } catch (x) {}
     S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null; PK.sel = null; PK.recv = null; PK.session = []; PK.boxes = null;
     $('view').innerHTML = '<div class="spin">Loading…</div>';
-    try { await loadStore(); renderView(); } catch (x) { fail(x); }
+    try { await loadStore(); renderShell(); } catch (x) { fail(x); }
   });
   renderView();
 }
@@ -2187,7 +2189,21 @@ Object.assign(ACT, {
 // Packages: receive from delivery drivers, hold on a shelf, release with a signature
 // ---------------------------------------------------------------------------
 var PK = { data: null, view: 'shelf', q: '', shelf: 'all', sel: null, recv: null, session: [], log: [], logQ: '', pickups: [], boxes: null, notice: null };
-var CARRIERS = ['Amazon', 'DHL', 'FedEx', 'UPS', 'OnTrac', 'Other'];
+var CARRIERS = ['Amazon', 'DHL', 'FedEx', 'UPS', 'USPS', 'OnTrac', 'Other'];
+// which carrier a scanned tracking number belongs to (null when it can't tell)
+function detectCarrier(raw) {
+  var t = String(raw || '').toUpperCase().replace(/[\s-]/g, '');
+  if (!t) return null;
+  if (/^1Z[0-9A-Z]{16}$/.test(t)) return 'UPS';
+  if (/^TBA\d{9,15}$/.test(t)) return 'Amazon';
+  if (/^[CD]\d{14}$/.test(t) || /^1LS[0-9A-Z]{10,}$/.test(t)) return 'OnTrac';
+  if (/^(JJD|JVGL)\d{10,}$/.test(t) || /^JD\d{18}$/.test(t) || /^GM\d{16,}$/.test(t)) return 'DHL';
+  var u = t.replace(/^420\d{5}(\d{4})?(?=9\d{19,25}$)/, '');
+  if (/^9[1-5]\d{18,24}$/.test(u) || /^[A-Z]{2}\d{9}US$/.test(t)) return 'USPS';
+  if (/^\d{10}$/.test(t)) return 'DHL';
+  if (/^(\d{12}|\d{15}|96\d{20}|\d{20}|\d{32}|\d{34})$/.test(t)) return 'FedEx';
+  return null;
+}
 function pkgTypeName(t) { var x = PKG_TYPES.find(function (p) { return p[0] === t; }); return x ? x[1] : 'Other'; }
 function pkFee(k) { return Math.round(Number((k.fee || {}).fee || 0) * 100); }
 function pkCust(k) { return { id: k.customer_id, first_name: k.first_name, last_name: k.last_name, business_name: k.business_name, email: k.email, phone: k.phone }; }
@@ -2371,7 +2387,7 @@ function drawReceive() {
       '<div id="rcRes">' + rcResultsHtml() + '</div><button class="btn" style="border-style:dashed" data-act="rcNew">+ Not a customer yet: add from the label</button>';
   }
   el.innerHTML = '<section class="card edit" style="display:flex;flex-direction:column;gap:12px;border-color:var(--y)"><div class="row" style="justify-content:space-between"><h2>Receive a package</h2><button class="btn sm" data-act="rcClose">Done</button></div>' +
-    '<label class="lb"><span>Tracking number</span><span class="fld" style="height:50px"><input id="rcTrack" placeholder="Scan the barcode" autocomplete="off" value="' + esc(R.track || '') + '"></span></label>' +
+    '<label class="lb"><span>Tracking number</span><span class="fld" style="height:50px"><input id="rcTrack" placeholder="Scan the barcode" autocomplete="off" value="' + esc(R.track || '') + '"></span><span class="sub" id="rcDetect" style="font-weight:400"></span></label>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Carrier</span>' + chips('rcCarrier', CARRIERS, R.carrier) + '</div>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Package type</span>' + chips('rcType', PKG_TYPES, R.type) + '</div>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Shelf</span>' + chips('rcShelf', pkShelves().map(function (s) { return s.name; }), R.shelf) + '</div>' +
@@ -2387,8 +2403,13 @@ function drawReceive() {
       (PK.notice && PK.notice._errors ? '<div class="sub low">' + esc(PK.notice._errors) + '</div>' : '') +
       '<button class="btn y" data-act="rcFinish">' + (sessionGroups().some(function (g) { return g.cust.email; }) ? 'Finish and email customers' : 'Finish') + '</button></section>' : '');
   var tr = $('rcTrack');
-  tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); R.track = tr.value; var q = $('rcQ'); if (q) q.focus(); else if (R.cust) ACT.rcSave().catch(fail); } });
-  tr.addEventListener('input', function () { R.track = tr.value; });
+  tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); R.track = tr.value; autoCarrier(); var q = $('rcQ'); if (q) q.focus(); else if (R.cust) ACT.rcSave().catch(fail); } });
+  var autoCarrier = function () {
+    var c = detectCarrier(tr.value), hint = $('rcDetect');
+    if (c && c !== R.carrier) { R.carrier = c; document.querySelectorAll('[data-act=rcCarrier]').forEach(function (b) { b.classList.toggle('on', b.dataset.v === c); }); }
+    if (hint) hint.textContent = c ? 'Carrier picked from the tracking number: ' + c + '. Tap another if it’s wrong.' : '';
+  };
+  tr.addEventListener('input', function () { R.track = tr.value; autoCarrier(); });
   $('rcNotes').addEventListener('input', function (e) { R.notes = e.target.value; });
   var q = $('rcQ');
   if (q) q.addEventListener('input', function (e) { R.q = e.target.value; clearTimeout(drawReceive._t); drawReceive._t = setTimeout(function () { rcSearch(R.q).catch(fail); }, 200); });
