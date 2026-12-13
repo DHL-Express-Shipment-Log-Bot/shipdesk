@@ -239,7 +239,9 @@ var PER_PAGE = 25;
 var MAX_BUTTONS = 12;
 
 // Settings fields (keys are stored in pos_store_settings.settings)
-var PKG_TYPES = [['env', 'Envelope'], ['padded', 'Padded Envelope'], ['pak', 'Pak'], ['small', 'Small Box'], ['medium', 'Medium Box'], ['large', 'Large Box'], ['crate', 'Crate/Pallet'], ['other', 'Other']];
+// package types: code, name, size (Pak is checked in as Padded envelope / Pak)
+var PKG_TYPES = [['env', 'Envelope', 'Letter or flat'], ['padded', 'Padded envelope / Pak', 'Padded mailer or courier pak'], ['small', 'Small box', '10" or smaller'], ['medium', 'Medium box', '11"–16"'],
+  ['large', 'Large box', '17"–24"'], ['other', 'Other', 'Over 24", odd-shaped or heavy'], ['crate', 'Crate / pallet', 'Any']];
 function money(k) { return { k: k, pre: '$', type: 'num' }; }
 function permo(k) { return { k: k, pre: '$', suf: '/ mo', type: 'num' }; }
 function cnt(k, suf) { return { k: k, suf: suf, type: 'int' }; }
@@ -271,8 +273,10 @@ var SECTIONS = [
       { label: 'Close boxes automatically', help: 'Off: past-due boxes stay open and keep the past-due notice. On: boxes this many days past due are closed (back to Open) and get the cancellation notice, even without an email.', inputs: [{ k: 'mb_auto_close', type: 'bool' }] },
       { label: 'Close after', help: 'Days past due, when automatic closing is on.', inputs: [cnt('mb_auto_cancel_days', 'days late')] }] }] },
   { id: 'pkg', label: 'Packages', groups: [
-    { title: 'Storage fees by package type', note: 'Free days, then a fee for each extra day. Fees keep building up. Only managers and owners can waive them.', cols: ['Free days', 'Fee per extra day'],
-      rows: PKG_TYPES.map(function (t) { return { label: t[1], inputs: [cnt('pkg_' + t[0] + '_free_days', 'days'), money('pkg_' + t[0] + '_daily_fee')] }; }) },
+    { title: 'Storage fees by package type', note: 'For mailbox customers: free days, then a fee for each extra day. Fees keep building up and show on the Counter when the box holder is on the ticket. Only managers and owners can waive them.', cols: ['Free days', 'Fee per extra day'],
+      rows: PKG_TYPES.map(function (t) { return { label: t[1], help: t[2], inputs: [cnt('pkg_' + t[0] + '_free_days', 'days'), money('pkg_' + t[0] + '_daily_fee')] }; }) },
+    { title: 'Receiving fee', note: 'Charged once when the package is checked in, on top of the storage fees.', cols: ['Amount'], rows: [
+      { label: 'Crate / pallet', help: 'For example $35. Crates and pallets need manager approval on Corporate boxes.', inputs: [money('pkg_crate_receive_fee')] }] },
     { title: 'Staff alert', cols: ['Value'], rows: [{ label: 'Alert staff when a package has been held', inputs: [cnt('pkg_alert_days', 'days')] }] },
     { title: 'Package hold agreement', note: 'For customers without a box who have non-USPS packages delivered to the store.', cols: ['Amount'], rows: [
       { label: 'Setup fee', inputs: [money('hold_setup_fee')] },
@@ -1291,13 +1295,14 @@ function renderTicket() {
       '<button class="icon x" data-act="voidLine" data-key="' + l.key + '" aria-label="Void ' + esc(l.description) + '" title="Void item">×</button></div>';
   }).join('');
   var cust = T.customer;
+  ctrPkCheck();
   el.innerHTML =
     '<div class="tk-head"><h2 style="flex:1">Ticket</h2><div class="seg" role="group" aria-label="Sale or return" style="width:200px"><button class="' + (T.mode === 'sale' ? 'on' : '') + '" data-act="mode" data-m="sale">Sale</button><button class="' + (T.mode === 'return' ? 'on' : '') + '" data-act="mode" data-m="return">Return</button></div></div>' +
     '<div class="custbox">' + (cust.id || cust.name
       ? '<div class="row" style="gap:10px;flex-wrap:nowrap"><span class="avatar">' + esc(initials(cust)) + '</span><div style="flex:1;min-width:0"><b>' + esc(custName(cust)) + '</b>' +
         '<div class="psub">' + esc([cust.business_name && custPerson(cust) ? cust.business_name : '', cust.phone, cust.email].filter(Boolean).join(' · ') || 'No phone or email on file') + '</div></div>' +
         (cust.id ? '<button class="btn sm" data-act="editCustomer">Edit</button>' : '') + '<button class="btn sm" data-act="findCustomer">Change</button><button class="icon x" data-act="removeCustomer" aria-label="Remove customer from ticket">×</button></div>'
-      : '<button class="btn y" style="width:100%;height:48px;font-size:15px" data-act="findCustomer">+ Add customer</button>') + '</div>' +
+      : '<button class="btn y" style="width:100%;height:48px;font-size:15px" data-act="findCustomer">+ Add customer</button>') + ctrPkHtml() + '</div>' +
     (T.mode === 'return' ? '<div style="padding:8px 16px;background:rgba(215,23,54,0.14);font-size:13px;color:#ffb3bf;font-weight:600">Return mode: items you add come off the ticket' + (T.returnReason ? ' · reason: ' + esc(T.returnReason) : '') + '</div>' : '') +
     '<div class="tk-lines">' + (lines || '<div class="sub" style="padding:24px 8px;text-align:center">Scan or tap a product to start.</div>') + '</div>' +
     '<div class="tots"><div><span class="sub">Subtotal</span><b>' + $c(t.sub + t.disc) + '</b></div>' +
@@ -1311,6 +1316,31 @@ function renderTicket() {
     '<button class="btn" style="flex:1" data-act="taxExempt"' + (T.lines.length ? '' : ' disabled') + '>' + (T.exempt ? 'Charge tax' : 'Tax exempt') + '</button>' +
     '<button class="btn red" style="flex:1" data-act="cancelSale"' + (T.lines.length ? '' : ' disabled') + '>Cancel sale</button></div></div>';
   void anyRet;
+}
+
+// ---------- packages waiting for the customer on the ticket, and the storage fees they owe ----------
+var CTRPK = { cid: null, info: null };
+function ctrPkCheck() {
+  var cid = T.customer.id || null;
+  if (cid === CTRPK.cid) return;
+  CTRPK.cid = cid; CTRPK.info = null;
+  if (!cid) return;
+  var st = S.store;
+  loadPackages().then(function () {
+    if (CTRPK.cid !== cid || S.store !== st) return;
+    delete PK.pick[cid];
+    var ow = pkOwed(cid);
+    CTRPK.info = { n: ow.mine.length, total: ow.total };
+    renderTicket();
+  }).catch(function () {});
+}
+function ctrPkHtml() {
+  var i = CTRPK.info, cid = T.customer.id; if (!i || !i.n || CTRPK.cid !== cid) return '';
+  var onTicket = T.lines.some(function (l) { return l.pkAction && l.pkAction.customer_id === cid; });
+  return '<div class="row" style="gap:8px;margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(var(--y-rgb),0.12)"><span style="flex:1;min-width:0;font-size:13px"><b>' + i.n + (i.n === 1 ? ' package' : ' packages') + ' on the shelf</b>' +
+    (i.total ? ' · ' + $c(i.total) + ' in storage fees' + (onTicket ? ' (on this ticket)' : '') : ' · no fees') + '</span>' +
+    (i.total && !onTicket ? '<button class="btn sm y" data-act="ctrPkFees">Add ' + $c(i.total) + ' fees</button>' : '') +
+    '<button class="btn sm" data-act="ctrPkOpen">Packages</button></div>';
 }
 
 // ---------- customers ----------
@@ -1503,11 +1533,12 @@ async function completeSale() {
   var change = Math.round(Number(res.change) * 100);
   modal('<h2>Sale complete · ticket ' + esc(res.number) + '</h2>' + (change ? '<div style="font-size:34px;font-weight:700;color:var(--y)">Change ' + $c(change) + '</div>' : '') +
     '<div class="kv"><span>Total</span><b>' + $c(Math.round(Number(res.total) * 100)) + '</b></div>' +
-    (paidFees && PK.afterPay ? '<div class="card" style="display:flex;flex-direction:column;gap:8px;background:var(--field)"><b>Package fees paid</b><div class="sub">Release the packages now: signature, ID check and staff notes.</div><button class="btn y" data-act="goRelease">Release packages now</button></div>' : '') +
+    (paidFees && PK.afterPay ? '<div class="card" style="display:flex;flex-direction:column;gap:8px;background:var(--field)"><b>Package fees paid</b><div class="sub">Going back to release the packages…</div><button class="btn y" data-act="goRelease">Release packages now</button></div>' : '') +
     '<div id="emailStatus"></div>' +
     '<div class="row"><button class="btn" style="flex:1" data-act="reprint">Print receipt</button><button class="btn" style="flex:1" data-act="emailAgain">Email receipt</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="newSale">New sale</button></div>');
   renderTicket();
   if (sale.receipt === 'email' || sale.receipt === 'both') emailReceipt(res.id, sale.customer.email).catch(fail);
+  if (paidFees && PK.afterPay) { S.releaseFromSale = { number: res.number, change: change }; setTimeout(function () { if (S.modal === null && $('modalRoot').innerHTML && PK.afterPay) ACT.goRelease(); }, 900); }
 }
 
 // ---------- emailed receipts (Supabase function send-receipt, sent through Resend from the store's address) ----------
@@ -2581,7 +2612,7 @@ function detectCarrier(raw) {
   if (/^(\d{12}|\d{15}|96\d{20}|\d{20}|\d{32}|\d{34})$/.test(t)) return 'FedEx';
   return null;
 }
-function pkgTypeName(t) { var x = PKG_TYPES.find(function (p) { return p[0] === t; }); return x ? x[1] : 'Other'; }
+function pkgTypeName(t) { if (t === 'pak') t = 'padded'; var x = PKG_TYPES.find(function (p) { return p[0] === t; }); return x ? x[1] : 'Other'; }
 function pkFee(k) { var f = k.fee || {}; return Math.round(Number(f.owed != null ? f.owed : (f.fee || 0)) * 100); }
 function pkPaid(k) { return Math.round(Number(k.fees_paid || (k.fee || {}).paid || 0) * 100); }
 // which of a customer's packages are checked for this pickup (all of them until someone unticks one)
@@ -2767,8 +2798,8 @@ function drawPkPanel() {
     (ow.setup ? '<div class="kv"><span>Hold agreement setup (first time)</span><b>' + $c(ow.setup) + '</b></div>' : '') +
     '<div class="kv" style="font-size:16px"><b>Owed</b><b style="color:' + (ow.total ? 'var(--y)' : 'var(--green)') + '">' + (ow.total ? $c(ow.total) : 'Nothing') + '</b></div>' +
     (!picked.length ? '<div class="sub">Check the packages they are taking.</div>'
-      : ow.total ? '<button class="btn y" style="height:52px;font-size:16px" data-act="pkCharge">Charge ' + $c(ow.total) + ' at the Counter</button><div class="sub">After it’s paid, come back here to release the packages with a signature.</div><button class="btn" data-act="pkWaive">Waive fees and release' + (role() === 'associate' ? ' · manager PIN' : '') + '</button>'
-      : '<button class="btn y" style="height:52px;font-size:16px" data-act="pkRelease">Release ' + (picked.length === 1 ? 'package' : picked.length + ' packages') + '</button>') +
+      : '<button class="btn y" style="height:52px;font-size:16px" data-act="pkRelease">Release ' + (picked.length === 1 ? 'package' : picked.length + ' packages') + '</button>' +
+        (ow.total ? '<div class="sub">' + $c(ow.total) + ' in storage fees is paid at the Counter first.</div>' : '')) +
     (c.email ? '<button class="btn" data-act="pkNotify">Email "ready for pickup" again</button>' : '<div class="sub">No email on file, so no pickup notice was sent. Add one on the Customers tab.</div>') +
     '</section><section class="card"><h2 style="margin-bottom:4px">Authorized to pick up</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(PK.pickups, 'pkPu') + '</section>';
 }
@@ -2801,7 +2832,7 @@ function drawReceive() {
   el.innerHTML = '<section class="card edit" style="display:flex;flex-direction:column;gap:12px;border-color:var(--y)"><div class="row" style="justify-content:space-between"><h2>Receive a package</h2><button class="btn sm" data-act="rcClose">Done</button></div>' +
     '<label class="lb"><span>Tracking number</span><span class="fld" style="height:50px"><input id="rcTrack" placeholder="Scan the barcode" autocomplete="off" value="' + esc(R.track || '') + '"></span><span class="sub" id="rcDetect" style="font-weight:400"></span></label>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Carrier</span>' + chips('rcCarrier', CARRIERS, R.carrier) + '</div>' +
-    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Package type</span>' + chips('rcType', PKG_TYPES, R.type) + '</div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Package type</span>' + '<div class="chips">' + PKG_TYPES.map(function (t) { return '<button class="chip' + (t[0] === R.type ? ' on' : '') + '" data-act="rcType" data-v="' + t[0] + '" title="' + esc(t[2]) + '">' + esc(({ padded: 'Padded / Pak', small: 'Small ≤10"', medium: 'Medium 11–16"', large: 'Large 17–24"', other: 'Other >24"' })[t[0]] || t[1]) + '</button>'; }).join('') + '</div>' + '</div>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Shelf</span>' + chips('rcShelf', pkShelves().map(function (s) { return s.name; }), R.shelf) + '</div>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">For</span>' + who + '</div>' +
     '<label class="lb"><span>Notes (optional)</span><span class="fld"><input id="rcNotes" placeholder="For example: damaged box, needs signature" value="' + esc(R.notes || '') + '"></span></label>' +
@@ -2918,16 +2949,34 @@ async function rcFinish() {
   await loadPackages(); drawPackages();
 }
 
+// ---------- fees due before a release: go pay them at the Counter (or a manager waives them) ----------
+function feesModal() {
+  var ow = pkOwed(PK.sel), c = pkCust(ow.mine[0]);
+  S.modal = { type: 'pkfees', cust: PK.sel };
+  modal('<h2>' + $c(ow.total) + ' in storage fees</h2>' +
+    '<div class="sub">' + esc(custName(c)) + ' owes storage on ' + (ow.chosen.filter(function (k) { return pkFee(k) > 0; }).length === 1 ? 'this package' : 'these packages') + '. Do you want to proceed?</div>' +
+    '<div>' + ow.chosen.filter(function (k) { return pkFee(k) > 0; }).map(function (k) {
+      return '<div class="kv"><span><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="psub" style="display:block">' + esc(pkTail(k.tracking)) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days') +
+        (k.fee.extra_days ? ', ' + k.fee.extra_days + ' past the free days' : '') + (Number(k.fee.per_package) ? ' · includes ' + $c(Math.round(Number(k.fee.per_package) * 100)) + ' receiving fee' : '') + '</span></span><b>' + $c(pkFee(k)) + '</b></div>';
+    }).join('') + (ow.setup ? '<div class="kv"><span>Hold agreement setup (first time)</span><b>' + $c(ow.setup) + '</b></div>' : '') +
+    '<div class="kv" style="font-size:17px"><b>Total</b><b style="color:var(--y)">' + $c(ow.total) + '</b></div></div>' +
+    '<div class="sub">The Counter opens with ' + esc(custName(c)) + ' and the fees on the ticket. Once it’s paid, you come right back here to release the packages.</div>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="pkFeesGo">Proceed to Counter</button></div>' +
+    '<button class="linkbtn" style="color:var(--dim);font-size:13px;align-self:center" data-act="pkWaive">Waive fees and release' + (role() === 'associate' ? ' (manager PIN)' : '') + '</button>');
+}
+
 // ---------- release ----------
 function releaseModal(waive) {
   var ow = pkOwed(PK.sel); if (!ow.chosen.length) return toast('Check the packages they are taking', true);
   var c = pkCust(ow.mine[0]);
   var M = S.modal && S.modal.type === 'release' && S.modal.cust === PK.sel ? S.modal
-    : { type: 'release', cust: PK.sel, who: 'self', other: '', idOk: false, notes: '', waive: !!waive, waiveWhy: '', pin: '', ink: false };
+    : { type: 'release', cust: PK.sel, who: 'self', other: '', idOk: false, notes: '', waive: !!waive, waiveWhy: '', pin: '', ink: false, fromSale: S.releaseFromSale || null };
+  S.releaseFromSale = null;
   S.modal = M; M.ids = ow.chosen.map(function (k) { return k.id; });
   if (ow.total && !M.waive) { S.modal = null; return toast('Charge the ' + $c(ow.total) + ' at the Counter first, or waive the fees', true); }
   var opts = [['self', custName(c)]].concat(PK.pickups.map(function (p) { return [String(p.id), p.name + ' (authorized)']; }));
-  modal('<h2>Release to ' + esc(custName(c)) + '</h2>' +
+  modal((M.fromSale ? '<div class="tag g" style="padding:10px 12px;font-size:14px;align-self:stretch">Fees paid · ticket ' + esc(M.fromSale.number) + (M.fromSale.change ? ' · <b>Change due ' + $c(M.fromSale.change) + '</b>' : '') + '</div>' : '') +
+    '<h2>Release to ' + esc(custName(c)) + '</h2>' +
     '<div>' + ow.chosen.map(function (k) {
       var f = pkFee(k);
       return '<div class="kv"><span><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="psub" style="display:block">' + esc(pkTail(k.tracking)) + ' · ' + esc(k.shelf) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days') + '</span></span>' +
@@ -3085,12 +3134,20 @@ Object.assign(ACT, {
   },
   rcSave: rcSave,
   rcFinish: rcFinish,
-  pkRelease: function () { S.modal = null; releaseModal(false); },
+  pkRelease: function () { S.modal = null; var ow = pkOwed(PK.sel); if (ow.total && ow.chosen.length) return feesModal(); releaseModal(false); },
+  pkFeesGo: function () { closeModal(); pkCharge(); },
   pkWaive: function () { S.modal = null; releaseModal(true); },
   pkCharge: pkCharge,
+  ctrPkFees: function () { var cid = T.customer.id; if (!cid) return; PK.sel = cid; delete PK.pick[cid]; pkCharge(); },
+  ctrPkOpen: function () {
+    var cid = T.customer.id; if (!cid) return;
+    PK.sel = cid; PK.open[cid] = true; PK.view = 'shelf'; PK.recv = null;
+    S.tab = 'packages'; try { localStorage.setItem('counter_tab', 'packages'); } catch (e) {} renderShell();
+    var wait = function (n) { if (PK.data && $('pkPanel')) pkPick(cid).catch(fail); else if (n < 40) setTimeout(function () { wait(n + 1); }, 150); }; wait(0);
+  },
   goRelease: function () {
     var a = PK.afterPay; closeModal(); if (!a) return;
-    PK.sel = a.cust; PK.pick[a.cust] = a.ids; PK.open[a.cust] = true; PK.view = 'shelf'; PK.recv = null; PK.afterPay = null;
+    PK.sel = a.cust; PK.pick[a.cust] = a.ids; PK.open[a.cust] = true; PK.view = 'shelf'; PK.recv = null; PK.afterPay = null; PK.data = null;
     S.tab = 'packages'; try { localStorage.setItem('counter_tab', 'packages'); } catch (e) {}
     renderShell();
     var wait = function (n) { if (PK.data && $('pkPanel')) { pkPick(a.cust).then(function () { S.modal = null; releaseModal(false); }).catch(fail); } else if (n < 40) setTimeout(function () { wait(n + 1); }, 150); };
