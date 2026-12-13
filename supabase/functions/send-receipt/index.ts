@@ -94,7 +94,24 @@ ${pays}${change ? row('Change', money(change)) : ''}
 // ---------------------------------------------------------------------------
 // Receipt extras: Perks QR code (an inline PNG image), social links, a message
 // ---------------------------------------------------------------------------
-export type Extras = { perks_url: string | null; perks_text: string | null; facebook: string | null; instagram: string | null; tiktok: string | null; message: string | null };
+export type Extras = { perks_url: string | null; perks_text: string | null; facebook: string | null; instagram: string | null; tiktok: string | null; message: string | null;
+  brand_color?: string | null; brand_header?: string | null; logo_url?: string | null };
+
+// ---------- branding: a store's colors and logo (Settings > Branding); without them emails keep the DHL look ----------
+const HEX = /^#[0-9a-f]{6}$/i;
+const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const toHex = (a: number[]) => '#' + a.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+const lum = (h: string) => rgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+// a version of the color dark enough for white text (contrast 4.5:1 or better)
+export function buttonColor(h: string) { let c = h; for (let i = 0; i < 20 && (1.05 / (lum(c) + 0.05)) < 4.5; i++) c = toHex(rgb(c).map((v) => v * 0.93)); return c; }
+const tint = (h: string, t: number) => toHex(rgb(h).map((v) => v + (255 - v) * t));
+export function brandHeader(html: string, x: Extras | null, hasLogo: boolean) {
+  const color = x && x.brand_color && HEX.test(x.brand_color) ? x.brand_color : null;
+  if (!color && !hasLogo) return html;
+  return html.replace(/<tr><td style="background:#ffcc00;padding:18px 24px;font-size:18px;font-weight:700;color:#d40511">([\s\S]*?)<\/td><\/tr>/, (_m, name: string) => hasLogo
+    ? `<tr><td align="center" style="background:#fcfcfa;padding:18px 24px;border-bottom:4px solid ${color || '#d40511'}"><img src="cid:store-logo" alt="${name}" width="240" style="display:block;border:0;width:240px;max-width:100%;height:auto"></td></tr>`
+    : `<tr><td style="background:${color};padding:18px 24px;font-size:18px;font-weight:700;color:${lum(color!) > 0.42 ? '#1a1a1a' : '#ffffff'}">${name}</td></tr>`);
+}
 type Attachment = { filename: string; content: string; content_id: string };
 
 // Small QR code maker (byte mode, error correction M, versions 1-20). Returns { size, dark(x, y) }.
@@ -229,9 +246,10 @@ export async function extrasBlock(x: Extras | null) {
   if (perks) {
     let img = '';
     try { attachments.push({ filename: 'perks-qr.png', content: await qrPng(perks), content_id: 'perks-qr' }); img = '<img src="cid:perks-qr" width="132" height="132" alt="Perks QR code" style="display:block;margin:0 auto 8px;border:0">'; } catch { /* button only */ }
-    html += `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;background:#fff8d6;border-radius:10px"><tr><td align="center" style="padding:16px">${img}` +
+    const bc = x.brand_color && HEX.test(x.brand_color) ? x.brand_color : null;
+    html += `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;background:${bc ? tint(bc, 0.88) : '#fff8d6'};border-radius:10px"><tr><td align="center" style="padding:16px">${img}` +
       `<div style="font-size:15px;font-weight:700;color:#111">${esc(x.perks_text || 'Join Perks for coupons and rewards')}</div>` +
-      `<a href="${esc(perks)}" style="display:inline-block;margin-top:10px;padding:10px 22px;background:#d40511;color:#fff;font-weight:700;text-decoration:none;border-radius:8px">Join Perks</a></td></tr></table>`;
+      `<a href="${esc(perks)}" style="display:inline-block;margin-top:10px;padding:10px 22px;background:${bc ? buttonColor(bc) : '#d40511'};color:#fff;font-weight:700;text-decoration:none;border-radius:8px">Join Perks</a></td></tr></table>`;
     text += `\n${x.perks_text || 'Join Perks for coupons and rewards'}: ${perks}`;
   }
   const socials = ([['Facebook', x.facebook], ['Instagram', x.instagram], ['TikTok', x.tiktok]] as [string, string | null][])
@@ -315,9 +333,28 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   };
   // extras are optional: an older database (before 09) or an error just leaves them off
   const getExtras = async (store: string) => {
-    try { const r = await rpc('pos_receipt_extras', { p_store: store }); return r.ok ? await extrasBlock(await r.json() as Extras) : await extrasBlock(null); }
-    catch { return await extrasBlock(null); }
+    let x: Extras | null = null;
+    try { const r = await rpc('pos_receipt_extras', { p_store: store }); if (r.ok) x = await r.json() as Extras; } catch { x = null; }
+    const block = await extrasBlock(x);
+    let hasLogo = false;
+    if (x && x.logo_url && /^https:\/\/\S+$/i.test(x.logo_url)) {
+      try {
+        const img = await doFetch(x.logo_url);
+        const type = img.headers.get('content-type') || '';
+        if (img.ok && /^image\/(png|jpeg|gif)/.test(type)) {
+          const bytes = new Uint8Array(await img.arrayBuffer());
+          if (bytes.length < 500000) {
+            let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+            block.attachments.push({ filename: 'logo.' + (type.includes('png') ? 'png' : type.includes('gif') ? 'gif' : 'jpg'), content: btoa(bin), content_id: 'store-logo' });
+            hasLogo = true;
+          }
+        }
+      } catch { /* no logo: the store name shows instead */ }
+    }
+    return { ...block, brand: x, hasLogo };
   };
+  const branded = (m: { html: string; text: string; subject: string }, ex: { html: string; text: string; brand: Extras | null; hasLogo: boolean }) =>
+    ({ ...addExtras(m, ex), html: brandHeader(addExtras(m, ex).html, ex.brand, ex.hasLogo) });
 
   if (body.kind === 'package') {
     const ids = (body.package_ids || []).map(Number).filter(Boolean);
@@ -334,7 +371,7 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     if (!EMAIL_RE.test(to)) return json(400, { error: 'This customer has no email on file' });
     if (!d.from_email || !EMAIL_RE.test(d.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
     const ex = await getExtras(d.store_id);
-    const r = await sendMail(d.from_email, d.from_name || d.store_name, to, d.reply_to, addExtras(buildPackageEmail(d), ex), ex.attachments);
+    const r = await sendMail(d.from_email, d.from_name || d.store_name, to, d.reply_to, branded(buildPackageEmail(d), ex), ex.attachments);
     await rpc('pos_mark_package_notice', { p_ids: ids, p_to: to, p_ok: r.ok, p_error: r.ok ? null : r.error });
     return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
   }
@@ -355,7 +392,7 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   if (!r.from_email || !EMAIL_RE.test(r.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
 
   const ex = await getExtras(r.store_id);
-  const sent = await sendMail(r.from_email, r.from_name || r.store_name || '', to, r.reply_to, addExtras(buildEmail(r), ex), ex.attachments);
+  const sent = await sendMail(r.from_email, r.from_name || r.store_name || '', to, r.reply_to, branded(buildEmail(r), ex), ex.attachments);
   await rpc('pos_mark_receipt', { p_ticket: r.id, p_to: to, p_ok: sent.ok, p_error: sent.ok ? null : sent.error });
   return sent.ok ? json(200, { ok: true, id: sent.id, to }) : json(502, { error: 'Email not sent: ' + sent.error });
 }
