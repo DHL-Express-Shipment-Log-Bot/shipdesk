@@ -72,6 +72,14 @@ select.sel{height:44px;padding:0 10px;border-radius:10px;background:var(--field)
 .linkbtn{background:none;border:0;padding:0;color:#fff;cursor:pointer;text-align:left;font:inherit}
 .linkbtn:hover .pname{text-decoration:underline}
 table.clickrows tbody tr{cursor:pointer}
+table.pkshelf tr.pkexp{cursor:default}
+table.pkshelf tr.pkexp > td{padding:0 14px 12px 34px;background:rgba(var(--y-rgb),0.04)}
+table.pkshelf tr.pkexp:hover > td{background:rgba(var(--y-rgb),0.04)}
+.pkcaret{display:inline-block;width:16px;color:var(--dim);font-size:12px}
+table.pkinner{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+table.t table.pkinner th{font-size:11px;font-weight:600;color:var(--mute);text-align:left;padding:8px 8px 6px;border-bottom:1px solid var(--line)}
+table.t table.pkinner td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top;color:#fff}
+table.t table.pkinner tr:last-child td{border-bottom:0}
 table.clickrows tbody tr:hover td,table.clickrows tbody tr:hover th{background:rgba(255,255,255,0.04)}
 table.t{width:100%;min-width:720px;border-collapse:separate;border-spacing:0;overflow:clip;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
 table.t th{font-size:12px;font-weight:600;color:var(--mute);text-align:left;padding:11px 14px;border-bottom:1px solid rgba(255,255,255,0.1)}
@@ -2188,7 +2196,7 @@ Object.assign(ACT, {
 // ---------------------------------------------------------------------------
 // Packages: receive from delivery drivers, hold on a shelf, release with a signature
 // ---------------------------------------------------------------------------
-var PK = { data: null, view: 'shelf', q: '', shelf: 'all', sel: null, recv: null, session: [], log: [], logQ: '', pickups: [], boxes: null, notice: null };
+var PK = { open: {}, data: null, view: 'shelf', q: '', shelf: 'all', sel: null, recv: null, session: [], log: [], logQ: '', pickups: [], boxes: null, notice: null };
 var CARRIERS = ['Amazon', 'DHL', 'FedEx', 'UPS', 'USPS', 'OnTrac', 'Other'];
 // which carrier a scanned tracking number belongs to (null when it can't tell)
 function detectCarrier(raw) {
@@ -2287,17 +2295,19 @@ function drawPkMain() {
     }, 250);
     return;
   }
-  el.innerHTML = '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:30%">Customer</th><th scope="col" style="width:12%">Packages</th><th scope="col" style="width:18%">Shelf</th><th scope="col" style="width:14%">Oldest</th><th scope="col" class="r" style="width:12%">Fees today</th><th scope="col" style="width:14%">Notified</th></tr></thead><tbody>' +
+  el.innerHTML = '<div class="tablebox"><table class="t clickrows pkshelf"><thead><tr><th scope="col" style="width:30%">Customer</th><th scope="col" style="width:12%">Packages</th><th scope="col" style="width:18%">Shelf</th><th scope="col" style="width:14%">Oldest</th><th scope="col" class="r" style="width:12%">Fees today</th><th scope="col" style="width:14%">Notified</th></tr></thead><tbody>' +
     groups.map(function (g) {
       var k = g[0], c = pkCust(k), oldest = Math.max.apply(null, g.map(function (x) { return x.fee.days; }));
       var fee = g.reduce(function (a, x) { return a + pkFee(x); }, 0), shelves = g.map(function (x) { return x.shelf; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
       var notified = g.every(function (x) { return x.notified_at; }), err = g.some(function (x) { return x.notify_error; });
-      return '<tr class="' + (PK.sel === k.customer_id ? 'sel' : '') + '"><th scope="row"><button class="linkbtn" data-act="pkPick" data-id="' + k.customer_id + '"><span class="pname">' + esc(custName(c)) + '</span></button>' +
+      var isOpen = !!PK.open[k.customer_id];
+      return '<tr data-act="pkRow" data-id="' + k.customer_id + '" aria-expanded="' + isOpen + '" class="' + (PK.sel === k.customer_id ? 'sel' : '') + '"><th scope="row"><span class="pkcaret" aria-hidden="true">' + (isOpen ? '▾' : '▸') + '</span><button class="linkbtn" data-act="pkRow" data-id="' + k.customer_id + '"><span class="pname">' + esc(custName(c)) + '</span></button>' +
         '<div class="psub">' + esc([k.box ? 'Box ' + k.box : 'Hold agreement', k.phone].filter(Boolean).join(' · ')) + '</div></th>' +
         '<td><b>' + g.length + '</b></td><td>' + esc(shelves.join(', ')) + '</td>' +
         '<td' + (oldest >= alert ? ' style="color:var(--pink);font-weight:700"' : '') + '>' + (oldest === 0 ? 'Today' : oldest + (oldest === 1 ? ' day' : ' days')) + '</td>' +
         '<td class="r"><b' + (fee ? '' : ' style="color:var(--dim)"') + '>' + (fee ? $c(fee) : 'None') + '</b></td>' +
-        '<td>' + (notified ? '<span class="tag g">Emailed</span>' : err ? '<span class="tag o">Not sent</span>' : !k.email ? '<span class="tag">No email</span>' : '<span class="tag o">Not yet</span>') + '</td></tr>';
+        '<td>' + (notified ? '<span class="tag g">Emailed</span>' : err ? '<span class="tag o">Not sent</span>' : !k.email ? '<span class="tag">No email</span>' : '<span class="tag o">Not yet</span>') + '</td></tr>' +
+        (isOpen ? pkDetailRow(g, alert) : '');
     }).join('') + '</tbody></table></div>';
 }
 
@@ -2319,6 +2329,19 @@ async function loadPkLog() {
     : '<div class="empty">No released or returned packages' + (PK.logQ ? ' match that search.' : ' yet.') + '</div>';
 }
 
+// the packages under a customer's row: tracking, carrier, type, shelf, when received, days, fee
+function pkDetailRow(g, alert) {
+  return '<tr class="pkexp"><td colspan="6"><table class="pkinner"><colgroup><col style="width:30%"><col style="width:11%"><col style="width:13%"><col style="width:11%"><col style="width:17%"><col style="width:7%"><col style="width:11%"></colgroup><thead><tr><th>Tracking</th><th>Carrier</th><th>Type</th><th>Shelf</th><th>Received</th><th class="r">Days</th><th class="r">Fee today</th></tr></thead><tbody>' +
+    g.map(function (k) {
+      var f = pkFee(k);
+      return '<tr><td><span style="font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:600;word-break:break-all">' + esc(k.tracking || 'No tracking') + '</span>' +
+        (k.recipient_name || k.notes ? '<div class="psub">' + esc([k.recipient_name ? 'Label: ' + k.recipient_name : '', k.notes].filter(Boolean).join(' · ')) + '</div>' : '') + '</td>' +
+        '<td>' + esc(k.carrier) + '</td><td>' + esc(pkgTypeName(k.pkg_type)) + '</td><td><span class="tag y">' + esc(k.shelf) + '</span></td>' +
+        '<td>' + esc(new Date(k.received_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '<div class="psub">' + esc(k.received_by_name || '') + '</div></td>' +
+        '<td class="r"' + (k.fee.days >= alert ? ' style="color:var(--pink);font-weight:700"' : '') + '>' + k.fee.days + '</td>' +
+        '<td class="r"><b' + (f ? '' : ' style="color:var(--dim)"') + '>' + (f ? $c(f) : 'None') + '</b>' + (k.fee.extra_days ? '<div class="psub">' + k.fee.extra_days + ' past free days</div>' : '') + '</td></tr>';
+    }).join('') + '</tbody></table></td></tr>';
+}
 async function pkPick(id) {
   PK.sel = id; PK.recv = null; PK.pickups = [];
   drawPkMain(); drawPkPanel();
@@ -2630,6 +2653,7 @@ Object.assign(ACT, {
   pkView: function () { PK.view = PK.view === 'log' ? 'shelf' : 'log'; PK.recv = null; drawPackages(); },
   pkShelf: function (el) { PK.shelf = el.dataset.v; drawPackages(); },
   pkPick: function (el) { return pkPick(Number(el.dataset.id)); },
+  pkRow: function (el) { var id = Number(el.dataset.id); PK.open[id] = !PK.open[id]; return pkPick(id); },
   pkReceive: function () { PK.view = 'shelf'; PK.sel = null; PK.recv = newRecv(); PK.boxes = null; drawPackages(); pkPanelIntoView(); },
   pkRecvFor: function (el) {
     var r = (PK.lookup || [])[Number(el.dataset.i)]; if (!r) return;
