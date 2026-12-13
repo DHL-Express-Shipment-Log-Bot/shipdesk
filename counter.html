@@ -68,6 +68,8 @@ select.sel{height:44px;padding:0 10px;border-radius:10px;background:#141414;colo
 .tablebox{overflow-x:auto}
 .linkbtn{background:none;border:0;padding:0;color:#fff;cursor:pointer;text-align:left;font:inherit}
 .linkbtn:hover .pname{text-decoration:underline}
+table.clickrows tbody tr{cursor:pointer}
+table.clickrows tbody tr:hover td,table.clickrows tbody tr:hover th{background:rgba(255,255,255,0.04)}
 table.t{width:100%;min-width:720px;border-collapse:separate;border-spacing:0;overflow:clip;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
 table.t th{font-size:12px;font-weight:600;color:var(--mute);text-align:left;padding:11px 14px;border-bottom:1px solid rgba(255,255,255,0.1)}
 table.t td,table.t tbody th{font-size:14px;padding:9px 14px;border-bottom:1px solid rgba(255,255,255,0.07);vertical-align:middle;text-align:left;color:#fff}
@@ -1543,7 +1545,7 @@ async function logEvent(type, amount, description, reason) {
 // ---------------------------------------------------------------------------
 // Customers screen
 // ---------------------------------------------------------------------------
-var CUS = { list: [], q: '', sel: null, isNew: false, confirmDel: false, sales: [], pickups: [] };
+var CUS = { list: [], q: '', sel: null, isNew: false, confirmDel: false, sales: [], pickups: [], view: 'all' };
 async function renderCustomers() {
   $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Customers</h1><div class="sub" id="cusSub">' + esc(storeLabel(S.store)) + '</div></div>' +
     '<div style="margin-left:auto"><button class="btn y" data-act="cusNew">+ New customer</button></div></div>' +
@@ -1563,13 +1565,30 @@ function cusMatch(c, q) {
 }
 function renderCusTable() {
   var el = $('cusTable'); if (!el) return;
-  var q = CUS.q.trim().toLowerCase(), rows = CUS.list.filter(function (c) { return cusMatch(c, q); });
-  if (!rows.length) { el.innerHTML = '<div class="empty">' + (CUS.list.length ? 'No customer matches that search.' : 'No customers at this store yet. Add one here or from the ticket on the Counter.') + '</div>'; return; }
-  el.innerHTML = '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:30%">Customer</th><th scope="col" style="width:16%">Phone</th><th scope="col" style="width:22%">Email</th><th scope="col" style="width:14%">City</th><th scope="col" style="width:12%">Last visit</th><th scope="col" class="r" style="width:6%">Sales</th></tr></thead><tbody>' +
+  var q = CUS.q.trim().toLowerCase(), top = CUS.view === 'top';
+  var ranked = CUS.list.filter(function (c) { return Number(c.spent) > 0; })
+    .sort(function (a, b) { return Number(b.spent) - Number(a.spent) || (b.sales || 0) - (a.sales || 0); }).slice(0, 50);
+  ranked.forEach(function (c, i) { c._rank = i + 1; });
+  var base = top ? ranked : CUS.list, rows = base.filter(function (c) { return cusMatch(c, q); });
+  var tabs = '<div class="row" style="gap:8px;margin-bottom:10px"><button class="chip' + (top ? '' : ' on') + '" data-act="cusView" data-v="all">All customers ' + CUS.list.length.toLocaleString() + '</button>' +
+    '<button class="chip' + (top ? ' on' : '') + '" data-act="cusView" data-v="top">Top 50 by sales</button></div>';
+  if (!rows.length) {
+    el.innerHTML = tabs + '<div class="empty">' + (top ? (ranked.length ? 'None of the top 50 match that search.' : 'No sales with a customer on the ticket yet at this store. Customers show here once their sales go through the POS.')
+      : CUS.list.length ? 'No customer matches that search.' : 'No customers at this store yet. Add one here or from the ticket on the Counter.') + '</div>';
+    return;
+  }
+  var day = function (d) { return d ? esc(new Date(d).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) : '—'; };
+  el.innerHTML = tabs + '<div class="tablebox"><table class="t clickrows"><thead><tr>' + (top ? '<th scope="col" class="r" style="width:5%">#</th>' : '') +
+    '<th scope="col" style="width:' + (top ? 27 : 30) + '%">Customer</th><th scope="col" style="width:15%">Phone</th><th scope="col" style="width:' + (top ? 20 : 22) + '%">Email</th>' +
+    (top ? '' : '<th scope="col" style="width:14%">City</th>') + '<th scope="col" style="width:12%">Last visit</th><th scope="col" class="r" style="width:' + (top ? 8 : 7) + '%">Sales</th>' +
+    (top ? '<th scope="col" class="r" style="width:13%">Total spent</th>' : '') + '</tr></thead><tbody>' +
     rows.slice(0, 300).map(function (c) {
-      return '<tr class="' + (CUS.sel && CUS.sel.id === c.id ? 'sel' : '') + '"><th scope="row"><button class="linkbtn" data-act="cusPick" data-id="' + c.id + '"><span class="pname">' + esc(custName(c)) + '</span></button>' +
-        (c.business_name && custPerson(c) ? '<div class="psub">' + esc(c.business_name) + '</div>' : '') + '</th><td>' + esc(c.phone || '') + '</td><td>' + esc(c.email || '') + '</td><td>' + esc([c.city, c.state].filter(Boolean).join(', ')) + '</td>' +
-        '<td class="sub">' + (c.last_visit ? esc(new Date(c.last_visit).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) : '—') + '</td><td class="r">' + (c.sales || 0) + '</td></tr>';
+      return '<tr data-act="cusPick" data-id="' + c.id + '" class="' + (CUS.sel && CUS.sel.id === c.id ? 'sel' : '') + '">' + (top ? '<td class="r sub">' + c._rank + '</td>' : '') +
+        '<th scope="row"><button class="linkbtn" data-act="cusPick" data-id="' + c.id + '"><span class="pname">' + esc(custName(c)) + '</span></button>' +
+        (c.business_name && custPerson(c) ? '<div class="psub">' + esc(c.business_name) + '</div>' : '') + '</th><td>' + esc(c.phone || '') + '</td><td>' + esc(c.email || '') + '</td>' +
+        (top ? '' : '<td>' + esc([c.city, c.state].filter(Boolean).join(', ')) + '</td>') +
+        '<td class="sub">' + day(c.last_visit) + '</td><td class="r">' + (c.sales || 0) + '</td>' +
+        (top ? '<td class="r"><b>' + $c(Math.round(Number(c.spent) * 100)) + '</b></td>' : '') + '</tr>';
     }).join('') + '</tbody></table></div>' + (rows.length > 300 ? '<div class="sub">Showing the first 300. Search to narrow it down.</div>' : '');
 }
 function renderCusPanel() {
@@ -1590,6 +1609,7 @@ function renderCusPanel() {
 async function cusPick(id) {
   CUS.sel = CUS.list.find(function (c) { return c.id === id; }) || null; CUS.isNew = false; CUS.confirmDel = false; CUS.sales = []; CUS.pickups = [];
   renderCusTable(); renderCusPanel();
+  var cp = $('cusPanel'); if (cp && cp.getBoundingClientRect && cp.getBoundingClientRect().top > (window.innerHeight || 800) - 80 && cp.scrollIntoView) { try { cp.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {} }
   if (CUS.sel) {
     var res = await Promise.all([run(sb.from('pos_tickets').select('number,completed_at,total').eq('customer_id', id).order('completed_at', { ascending: false }).limit(10)), listPickups(id).catch(function () { return []; })]);
     CUS.sales = res[0] || []; CUS.pickups = res[1] || []; renderCusPanel();
@@ -1671,6 +1691,7 @@ Object.assign(ACT, {
   saveCustomer: saveCustomer,
   cusNew: function () { CUS.sel = null; CUS.isNew = true; CUS.confirmDel = false; renderCusTable(); renderCusPanel(); if ($('cuFirst')) $('cuFirst').focus(); },
   cusPick: function (el) { return cusPick(Number(el.dataset.id)); },
+  cusView: function (el) { CUS.view = el.dataset.v; renderCusTable(); },
   cusClose: function () { CUS.sel = null; CUS.isNew = false; renderCusTable(); renderCusPanel(); },
   cusSave: async function () {
     var rec = readCustFields(); if (!rec) return;
@@ -2136,6 +2157,7 @@ function pkCust(k) { return { id: k.customer_id, first_name: k.first_name, last_
 function pkTail(t) { return t ? (t.length > 10 ? '…' + t.slice(-8) : t) : 'No tracking'; }
 function pkDept() { var d = deptByName('Pick Up') || deptByName('PickUp') || deptByName('Mailbox'); return d ? d.id : (S.depts[0] && S.depts[0].id); }
 
+function pkPanelIntoView() { var el = $('pkPanel'); if (el && el.scrollIntoView) try { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {} }
 async function loadPackages() { PK.data = await run(sb.rpc('pos_package_board', { p_store: S.store })); }
 function pkHeld() { return (PK.data && PK.data.packages) || []; }
 function pkShelves() { return (PK.data && PK.data.shelves) || []; }
@@ -2192,7 +2214,26 @@ function drawPackages() {
 function drawPkMain() {
   var el = $('pkMain'); if (!el) return;
   var alert = (PK.data && PK.data.alert_days) || 30, groups = pkGroups();
-  if (!groups.length) { el.innerHTML = '<div class="empty">' + (pkHeld().length ? 'No package matches.' : 'No packages on the shelf. Use Receive packages when a driver drops some off.') + '</div>'; return; }
+  if (!groups.length) {
+    var pq = PK.q.trim();
+    if (!pq) { el.innerHTML = '<div class="empty">No packages on the shelf. Use Receive packages when a driver drops some off.</div>'; return; }
+    el.innerHTML = '<div class="empty">No package on the shelf matches “' + esc(pq) + '”. Looking up customers…</div>';
+    var tok = drawPkMain._tok = (drawPkMain._tok || 0) + 1;
+    clearTimeout(drawPkMain._t);
+    drawPkMain._t = setTimeout(function () {
+      findRecipients(pq).then(function (list) {
+        if (tok !== drawPkMain._tok || !$('pkMain')) return;
+        PK.lookup = list;
+        $('pkMain').innerHTML = '<div class="card browse"><div class="sub">No package on the shelf matches “' + esc(pq) + '”.' + (list.length ? ' Customers and box holders:' : ' No customer matches either.') + '</div>' +
+          list.slice(0, 25).map(function (r, i) {
+            return '<div class="cres" style="cursor:default"><span class="avatar">' + esc(initials(r)) + '</span><span style="flex:1;min-width:0"><b>' + esc(custName(r)) + '</b>' +
+              '<span class="psub" style="display:block">' + esc([r.box ? 'Box ' + r.box : '', r.phone, r.email].filter(Boolean).join(' · ') || 'No phone or email') + '</span></span>' +
+              '<button class="btn sm y" data-act="pkRecvFor" data-i="' + i + '">Receive a package for them</button></div>';
+          }).join('') + '</div>';
+      }).catch(fail);
+    }, 250);
+    return;
+  }
   el.innerHTML = '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:30%">Customer</th><th scope="col" style="width:12%">Packages</th><th scope="col" style="width:18%">Shelf</th><th scope="col" style="width:14%">Oldest</th><th scope="col" class="r" style="width:12%">Fees today</th><th scope="col" style="width:14%">Notified</th></tr></thead><tbody>' +
     groups.map(function (g) {
       var k = g[0], c = pkCust(k), oldest = Math.max.apply(null, g.map(function (x) { return x.fee.days; }));
@@ -2323,7 +2364,8 @@ function sessionGroups() {
 }
 function rcResultsHtml() {
   var R = PK.recv;
-  if (!R.q || R.q.trim().length < 2) return '<div class="sub" style="padding:4px 2px">Type at least 2 letters, or a box number.</div>';
+  var rq = (R.q || '').trim();
+  if (!rq || (rq.length < 2 && !/^\d+$/.test(rq))) return '<div class="sub" style="padding:4px 2px">Type at least 2 letters, or a box number.</div>';
   if (!R.results.length) return '<div class="sub" style="padding:4px 2px">No customer found. Add them from the label below.</div>';
   return R.results.map(function (r, i) {
     return '<button class="cres" data-act="rcPick" data-i="' + i + '"><span class="avatar">' + esc(initials(r)) + '</span><span style="flex:1;min-width:0"><b>' + esc(custName(r)) + '</b>' +
@@ -2331,12 +2373,11 @@ function rcResultsHtml() {
       (r.source === 'shipdesk' ? '<span class="tag">From ShipDesk visits</span>' : r.box ? '<span class="tag y">Box ' + r.box + '</span>' : '') + '</button>';
   }).join('');
 }
-async function rcSearch(q) {
-  var R = PK.recv; if (!R || R.q !== q) return;
-  if (q.trim().length < 1) { R.results = []; if ($('rcRes')) $('rcRes').innerHTML = rcResultsHtml(); return; }
+// customers and box holders matching a name, business, phone, email or box number
+async function findRecipients(q) {
   if (!PK.boxes) { var b = await run(sb.rpc('pos_mailbox_board', { p_store: S.store })); PK.boxes = (b.boxes || []).filter(function (x) { return x.rental_id; }); }
   var out = [], seen = {};
-  var n = q.trim().replace(/^box\s*/i, '');
+  var n = q.trim().replace(/^(box|#)\s*/i, '');
   if (/^\d{1,5}$/.test(n)) PK.boxes.filter(function (x) { return String(x.number) === n; }).forEach(function (x) {
     seen[x.customer_id] = 1; out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: x.number });
   });
@@ -2344,10 +2385,17 @@ async function rcSearch(q) {
     var rows = await run(sb.rpc('pos_find_customers', { p_store: S.store, p_q: q })) || [];
     rows.forEach(function (r) {
       if (r.source === 'customer' && seen[Number(r.id)]) return;
+      if (r.source === 'customer') seen[Number(r.id)] = 1;
       var bx = r.source === 'customer' ? PK.boxes.find(function (x) { return x.customer_id === Number(r.id); }) : null;
       out.push(Object.assign({}, r, { id: r.source === 'customer' ? Number(r.id) : r.id, box: bx ? bx.number : null }));
     });
   }
+  return out;
+}
+async function rcSearch(q) {
+  var R = PK.recv; if (!R || R.q !== q) return;
+  if (q.trim().length < 1) { R.results = []; if ($('rcRes')) $('rcRes').innerHTML = rcResultsHtml(); return; }
+  var out = await findRecipients(q);
   if (!PK.recv || PK.recv.q !== q) return;
   R.results = out; if ($('rcRes')) $('rcRes').innerHTML = rcResultsHtml();
 }
@@ -2524,7 +2572,14 @@ Object.assign(ACT, {
   pkView: function () { PK.view = PK.view === 'log' ? 'shelf' : 'log'; PK.recv = null; drawPackages(); },
   pkShelf: function (el) { PK.shelf = el.dataset.v; drawPackages(); },
   pkPick: function (el) { return pkPick(Number(el.dataset.id)); },
-  pkReceive: function () { PK.view = 'shelf'; PK.sel = null; PK.recv = newRecv(); PK.boxes = null; drawPackages(); },
+  pkReceive: function () { PK.view = 'shelf'; PK.sel = null; PK.recv = newRecv(); PK.boxes = null; drawPackages(); pkPanelIntoView(); },
+  pkRecvFor: function (el) {
+    var r = (PK.lookup || [])[Number(el.dataset.i)]; if (!r) return;
+    PK.view = 'shelf'; PK.sel = null; PK.recv = newRecv(); PK.q = '';
+    if (r.source === 'shipdesk') { PK.recv.newCust = true; PK.recv.prefill = { rcFirst: r.first_name, rcLast: r.last_name, rcPhone: r.phone, rcEmail: r.email }; }
+    else PK.recv.cust = { id: Number(r.id), first_name: r.first_name, last_name: r.last_name, business_name: r.business_name, email: r.email, phone: r.phone, box: r.box };
+    drawPackages(); pkPanelIntoView(); if ($('rcTrack')) $('rcTrack').focus();
+  },
   rcClose: function () { if (PK.session.length && !confirm('Close without emailing the customers about these packages?')) return; PK.recv = null; PK.session = []; PK.notice = null; drawPackages(); },
   rcCarrier: function (el) { PK.recv.carrier = el.dataset.v; drawReceive(); },
   rcType: function (el) { PK.recv.type = el.dataset.v; drawReceive(); },
