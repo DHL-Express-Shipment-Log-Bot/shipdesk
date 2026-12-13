@@ -268,7 +268,8 @@ var SECTIONS = [
       { label: 'Email notices automatically', help: 'Off until you turn it on for this store.', inputs: [{ k: 'mb_auto_notices', type: 'bool' }] },
       { label: 'Renewal notice', help: 'Days before the paid-through date.', inputs: [cnt('mb_auto_renewal_days', 'days before')] },
       { label: 'Past due notice', help: 'Days past due.', inputs: [cnt('mb_auto_past_due_days', 'days late')] },
-      { label: 'Close the box and email the cancellation notice', help: 'Days past due. The box is closed (it goes back to Open) even if there is no email on file.', inputs: [cnt('mb_auto_cancel_days', 'days late')] }] }] },
+      { label: 'Close boxes automatically', help: 'Off: past-due boxes stay open and keep the past-due notice. On: boxes this many days past due are closed (back to Open) and get the cancellation notice, even without an email.', inputs: [{ k: 'mb_auto_close', type: 'bool' }] },
+      { label: 'Close after', help: 'Days past due, when automatic closing is on.', inputs: [cnt('mb_auto_cancel_days', 'days late')] }] }] },
   { id: 'pkg', label: 'Packages', groups: [
     { title: 'Storage fees by package type', note: 'Free days, then a fee for each extra day. Fees keep building up. Only managers and owners can waive them.', cols: ['Free days', 'Fee per extra day'],
       rows: PKG_TYPES.map(function (t) { return { label: t[1], inputs: [cnt('pkg_' + t[0] + '_free_days', 'days'), money('pkg_' + t[0] + '_daily_fee')] }; }) },
@@ -2072,7 +2073,8 @@ function drawMbAuto() {
     '<div class="sub">' + (p.on ? 'The next morning run will ' : 'If it were on, the next morning run would ') +
     (parts.length || can.length ? [parts.length ? 'email ' + parts.join(' and ') + (parts.length && (mailable(ren).length + mailable(late).length) === 1 ? ' notice' : ' notices') : '', can.length ? 'close ' + can.length + (can.length === 1 ? ' box' : ' boxes') + ' and email the cancellation notice' : ''].filter(Boolean).join(', and ') + '.' : 'send nothing. No box is due for a notice.') +
     (skipped ? ' ' + skipped + ' due ' + (skipped === 1 ? 'box has' : 'boxes have') + ' no email and ' + (skipped === 1 ? 'is' : 'are') + ' skipped.' : '') + '</div>' +
-    (can.length ? '<div class="sub" style="color:var(--pink)">Closing: ' + esc(can.map(who).join(', ')) + '</div>' : '') + '</div>';
+    (can.length ? '<div class="sub" style="color:var(--pink)">Closing: ' + esc(can.map(who).join(', ')) + '</div>' : '') +
+    (p.close ? '' : '<div class="sub">Automatic closing is off: no box is closed automatically.</div>') + '</div>';
 }
 
 async function selectBox(id) { MB.sel = id; MB.mode = null; MB.hist = []; MB.pickups = []; if (!MB.closed || MB.closed.box !== id) MB.closed = null; drawMbMain(); drawMbPanel(); var bx = boxById(id); if (bx && bx.customer_id) listPickups(bx.customer_id).then(function (l) { if (MB.sel === id) { MB.pickups = l; drawMbPanel(); } }).catch(function () {}); try { MB.hist = await run(sb.rpc('pos_mailbox_history', { p_mailbox: id })) || []; drawMbPanel(); } catch (e) { fail(e); } }
@@ -2081,9 +2083,15 @@ function mbNamesCard(b) {
   var names = b.names || [];
   return '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>On this box</b>' +
     '<div class="kv"><span>' + esc(holderName(b)) + ' <span class="sub">box holder</span></span><span></span></div>' +
-    names.map(function (n) { return '<div class="kv"><span>' + esc(n.name) + ' <span class="sub">' + (n.kind === 'business' ? 'business' : 'person') + '</span></span><button class="icon x" data-act="mbNameDel" data-id="' + n.id + '" aria-label="Remove ' + esc(n.name) + '">×</button></div>'; }).join('') +
+    names.map(function (n) {
+      if (MB.editName === n.id) return '<div class="row" style="gap:6px;flex-wrap:nowrap"><span class="fld" style="flex:1;height:40px"><input id="mbNameEmailEd" type="email" value="' + esc(n.email || '') + '" placeholder="Email for ' + esc(n.name) + '" aria-label="Email for ' + esc(n.name) + '"></span>' +
+        '<button class="btn sm" data-act="mbNameEmailCancel">Cancel</button><button class="btn sm y" data-act="mbNameEmailOk" data-id="' + n.id + '">Save</button></div>';
+      return '<div class="kv"><span>' + esc(n.name) + ' <span class="sub">' + (n.kind === 'business' ? 'business' : 'person') + '</span><span class="psub" style="display:block">' +
+        (n.email ? esc(n.email) + ' · ' : '') + '<button class="linkbtn" style="color:var(--y);font-size:12px" data-act="mbNameEmail" data-id="' + n.id + '">' + (n.email ? 'Change email' : '+ Add email') + '</button></span></span><button class="icon x" data-act="mbNameDel" data-id="' + n.id + '" aria-label="Remove ' + esc(n.name) + '">×</button></div>'; }).join('') +
     '<div class="row" style="gap:6px;flex-wrap:nowrap"><select class="sel" id="mbKind" aria-label="Person or business" style="height:40px"><option value="person">Person</option><option value="business">Business</option></select>' +
-    '<span class="fld" style="flex:1;height:40px"><input id="mbNameNew" placeholder="Name to add" aria-label="Name to add"></span><button class="btn sm" data-act="mbNameAdd">Add</button></div>' +
+    '<span class="fld" style="flex:1;height:40px"><input id="mbNameNew" placeholder="Name to add" aria-label="Name to add"></span></div>' +
+    '<div class="row" style="gap:6px;flex-wrap:nowrap"><span class="fld" style="flex:1;height:40px"><input id="mbNameNewEmail" type="email" placeholder="Their email (optional)" aria-label="Email for the new name"></span><button class="btn sm" data-act="mbNameAdd">Add</button></div>' +
+    '<div class="sub">Packages can be checked in for any name here. The pickup email goes to that name’s email, or to the box holder when it has none.</div>' +
     '<div class="sub">Billed add-ons now: ' + (b.addon_names || 0) + ' name' + (b.addon_names === 1 ? '' : 's') + ', ' + (b.addon_businesses || 0) + ' business' + (b.addon_businesses === 1 ? '' : 'es') + '. Names added here are billed from the next renewal.</div></div>' +
     '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>Authorized to pick up packages</b>' + pickupListHtml(MB.pickups || [], 'mbPu') + '</div>';
 }
@@ -2263,11 +2271,12 @@ function planNamesHtml(M) {
   var holder = T.customer && T.customer.id ? custName(T.customer) : 'The box holder';
   return '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>On this box</b>' +
     '<div class="kv"><span>' + esc(holder) + ' <span class="sub">box holder</span></span><span></span></div>' +
-    M.people.map(function (n, i) { return item(n, 'planNameDel', 'p' + i, 'person'); }).join('') +
-    M.businesses.map(function (n, i) { return item(n, 'planNameDel', 'b' + i, 'business'); }).join('') +
+    M.people.map(function (n, i) { return item(n.name, 'planNameDel', 'p' + i, 'person' + (n.email ? ' · ' + n.email : '')); }).join('') +
+    M.businesses.map(function (n, i) { return item(n.name, 'planNameDel', 'b' + i, 'business' + (n.email ? ' · ' + n.email : '')); }).join('') +
     '<div class="row" style="gap:6px;flex-wrap:nowrap"><select class="sel" id="planKind" aria-label="Person or business" style="height:40px">' +
     '<option value="person"' + (M.nameKind === 'person' ? ' selected' : '') + '>Person</option><option value="business"' + (M.nameKind === 'business' ? ' selected' : '') + '>Business</option></select>' +
-    '<span class="fld" style="flex:1;height:40px"><input id="planName" placeholder="Name to add" aria-label="Name to add"></span><button class="btn sm" data-act="planNameAdd">Add</button></div></div>' +
+    '<span class="fld" style="flex:1;height:40px"><input id="planName" placeholder="Name to add" aria-label="Name to add"></span></div>' +
+    '<div class="row" style="gap:6px;flex-wrap:nowrap"><span class="fld" style="flex:1;height:40px"><input id="planNameEmail" type="email" placeholder="Their email for package emails (optional)" aria-label="Email for this name"></span><button class="btn sm" data-act="planNameAdd">Add</button></div></div>' +
     '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>Authorized to pick up packages</b>' +
     (M.pickups.length ? M.pickups.map(function (p, i) { return item(p.name, 'planPuDel', i, p.phone || ''); }).join('') : '<div class="sub">Only the people on the box, unless you add someone.</div>') +
     '<div class="row" style="gap:6px;flex-wrap:nowrap"><span class="fld" style="flex:2;height:40px"><input id="planPuName" placeholder="Name" aria-label="Authorized person name"></span>' +
@@ -2284,7 +2293,7 @@ function planOk() {
   var add = function () {
     if (!isOpen && !T.customer.id) setTicketCustomer({ id: b.customer_id, first_name: b.first_name, last_name: b.last_name, business_name: b.business_name, email: b.email, phone: b.phone });
     var g = 'mb' + (++_lineKey), md = mbDept();
-    var action = { names: M.people.map(function (n) { return { kind: 'person', name: n }; }).concat(M.businesses.map(function (n) { return { kind: 'business', name: n }; })), pickups: M.pickups.slice(),
+    var action = { names: M.people.map(function (n) { return { kind: 'person', name: n.name, email: n.email || null }; }).concat(M.businesses.map(function (n) { return { kind: 'business', name: n.name, email: n.email || null }; })), pickups: M.pickups.slice(),
       type: M.mode, mailbox_id: b.id, rental_id: b.rental_id || null, service_level: M.level, term: M.term, addon_names: M.names, addon_businesses: M.biz,
       months_covered: pc.covered, monthly_rate: pc.monthly / 100, amount: pc.amount / 100, late_fee: M.waive ? 0 : late / 100,
       late_fee_waived: !!(late && M.waive), waived_amount: late && M.waive ? late / 100 : 0, waive_reason: late && M.waive ? M.waiveWhy.trim() : null };
@@ -2364,15 +2373,27 @@ Object.assign(ACT, {
   },
   mbNameAdd: async function () {
     var b = boxById(MB.sel), name = ($('mbNameNew').value || '').trim(); if (!name) return toast('Enter a name', true);
-    await run(sb.from('pos_mailbox_names').insert({ store_id: S.store, rental_id: b.rental_id, kind: $('mbKind').value, name: name }));
+    var em = (($('mbNameNewEmail') || {}).value || '').trim().toLowerCase();
+    if (em && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return toast('That email doesn’t look right', true);
+    await run(sb.from('pos_mailbox_names').insert({ store_id: S.store, rental_id: b.rental_id, kind: $('mbKind').value, name: name, email: em || null }));
     toast(name + ' added to box ' + b.number); await loadBoard(); drawMbPanel();
   },
   mbNameDel: async function (el) { await run(sb.from('pos_mailbox_names').update({ deleted_at: new Date().toISOString() }).eq('id', Number(el.dataset.id))); toast('Removed from the box'); await loadBoard(); drawMbPanel(); },
+  mbNameEmail: function (el) { MB.editName = Number(el.dataset.id); drawMbPanel(); if ($('mbNameEmailEd')) $('mbNameEmailEd').focus(); },
+  mbNameEmailCancel: function () { MB.editName = null; drawMbPanel(); },
+  mbNameEmailOk: async function (el) {
+    var em = ($('mbNameEmailEd').value || '').trim().toLowerCase();
+    if (em && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return toast('That email doesn’t look right', true);
+    await run(sb.from('pos_mailbox_names').update({ email: em || null }).eq('id', Number(el.dataset.id)));
+    MB.editName = null; toast(em ? 'Email saved' : 'Email removed'); await loadBoard(); drawMbPanel();
+  },
   mbPuAdd: async function () { var b = boxById(MB.sel); await addPickup(b.customer_id, 'mbPu'); MB.pickups = await listPickups(b.customer_id); drawMbPanel(); },
   mbPuDel: async function (el) { var b = boxById(MB.sel); await delPickup(Number(el.dataset.id)); MB.pickups = await listPickups(b.customer_id); drawMbPanel(); },
   planNameAdd: function () {
     var M = S.modal, name = ($('planName').value || '').trim(); M.nameKind = $('planKind').value; if (!name) return toast('Enter a name', true);
-    (M.nameKind === 'business' ? M.businesses : M.people).push(name); planSync(M); planModal(M.mode); if ($('planName')) $('planName').focus();
+    var em = (($('planNameEmail') || {}).value || '').trim().toLowerCase();
+    if (em && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return toast('That email doesn’t look right', true);
+    (M.nameKind === 'business' ? M.businesses : M.people).push({ name: name, email: em }); planSync(M); planModal(M.mode); if ($('planName')) $('planName').focus();
   },
   planNameDel: function (el) { var M = S.modal, k = el.dataset.i.charAt(0), i = Number(el.dataset.i.slice(1)); (k === 'b' ? M.businesses : M.people).splice(i, 1); planSync(M); planModal(M.mode); },
   planPuAdd: function () {
@@ -2544,7 +2565,7 @@ function pkDetailRow(g, alert) {
     g.map(function (k) {
       var f = pkFee(k), picked = pkPicked(k.customer_id).indexOf(k.id) > -1;
       return '<tr' + (picked ? '' : ' style="opacity:0.55"') + '><td><input type="checkbox" data-pkpick="' + k.id + '" data-cust="' + k.customer_id + '"' + (picked ? ' checked' : '') + ' aria-label="Picking up ' + esc(pkTail(k.tracking)) + '" style="width:20px;height:20px;accent-color:var(--y);cursor:pointer"></td><td><span style="font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:600;word-break:break-all">' + esc(k.tracking || 'No tracking') + '</span>' +
-        (k.recipient_name || k.notes ? '<div class="psub">' + esc([k.recipient_name ? 'Label: ' + k.recipient_name : '', k.notes].filter(Boolean).join(' · ')) + '</div>' : '') + '</td>' +
+        (k.recipient_name || k.notes ? '<div class="psub">' + esc([k.for_name ? 'For: ' + k.for_name : k.recipient_name ? 'Label: ' + k.recipient_name : '', k.notes].filter(Boolean).join(' · ')) + '</div>' : '') + '</td>' +
         '<td>' + esc(k.carrier) + '</td><td>' + esc(pkgTypeName(k.pkg_type)) + '</td><td><span class="tag y">' + esc(k.shelf) + '</span></td>' +
         '<td>' + esc(new Date(k.received_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '<div class="psub">' + esc(k.received_by_name || '') + '</div></td>' +
         '<td class="r"' + (k.fee.days >= alert ? ' style="color:var(--pink);font-weight:700"' : '') + '>' + k.fee.days + '</td>' +
@@ -2582,7 +2603,7 @@ function drawPkPanel() {
       return '<div style="padding:10px 12px;border-radius:12px;background:var(--field);border:1px solid ' + (k.fee.days >= alert ? 'rgba(215,23,54,0.5)' : on ? 'rgba(var(--y-rgb),0.45)' : 'rgba(255,255,255,0.1)') + ';display:flex;flex-direction:column;gap:6px' + (on ? '' : ';opacity:0.6') + '">' +
         '<div class="row" style="gap:8px;justify-content:space-between;flex-wrap:nowrap"><label class="row" style="gap:8px;cursor:pointer;flex-wrap:nowrap;min-width:0"><input type="checkbox" data-pkpick="' + k.id + '" data-cust="' + k.customer_id + '"' + (on ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y);flex:none"><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b></label><span class="tag y">' + esc(k.shelf) + '</span></div>' +
         '<div class="psub">' + esc(pkTail(k.tracking)) + ' · in ' + esc(new Date(k.received_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' by ' + esc(k.received_by_name || '') +
-        (k.recipient_name ? ' · label: ' + esc(k.recipient_name) : '') + (k.notes ? ' · ' + esc(k.notes) : '') + '</div>' +
+        (k.for_name ? ' · <b>for ' + esc(k.for_name) + '</b>' : k.recipient_name ? ' · label: ' + esc(k.recipient_name) : '') + (k.notes ? ' · ' + esc(k.notes) : '') + '</div>' +
         '<div class="row" style="gap:8px;justify-content:space-between"><span class="sub"' + (k.fee.days >= alert ? ' style="color:var(--pink)"' : '') + '>' + (k.fee.days === 0 ? 'Arrived today' : k.fee.days + (k.fee.days === 1 ? ' day' : ' days')) +
         (k.fee.extra_days ? ' · ' + k.fee.extra_days + ' past the free days' : '') + '</span><b>' + (f ? $c(f) : pkPaid(k) ? '<span class="tag g">Fees paid</span>' : 'No fee yet') + '</b></div>' +
         (PK.move === k.id
@@ -2610,7 +2631,12 @@ function drawReceive() {
   var who;
   if (R.cust) {
     who = '<div class="row" style="gap:10px;flex-wrap:nowrap;padding:10px;border-radius:12px;background:var(--field)"><span class="avatar">' + esc(initials(R.cust)) + '</span><div style="flex:1;min-width:0"><b>' + esc(custName(R.cust)) + '</b>' +
-      '<div class="psub">' + esc([R.cust.box ? 'Box ' + R.cust.box : 'No box · hold agreement fees', R.cust.email || 'no email'].filter(Boolean).join(' · ')) + '</div></div><button class="btn sm" data-act="rcChange">Change</button></div>';
+      '<div class="psub">' + esc([R.cust.box ? 'Box ' + R.cust.box : 'No box · hold agreement fees', R.cust.email || 'no email'].filter(Boolean).join(' · ')) + '</div></div><button class="btn sm" data-act="rcChange">Change</button></div>' +
+      ((R.cust.names || []).length ? '<div class="sub" style="margin-top:4px">Name on the package</div><div class="chips">' +
+        [{ id: '', name: custName(R.cust) + ' (box holder)' }].concat(R.cust.names).map(function (n) {
+          return '<button class="chip' + (String(R.nameId || '') === String(n.id) ? ' on' : '') + '" data-act="rcFor" data-v="' + n.id + '">' + esc(n.name) + '</button>';
+        }).join('') + '</div>' + (R.nameId ? (function () { var n = R.cust.names.find(function (x) { return x.id === R.nameId; }) || {};
+          return '<div class="sub">' + (n.email ? 'The pickup email goes to ' + esc(n.email) + '.' : 'No email for ' + esc(n.name || 'this name') + ', so the pickup email goes to the box holder.') + '</div>'; })() : '') : '');
   } else if (R.newCust) {
     var f = function (id, label, type, ph) { return '<label class="lb"><span>' + label + '</span><span class="fld"><input id="' + id + '"' + (type ? ' type="' + type + '"' : '') + (ph ? ' placeholder="' + esc(ph) + '"' : '') + ' value="' + esc((R.prefill || {})[id] || '') + '"></span></label>'; };
     who = '<div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:var(--field)"><b>New customer from the label</b>' +
@@ -2632,12 +2658,12 @@ function drawReceive() {
     '<button class="btn y" style="height:50px;font-size:16px" data-act="rcSave"' + (R.cust ? '' : ' disabled') + '>Save package</button></section>' +
     (PK.session.length ? '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>Received just now (' + PK.session.length + ')</h2>' +
       sessionGroups().map(function (g) {
-        var c = g.cust, st = PK.notice && PK.notice[c.id];
-        return '<div class="kv"><span><b>' + esc(custName(c)) + '</b><span class="psub" style="display:block">' + g.items.map(function (k) { return esc(k.carrier) + ' ' + esc(pkTail(k.tracking)) + ' · ' + esc(k.shelf); }).join('<br>') + '</span></span>' +
-          '<span>' + (st ? (st.ok ? '<span class="tag g">Emailed</span>' : '<span class="tag o" title="' + esc(st.error) + '">Not sent</span>') : c.email ? '<span class="tag">Will email</span>' : '<span class="tag">No email</span>') + '</span></div>';
+        var c = g.cust, st = PK.notice && PK.notice[g.key];
+        return '<div class="kv"><span><b>' + esc(g.forName ? g.forName.name : custName(c)) + '</b>' + (g.forName ? '<span class="sub"> · box ' + esc(c.box || '') + ', ' + esc(custName(c)) + '</span>' : '') + '<span class="psub" style="display:block">' + g.items.map(function (k) { return esc(k.carrier) + ' ' + esc(pkTail(k.tracking)) + ' · ' + esc(k.shelf); }).join('<br>') + '</span></span>' +
+          '<span>' + (st ? (st.ok ? '<span class="tag g">Emailed</span>' : '<span class="tag o" title="' + esc(st.error) + '">Not sent</span>') : g.email ? '<span class="tag" title="' + esc(g.email) + '">Will email</span>' : '<span class="tag">No email</span>') + '</span></div>';
       }).join('') +
       (PK.notice && PK.notice._errors ? '<div class="sub low">' + esc(PK.notice._errors) + '</div>' : '') +
-      '<button class="btn y" data-act="rcFinish">' + (sessionGroups().some(function (g) { return g.cust.email; }) ? 'Finish and email customers' : 'Finish') + '</button></section>' : '');
+      '<button class="btn y" data-act="rcFinish">' + (sessionGroups().some(function (g) { return g.email; }) ? 'Finish and email customers' : 'Finish') + '</button></section>' : '');
   var tr = $('rcTrack');
   tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); R.track = tr.value; autoCarrier(); var q = $('rcQ'); if (q) q.focus(); else if (R.cust) ACT.rcSave().catch(fail); } });
   var autoCarrier = function () {
@@ -2653,7 +2679,12 @@ function drawReceive() {
 }
 function sessionGroups() {
   var by = {}, out = [];
-  PK.session.forEach(function (k) { if (!by[k.cust.id]) { by[k.cust.id] = { cust: k.cust, items: [] }; out.push(by[k.cust.id]); } by[k.cust.id].items.push(k); });
+  // one pickup email per person: the box holder, or each extra name on the box that packages came in for
+  PK.session.forEach(function (k) {
+    var key = k.cust.id + '-' + (k.forName ? k.forName.id : 0);
+    if (!by[key]) { by[key] = { key: key, cust: k.cust, forName: k.forName || null, email: (k.forName && k.forName.email) || k.cust.email || '', items: [] }; out.push(by[key]); }
+    by[key].items.push(k);
+  });
   return out;
 }
 function rcResultsHtml() {
@@ -2664,7 +2695,7 @@ function rcResultsHtml() {
   return R.results.map(function (r, i) {
     return '<button class="cres" data-act="rcPick" data-i="' + i + '"><span class="avatar">' + esc(initials(r)) + '</span><span style="flex:1;min-width:0"><b>' + esc(custName(r)) + '</b>' +
       '<span class="psub" style="display:block">' + esc([r.box ? 'Box ' + r.box : '', r.phone, r.email].filter(Boolean).join(' · ') || 'No phone or email') + '</span></span>' +
-      (r.source === 'shipdesk' ? '<span class="tag">From ShipDesk visits</span>' : r.box ? '<span class="tag y">Box ' + r.box + '</span>' : '') + '</button>';
+      (r.pre_name ? '<span class="tag y">For ' + esc(r.pre_name) + '</span>' : r.source === 'shipdesk' ? '<span class="tag">From ShipDesk visits</span>' : r.box ? '<span class="tag y">Box ' + r.box + '</span>' : '') + '</button>';
   }).join('');
 }
 // customers and box holders matching a name, business, phone, email or box number
@@ -2673,7 +2704,13 @@ async function findRecipients(q) {
   var out = [], seen = {};
   var n = q.trim().replace(/^(box|#)\s*/i, '');
   if (/^\d{1,5}$/.test(n)) PK.boxes.filter(function (x) { return String(x.number) === n; }).forEach(function (x) {
-    seen[x.customer_id] = 1; out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: x.number });
+    seen[x.customer_id] = 1; out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: x.number, names: x.names || [] });
+  });
+  var ql = q.trim().toLowerCase();
+  if (ql.length >= 2) PK.boxes.forEach(function (x) {
+    (x.names || []).filter(function (n) { return n.name.toLowerCase().indexOf(ql) > -1; }).forEach(function (n) {
+      out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: x.number, names: x.names || [], pre_name_id: n.id, pre_name: n.name });
+    });
   });
   if (q.trim().length >= 2) {
     var rows = await run(sb.rpc('pos_find_customers', { p_store: S.store, p_q: q })) || [];
@@ -2681,7 +2718,7 @@ async function findRecipients(q) {
       if (r.source === 'customer' && seen[Number(r.id)]) return;
       if (r.source === 'customer') seen[Number(r.id)] = 1;
       var bx = r.source === 'customer' ? PK.boxes.find(function (x) { return x.customer_id === Number(r.id); }) : null;
-      out.push(Object.assign({}, r, { id: r.source === 'customer' ? Number(r.id) : r.id, box: bx ? bx.number : null }));
+      out.push(Object.assign({}, r, { id: r.source === 'customer' ? Number(r.id) : r.id, box: bx ? bx.number : null, names: bx ? (bx.names || []) : [] }));
     });
   }
   return out;
@@ -2699,8 +2736,8 @@ async function rcSave() {
   R.track = ($('rcTrack').value || '').trim(); R.notes = ($('rcNotes').value || '').trim();
   if (!R.shelf) return toast('Pick a shelf', true);
   if (!R.track && !confirm('Save without a tracking number?')) return;
-  var row = await run(sb.rpc('pos_receive_package', { p: { store_id: S.store, customer_id: R.cust.id, recipient_name: R.label || null, tracking: R.track, carrier: R.carrier, pkg_type: R.type, shelf: R.shelf, notes: R.notes } }));
-  PK.session.push({ id: row.id, tracking: row.tracking, carrier: row.carrier, shelf: row.shelf, cust: R.cust });
+  var row = await run(sb.rpc('pos_receive_package', { p: { store_id: S.store, customer_id: R.cust.id, name_id: R.nameId || null, recipient_name: R.label || null, tracking: R.track, carrier: R.carrier, pkg_type: R.type, shelf: R.shelf, notes: R.notes } }));
+  PK.session.push({ id: row.id, tracking: row.tracking, carrier: row.carrier, shelf: row.shelf, cust: R.cust, forName: R.nameId ? (R.cust.names || []).find(function (n) { return n.id === R.nameId; }) : null });
   toast('Saved · ' + row.shelf + ' · ' + custName(R.cust));
   PK.recv = newRecv(R); PK.notice = null;
   await loadPackages(); drawPkMain(); drawReceive();
@@ -2720,12 +2757,12 @@ async function rcFinish() {
   var groups = sessionGroups(), errs = [];
   PK.notice = PK.notice || {};
   for (var i = 0; i < groups.length; i++) {
-    var g = groups[i]; if (!g.cust.email || (PK.notice[g.cust.id] && PK.notice[g.cust.id].ok)) continue;
+    var g = groups[i]; if (!g.email || (PK.notice[g.key] && PK.notice[g.key].ok)) continue;
     var res = await sendPackageNotice(g.items.map(function (k) { return k.id; }));
-    PK.notice[g.cust.id] = res; if (!res.ok) errs.push(custName(g.cust) + ': ' + res.error);
+    PK.notice[g.key] = res; if (!res.ok) errs.push((g.forName ? g.forName.name : custName(g.cust)) + ': ' + res.error);
   }
   if (errs.length) { PK.notice._errors = errs.join(' · '); drawReceive(); return toast('Some pickup emails were not sent', true); }
-  var sentN = groups.filter(function (g) { return g.cust.email; }).length;
+  var sentN = groups.filter(function (g) { return g.email; }).length;
   toast(sentN ? 'Pickup email sent to ' + sentN + (sentN === 1 ? ' customer' : ' customers') : 'Packages saved');
   PK.session = []; PK.notice = null; PK.recv = null;
   await loadPackages(); drawPackages();
@@ -2880,10 +2917,11 @@ Object.assign(ACT, {
   rcPick: function (el) {
     var R = PK.recv, r = R.results[Number(el.dataset.i)]; if (!r) return;
     if (r.source === 'shipdesk') { R.newCust = true; R.prefill = { rcFirst: r.first_name, rcLast: r.last_name, rcPhone: r.phone, rcEmail: r.email }; return drawReceive(); }
-    R.cust = { id: Number(r.id), first_name: r.first_name, last_name: r.last_name, business_name: r.business_name, email: r.email, phone: r.phone, box: r.box };
-    R.label = null; drawReceive();
+    R.cust = { id: Number(r.id), first_name: r.first_name, last_name: r.last_name, business_name: r.business_name, email: r.email, phone: r.phone, box: r.box, names: r.names || [] };
+    R.nameId = r.pre_name_id || null; R.label = null; drawReceive();
   },
-  rcChange: function () { var R = PK.recv; R.cust = null; R.q = ''; R.results = []; drawReceive(); },
+  rcFor: function (el) { PK.recv.nameId = el.dataset.v ? Number(el.dataset.v) : null; drawReceive(); },
+  rcChange: function () { var R = PK.recv; R.cust = null; R.nameId = null; R.q = ''; R.results = []; drawReceive(); },
   rcNew: function () { var R = PK.recv, q = (R.q || '').trim(), parts = q.split(/\s+/); R.newCust = true; R.prefill = /@/.test(q) ? { rcEmail: q } : /\d{3}/.test(q) ? { rcPhone: q } : { rcFirst: parts.shift() || '', rcLast: parts.join(' ') }; drawReceive(); if ($('rcFirst')) $('rcFirst').focus(); },
   rcNewCancel: function () { PK.recv.newCust = false; drawReceive(); },
   rcNewOk: async function () {
@@ -2912,10 +2950,11 @@ Object.assign(ACT, {
   rlOk: releaseOk,
   pkSig: function (el) { return showSignature(Number(el.dataset.id)); },
   pkNotify: async function () {
-    var ids = pkHeld().filter(function (k) { return k.customer_id === PK.sel; }).map(function (k) { return k.id; });
-    var r = await sendPackageNotice(ids);
-    if (!r.ok) return toast('Email not sent: ' + r.error, true);
-    toast('Pickup email sent to ' + r.to); await loadPackages(); drawPkMain(); drawPkPanel();
+    var by = {}, sentTo = [], errs = [];
+    pkHeld().filter(function (k) { return k.customer_id === PK.sel; }).forEach(function (k) { (by[k.name_id || 0] = by[k.name_id || 0] || []).push(k.id); });
+    for (var key in by) { var r = await sendPackageNotice(by[key]); if (r.ok) sentTo.push(r.to); else errs.push(r.error); }
+    if (errs.length) toast('Email not sent: ' + errs.join(' · '), true); else toast('Pickup email sent to ' + sentTo.join(', '));
+    await loadPackages(); drawPkMain(); drawPkPanel();
   },
   pkMove: function (el) { PK.move = Number(el.dataset.id); PK.ret = null; drawPkPanel(); },
   pkMoveCancel: function () { PK.move = null; drawPkPanel(); },

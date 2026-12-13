@@ -276,11 +276,13 @@ type Fee = { free_days: number; daily_fee: number; per_package: number };
 export type Notice = {
   store_id: string; store_name: string; from_email: string | null; from_name: string | null; reply_to: string | null; address: string | null; location: string | null; timezone: string;
   customer: { first_name: string | null; last_name: string | null; business_name: string | null; email: string | null };
+  for_name?: { id: number; name: string; kind: string; email: string | null } | null;
   packages: { id: number; carrier: string; pkg_type: string; tracking: string | null; received_at: string; plan: string; fee: Fee }[];
 };
 
 export function buildPackageEmail(d: Notice) {
-  const n = d.packages.length, first = (d.customer.first_name || d.customer.business_name || '').trim();
+  const n = d.packages.length, fn = d.for_name;
+  const first = (fn ? (fn.kind === 'person' ? fn.name.split(/\s+/)[0] : fn.name) : (d.customer.first_name || d.customer.business_name || '')).trim();
   const day = (iso: string) => { try { return new Date(iso).toLocaleString('en-US', { timeZone: d.timezone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch { return iso; } };
   const tail = (t: string | null) => t ? (t.length > 8 ? '…' + t.slice(-6) : t) : '';
   const items = d.packages.map((k) => `<tr><td style="padding:8px 0;border-top:1px solid #eee"><b>${esc(k.carrier)}</b> · ${esc(PKG_TYPES[k.pkg_type] || 'Package')}` +
@@ -466,7 +468,8 @@ export async function handle(req: Request, env: { url: string; key: string; rese
       return json(400, { error: m });
     }
     const d = await res.json() as Notice;
-    const to = String(body.to || d.customer.email || '').trim().toLowerCase();
+    // packages for one of the extra names on a box go to that name's email; otherwise (or without one) to the box holder
+    const to = String(body.to || (d.for_name && d.for_name.email) || d.customer.email || '').trim().toLowerCase();
     if (!EMAIL_RE.test(to)) return json(400, { error: 'This customer has no email on file' });
     if (!d.from_email || !EMAIL_RE.test(d.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
     const ex = await getExtras(d.store_id);
