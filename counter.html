@@ -116,6 +116,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .setrow .lbl div{font-size:12px;color:var(--dim);margin-top:2px}
 .setrow .fld{width:180px}
 .setrow .fld.wide{width:300px}
+.setrow .fld.xwide{flex:1 1 420px;width:auto;max-width:640px}
 .colhd{display:flex;flex-wrap:wrap;gap:16px;margin-top:8px;font-size:12px;font-weight:600;color:var(--dim)}
 .colhd span:first-child{flex:1 1 240px}
 .colhd span{width:180px}
@@ -254,7 +255,11 @@ var SECTIONS = [
     { title: 'Fees', cols: ['Amount'], rows: [
       { label: 'Setup fee', help: 'Charged once when a box is opened. No key or service deposits.', inputs: [money('mb_setup_fee')] },
       { label: 'Forwarding fee per shipment', help: 'Added on top of the Stamps.com postage.', inputs: [money('mb_forward_fee')] },
-      { label: 'Late fee', help: 'Added to the mailbox bill if unpaid by the due date.', inputs: [money('mb_late_fee')] }] }] },
+      { label: 'Late fee', help: 'Added to the mailbox bill if unpaid by the due date.', inputs: [money('mb_late_fee')] }] },
+    { title: 'Notices', note: 'The message on emailed and printed notices. The box number, plan, due date and renewal amount are added automatically.', cols: ['Message'], rows: [
+      { label: 'Renewal notice', inputs: [{ k: 'mb_notice_renewal_text', type: 'text' }] },
+      { label: 'Past due notice', inputs: [{ k: 'mb_notice_past_due_text', type: 'text' }] },
+      { label: 'Cancellation notice', inputs: [{ k: 'mb_notice_cancelled_text', type: 'text' }] }] }] },
   { id: 'pkg', label: 'Packages', groups: [
     { title: 'Storage fees by package type', note: 'Free days, then a fee for each extra day. Fees keep building up. Only managers and owners can waive them.', cols: ['Free days', 'Fee per extra day'],
       rows: PKG_TYPES.map(function (t) { return { label: t[1], inputs: [cnt('pkg_' + t[0] + '_free_days', 'days'), money('pkg_' + t[0] + '_daily_fee')] }; }) },
@@ -280,6 +285,7 @@ var SECTIONS = [
     { title: 'Emailed receipts', note: 'Receipts are emailed through Resend from this store\u2019s own address. The address must be on a domain verified in Resend (expressparcelgroup.com).', cols: ['Value'], rows: [
       { label: 'Send from', help: 'For example store003@expressparcelgroup.com', inputs: [{ k: 'receipt_from_email', type: 'text' }] },
       { label: 'Sender name', help: 'What customers see as the sender. For example DHL Express - Denver, CO', inputs: [{ k: 'receipt_from_name', type: 'text' }] },
+      { label: 'Store phone (optional)', help: 'Shown on mailbox notices.', inputs: [{ k: 'store_phone', type: 'text' }] },
       { label: 'Replies go to (optional)', help: 'Leave empty to send replies to the address above.', inputs: [{ k: 'receipt_reply_to', type: 'text' }] }] },
     { title: 'Perks', note: 'A QR code for this link prints at the bottom of paper receipts. Emails show the QR code and a Join Perks button. Leave the link empty to leave Perks off.', cols: ['Value'], rows: [
       { label: 'Perks sign-up link', help: 'For example https://perks.expressparcelgroup.com/?store=Store003', inputs: [{ k: 'receipt_perks_url', type: 'text' }] },
@@ -821,7 +827,7 @@ function renderSettings() {
         return '<div class="setrow"><div class="lbl"><b>' + esc(r.label) + '</b>' + (r.help ? '<div>' + esc(r.help) + '</div>' : '') + '</div>' +
           r.inputs.map(function (f) {
             var v = setVal(f.k), cls = 'fld' + ((f.k in S.setEdits && S.setEdits[f.k] !== (S.settings[f.k] == null ? '' : String(S.settings[f.k]))) ? ' edited' : '') + (v === '' ? ' empty' : '') + (setBad(f.k) ? ' bad' : '');
-            return '<label class="' + cls + (f.type === 'text' && /^(receipt_|brand_)/.test(f.k) ? ' wide' : '') + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
+            return '<label class="' + cls + (f.type === 'text' && /^mb_notice_/.test(f.k) ? ' wide xwide' : f.type === 'text' && /^(receipt_|brand_|store_phone)/.test(f.k) ? ' wide' : '') + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
               '<input data-set="' + f.k + '" aria-label="' + esc(f.label) + '" value="' + esc(v) + '" placeholder="Not set"' + (f.type === 'text' ? '' : ' inputmode="decimal"') + (edit ? '' : ' disabled') + '>' +
               (f.suf ? '<span class="suf">' + esc(f.suf) + '</span>' : '') + '</label>';
           }).join('') + '</div>';
@@ -1997,12 +2003,15 @@ function drawMbMain() {
   var el = $('mbMain'); if (!el) return;
   if (MB.view === 'list') {
     var rows = MB.boxes.filter(function (b) { return b.status === 'renew' || b.status === 'late'; }).sort(function (a, b) { return a.paid_through < b.paid_through ? -1 : 1; });
-    el.innerHTML = rows.length ? '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:8%">Box</th><th scope="col" style="width:24%">Holder</th><th scope="col" style="width:16%">Phone</th><th scope="col" style="width:20%">Email</th><th scope="col" style="width:16%">Paid through</th><th scope="col" style="width:16%">Plan</th></tr></thead><tbody>' +
+    var withEmail = rows.filter(function (b) { return b.email; }).length;
+    el.innerHTML = rows.length ? '<div class="row" style="gap:8px;margin-bottom:10px"><button class="btn" data-act="mbNoticeAll" data-c="email"' + (withEmail ? '' : ' disabled') + '>Email notices to all ' + withEmail + ' with email</button><button class="btn" data-act="mbNoticeAll" data-c="print">Print all ' + rows.length + ' notices</button></div>' +
+      '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:7%">Box</th><th scope="col" style="width:19%">Holder</th><th scope="col" style="width:13%">Phone</th><th scope="col" style="width:17%">Email</th><th scope="col" style="width:13%">Paid through</th><th scope="col" style="width:12%">Plan</th><th scope="col" style="width:19%">Notice</th></tr></thead><tbody>' +
       rows.map(function (b) {
         return '<tr><th scope="row"><button class="linkbtn" data-act="mbPick" data-id="' + b.id + '"><span class="pname">' + b.number + '</span></button></th><td>' + esc(holderName(b)) + '</td><td>' + esc(b.phone || '') + '</td><td>' + esc(b.email || '') + '</td>' +
           '<td style="color:' + (b.status === 'late' ? 'var(--pink)' : 'var(--y)') + ';font-weight:700">' + esc(fmtD(b.paid_through)) + '<div class="psub">' + (b.days_left < 0 ? Math.abs(b.days_left) + ' days past due' : b.days_left === 0 ? 'Due today' : 'in ' + b.days_left + ' days') + '</div></td>' +
-          '<td>' + esc(levelName(b.service_level)) + '<div class="psub">' + esc(termName(b.term, 12 + setN('mb_free_months', 2))) + '</div></td></tr>';
-      }).join('') + '</tbody></table></div><div class="sub">Reminder emails and texts go out automatically once email sending is set up. For now, call or email these customers.</div>'
+          '<td>' + esc(levelName(b.service_level)) + '<div class="psub">' + esc(termName(b.term, 12 + setN('mb_free_months', 2))) + '</div></td>' +
+          '<td><div class="psub" style="margin:0 0 4px">' + esc(lastNoticeText(b.last_notice)) + '</div><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn sm" data-act="mbNotice" data-r="' + b.rental_id + '" data-n="' + mbNoticeFor(b) + '" data-c="email"' + (b.email ? '' : ' disabled title="No email on file"') + '>Email</button><button class="btn sm" data-act="mbNotice" data-r="' + b.rental_id + '" data-n="' + mbNoticeFor(b) + '" data-c="print">Print</button></div></td></tr>';
+      }).join('') + '</tbody></table></div><div class="sub">Renewing boxes get a renewal notice and past-due boxes get a past-due notice. The wording is set in Settings > Mailboxes.</div>'
       : '<div class="empty">No boxes renewing in the next 30 days or past due.</div>';
     return;
   }
@@ -2014,8 +2023,69 @@ function drawMbMain() {
   }).join('') + '</div>' : '<div class="empty">No boxes match.</div>';
 }
 
-async function selectBox(id) { MB.sel = id; MB.mode = null; MB.hist = []; drawMbMain(); drawMbPanel(); try { MB.hist = await run(sb.rpc('pos_mailbox_history', { p_mailbox: id })) || []; drawMbPanel(); } catch (e) { fail(e); } }
+async function selectBox(id) { MB.sel = id; MB.mode = null; MB.hist = []; MB.pickups = []; if (!MB.closed || MB.closed.box !== id) MB.closed = null; drawMbMain(); drawMbPanel(); var bx = boxById(id); if (bx && bx.customer_id) listPickups(bx.customer_id).then(function (l) { if (MB.sel === id) { MB.pickups = l; drawMbPanel(); } }).catch(function () {}); try { MB.hist = await run(sb.rpc('pos_mailbox_history', { p_mailbox: id })) || []; drawMbPanel(); } catch (e) { fail(e); } }
 
+function mbNamesCard(b) {
+  var names = b.names || [];
+  return '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>On this box</b>' +
+    '<div class="kv"><span>' + esc(holderName(b)) + ' <span class="sub">box holder</span></span><span></span></div>' +
+    names.map(function (n) { return '<div class="kv"><span>' + esc(n.name) + ' <span class="sub">' + (n.kind === 'business' ? 'business' : 'person') + '</span></span><button class="icon x" data-act="mbNameDel" data-id="' + n.id + '" aria-label="Remove ' + esc(n.name) + '">×</button></div>'; }).join('') +
+    '<div class="row" style="gap:6px;flex-wrap:nowrap"><select class="sel" id="mbKind" aria-label="Person or business" style="height:40px"><option value="person">Person</option><option value="business">Business</option></select>' +
+    '<span class="fld" style="flex:1;height:40px"><input id="mbNameNew" placeholder="Name to add" aria-label="Name to add"></span><button class="btn sm" data-act="mbNameAdd">Add</button></div>' +
+    '<div class="sub">Billed add-ons now: ' + (b.addon_names || 0) + ' name' + (b.addon_names === 1 ? '' : 's') + ', ' + (b.addon_businesses || 0) + ' business' + (b.addon_businesses === 1 ? '' : 'es') + '. Names added here are billed from the next renewal.</div></div>' +
+    '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>Authorized to pick up packages</b>' + pickupListHtml(MB.pickups || [], 'mbPu') + '</div>';
+}
+function mbNoticeFor(b) { return b.status === 'late' ? 'past_due' : 'renewal'; }
+var NOTICE_NAME = { renewal: 'Renewal notice', past_due: 'Past due notice', cancelled: 'Cancellation notice' };
+function lastNoticeText(n) {
+  if (!n) return 'No notice sent yet.';
+  return 'Last: ' + NOTICE_NAME[n.notice].toLowerCase() + ' ' + (n.channel === 'email' ? (n.ok ? 'emailed' : 'email failed') : 'printed') + ' ' + new Date(n.at).toLocaleDateString([], { month: 'short', day: 'numeric' }) + (n.channel === 'email' && n.to ? ' to ' + n.to : '');
+}
+function mbNoticeCard(b) {
+  var k = mbNoticeFor(b);
+  return '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>' + NOTICE_NAME[k] + '</b>' +
+    '<div class="sub">' + esc(lastNoticeText(b.last_notice)) + '</div>' +
+    '<div class="row" style="gap:6px"><button class="btn sm" data-act="mbNotice" data-r="' + b.rental_id + '" data-n="' + k + '" data-c="email"' + (b.email ? '' : ' disabled title="No email on file"') + '>Email</button>' +
+    '<button class="btn sm" data-act="mbNotice" data-r="' + b.rental_id + '" data-n="' + k + '" data-c="print">Print</button></div></div>';
+}
+// send or print notices: list of { rental_id, notice }
+async function mbSendNotices(list, channel) {
+  if (!list.length) return;
+  if (channel === 'print') {
+    var slips = [];
+    for (var i = 0; i < list.length; i++) {
+      var d = await run(sb.rpc('pos_mailbox_notice_data', { p_rental: list[i].rental_id, p_notice: list[i].notice }));
+      slips.push(noticeSlip(d));
+      await run(sb.rpc('pos_mark_mailbox_notice', { p_rental: list[i].rental_id, p_notice: list[i].notice, p_channel: 'print', p_to: null, p_ok: true, p_error: null }));
+    }
+    printHtml(slips.join('<div style="page-break-after:always"></div>'));
+    toast('Printing ' + list.length + (list.length === 1 ? ' notice' : ' notices'));
+  } else {
+    var ok = 0, errs = [];
+    for (var j = 0; j < list.length; j++) {
+      var r; try { r = await sb.functions.invoke('send-receipt', { body: { kind: 'mailbox_notice', rental_id: list[j].rental_id, notice: list[j].notice } }); } catch (e) { r = { error: e }; }
+      var msg = null;
+      if (r.error) { msg = r.error.message || 'Email not sent'; try { if (r.error.context && r.error.context.json) { var jj = await r.error.context.json(); if (jj && jj.error) msg = jj.error; } } catch (x) {} }
+      else if (r.data && r.data.error) msg = r.data.error;
+      if (msg) errs.push('Box ' + (list[j].number || '') + ': ' + msg); else ok++;
+    }
+    if (errs.length) toast((ok ? ok + ' sent. ' : '') + errs.slice(0, 2).join(' · ') + (errs.length > 2 ? ' (+' + (errs.length - 2) + ' more)' : ''), true);
+    else toast(ok === 1 ? 'Notice emailed' : ok + ' notices emailed');
+  }
+  await loadBoard(); drawMbMain(); drawMbPanel();
+}
+function noticeSlip(d) {
+  var title = d.notice === 'renewal' ? 'RENEWAL NOTICE' : d.notice === 'past_due' ? 'PAST DUE NOTICE' : 'MAILBOX CLOSED', q = d.quote || {};
+  var c = d.customer || {}, who = custName(c);
+  var row = function (k, v) { return '<div class="r"><span>' + esc(k) + '</span><span>' + esc(v) + '</span></div>'; };
+  var h = storeHeader() + '<hr><div class="c b">' + title + '</div><hr>' + row('Mailbox', String(d.box)) + '<div>' + esc(who) + '</div>' +
+    (d.names && d.names.length ? '<div>' + esc(d.names.map(function (n) { return n.name; }).join(', ')) + '</div>' : '');
+  if (d.notice !== 'cancelled') {
+    h += row('Plan', levelName(d.service_level) + ' · ' + (d.term === 'm2m' ? 'Monthly' : d.term + ' mo')) + row(d.notice === 'past_due' ? 'Was due' : 'Renews', fmtD(nextDayISO(String(d.paid_through).slice(0, 10))));
+    if (q.amount != null) { h += row('Renewal (' + q.months + ' mo)', $c(Math.round(q.amount * 100))); if (Number(q.late_fee) > 0) h += row('Late fee', $c(Math.round(q.late_fee * 100))) + '<div class="r b"><span>TOTAL DUE</span><span>' + $c(Math.round(q.total * 100)) + '</span></div>'; }
+  } else h += row('Closed', fmtD(d.closed_on));
+  return h + '<hr><div>' + esc(d.text) + '</div>' + (d.phone ? '<div class="c" style="margin-top:6px">' + esc(d.phone) + '</div>' : '') + '<div class="c" style="margin-top:6px">' + esc(new Date().toLocaleDateString()) + '</div>';
+}
 function drawMbPanel() {
   var el = $('mbPanel'); if (!el) return;
   if (MB.mode === 'add') {
@@ -2041,8 +2111,14 @@ function drawMbPanel() {
       (b.status === 'late' ? '<div class="danger" style="padding:10px 12px"><b>Past due since ' + esc(fmtD(nextDayISO(b.paid_through))) + '</b>' + (setC('mb_late_fee') ? '<div class="sub">The ' + $c(setC('mb_late_fee')) + ' late fee is added when it’s renewed.</div>' : '') + '</div>' : '') +
       '<button class="btn y" style="height:50px;font-size:16px" data-act="mbRenew">Renew box ' + b.number + '</button>' +
       '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbForward">Forward mail</button><button class="btn" style="flex:1" data-act="mbAskClose">Close box</button></div>';
+    h += mbNamesCard(b) + mbNoticeCard(b);
     if (MB.mode === 'close') h += '<div class="danger"><b>Close box ' + b.number + ' for ' + esc(holderName(b)) + '?</b><div class="sub">The box goes back to Open. Paid through ' + esc(fmtD(b.paid_through)) + '. Refunds, if any, are done on the Counter as a return.</div>' +
       '<label class="lb"><span>Reason (optional)</span><span class="fld"><input id="mbCloseWhy" placeholder="For example: moved"></span></label><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbCancelMode">Keep it</button><button class="btn redf" style="flex:1" data-act="mbCloseOk">Close box</button></div></div>';
+  } else if (MB.closed && MB.closed.box === b.id) {
+    h += '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>Box ' + b.number + ' closed for ' + esc(MB.closed.holder) + '</b><div class="sub">Send a cancellation notice.</div>' +
+      '<div class="row" style="gap:6px"><button class="btn sm" data-act="mbNotice" data-r="' + MB.closed.rental_id + '" data-n="cancelled" data-c="email"' + (MB.closed.email ? '' : ' disabled title="No email on file"') + '>Email</button>' +
+      '<button class="btn sm" data-act="mbNotice" data-r="' + MB.closed.rental_id + '" data-n="cancelled" data-c="print">Print</button></div></div>' +
+      '<button class="btn y" style="height:50px;font-size:16px" data-act="mbOpen">Open box ' + b.number + '</button>';
   } else if (b.status === 'out') {
     h += '<div class="sub">This box is out of service.' + (canEditStore() ? ' Edit the box to put it back in service.' : '') + '</div>';
   } else {
@@ -2075,7 +2151,8 @@ function planModal(mode) {
   if (boxOnTicket(b.id)) return toast('Box ' + b.number + ' is already on the ticket', true);
   if (!isOpen && T.customer.id && T.customer.id !== b.customer_id) return toast('The ticket has a different customer. Finish or hold it first.', true);
   var M = S.modal && S.modal.type === 'plan' && S.modal.box === b.id ? S.modal : { type: 'plan', mode: mode, box: b.id,
-    level: isOpen ? 'personal' : b.service_level, term: isOpen ? '6' : b.term, names: isOpen ? 0 : (b.addon_names || 0), biz: isOpen ? 0 : (b.addon_businesses || 0), waive: false, waiveWhy: '' };
+    level: isOpen ? 'personal' : b.service_level, term: isOpen ? '6' : b.term, names: isOpen ? 0 : (b.addon_names || 0), biz: isOpen ? 0 : (b.addon_businesses || 0), waive: false, waiveWhy: '',
+    people: [], businesses: [], pickups: [], manual: !isOpen, nameKind: 'person' };
   S.modal = M;
   var pc = planCalc(M.level, M.term, M.names, M.biz, isOpen);
   var setup = isOpen ? (setC('mb_setup_fee') || 0) : 0;
@@ -2092,6 +2169,8 @@ function planModal(mode) {
     '<div class="sub">Service level</div>' + seg('planLevel', LEVELS.map(function (l) { var r = setC('mb_' + l[0] + '_rate'); return [l[0], l[1] + (r !== null ? ' ' + $c(r) : '')]; }), M.level) +
     '<div class="sub">Term</div>' + seg('planTerm', [['6', '6 months'], ['12', '12 months +' + free + ' free'], ['m2m', 'Month to month']], M.term) +
     (M.term === 'm2m' ? '<div class="sub">' + (isOpen ? setN('mb_m2m_min_months', 3) + ' month minimum paid up front, then monthly.' : 'Renews one month.') + '</div>' : '') +
+    (isOpen ? planNamesHtml(M) : (b.names && b.names.length ? '<div class="sub">On this box: ' + esc(b.names.map(function (n) { return n.name; }).join(', ')) + '</div>' : '')) +
+    '<div class="sub" style="margin-top:4px">Billed add-ons' + (isOpen ? ' (they follow the names above; change them if, for example, the first business is included)' : '') + '</div>' +
     '<div class="row" style="gap:8px;justify-content:space-between"><span>Additional mail names</span><div class="qty"><button data-act="planAdd" data-k="names" data-d="-1" aria-label="One less name">−</button><span>' + M.names + '</span><button data-act="planAdd" data-k="names" data-d="1" aria-label="One more name">+</button></div></div>' +
     '<div class="row" style="gap:8px;justify-content:space-between"><span>Additional business</span><div class="qty"><button data-act="planAdd" data-k="biz" data-d="-1" aria-label="One less business">−</button><span>' + M.biz + '</span><button data-act="planAdd" data-k="biz" data-d="1" aria-label="One more business">+</button></div></div>' +
     (pc.ok ? '<div>' +
@@ -2107,6 +2186,24 @@ function planModal(mode) {
   if ($('waiveWhy')) $('waiveWhy').addEventListener('input', function (e) { M.waiveWhy = e.target.value; });
 }
 
+// people, businesses and authorized pickup entered while opening a box (saved when the ticket is paid)
+function planNamesHtml(M) {
+  var item = function (txt, act, i, sub) { return '<div class="kv"><span>' + esc(txt) + (sub ? ' <span class="sub">' + esc(sub) + '</span>' : '') + '</span><button class="icon x" data-act="' + act + '" data-i="' + i + '" aria-label="Remove ' + esc(txt) + '">×</button></div>'; };
+  var holder = T.customer && T.customer.id ? custName(T.customer) : 'The box holder';
+  return '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>On this box</b>' +
+    '<div class="kv"><span>' + esc(holder) + ' <span class="sub">box holder</span></span><span></span></div>' +
+    M.people.map(function (n, i) { return item(n, 'planNameDel', 'p' + i, 'person'); }).join('') +
+    M.businesses.map(function (n, i) { return item(n, 'planNameDel', 'b' + i, 'business'); }).join('') +
+    '<div class="row" style="gap:6px;flex-wrap:nowrap"><select class="sel" id="planKind" aria-label="Person or business" style="height:40px">' +
+    '<option value="person"' + (M.nameKind === 'person' ? ' selected' : '') + '>Person</option><option value="business"' + (M.nameKind === 'business' ? ' selected' : '') + '>Business</option></select>' +
+    '<span class="fld" style="flex:1;height:40px"><input id="planName" placeholder="Name to add" aria-label="Name to add"></span><button class="btn sm" data-act="planNameAdd">Add</button></div></div>' +
+    '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>Authorized to pick up packages</b>' +
+    (M.pickups.length ? M.pickups.map(function (p, i) { return item(p.name, 'planPuDel', i, p.phone || ''); }).join('') : '<div class="sub">Only the people on the box, unless you add someone.</div>') +
+    '<div class="row" style="gap:6px;flex-wrap:nowrap"><span class="fld" style="flex:2;height:40px"><input id="planPuName" placeholder="Name" aria-label="Authorized person name"></span>' +
+    '<span class="fld" style="flex:1;height:40px"><input id="planPuPhone" type="tel" placeholder="Phone (optional)" aria-label="Authorized person phone"></span><button class="btn sm" data-act="planPuAdd">Add</button></div></div>';
+}
+// Names on the box bill as add-ons only when the store has an add-on price set.
+function planSync(M) { if (!M.manual) { M.names = setC('mb_addon_name') === null ? 0 : M.people.length; M.biz = setC('mb_addon_business') === null ? 0 : M.businesses.length; } }
 function planOk() {
   var M = S.modal, b = boxById(M.box), isOpen = M.mode === 'open';
   if (isOpen && !T.customer.id) return toast('Pick the box holder first', true);
@@ -2116,7 +2213,8 @@ function planOk() {
   var add = function () {
     if (!isOpen && !T.customer.id) setTicketCustomer({ id: b.customer_id, first_name: b.first_name, last_name: b.last_name, business_name: b.business_name, email: b.email, phone: b.phone });
     var g = 'mb' + (++_lineKey), md = mbDept();
-    var action = { type: M.mode, mailbox_id: b.id, rental_id: b.rental_id || null, service_level: M.level, term: M.term, addon_names: M.names, addon_businesses: M.biz,
+    var action = { names: M.people.map(function (n) { return { kind: 'person', name: n }; }).concat(M.businesses.map(function (n) { return { kind: 'business', name: n }; })), pickups: M.pickups.slice(),
+      type: M.mode, mailbox_id: b.id, rental_id: b.rental_id || null, service_level: M.level, term: M.term, addon_names: M.names, addon_businesses: M.biz,
       months_covered: pc.covered, monthly_rate: pc.monthly / 100, amount: pc.amount / 100, late_fee: M.waive ? 0 : late / 100,
       late_fee_waived: !!(late && M.waive), waived_amount: late && M.waive ? late / 100 : 0, waive_reason: late && M.waive ? M.waiveWhy.trim() : null };
     T.mode = 'sale';
@@ -2181,15 +2279,41 @@ Object.assign(ACT, {
   mbCloseOk: async function () {
     var b = boxById(MB.sel);
     await run(sb.rpc('pos_close_mailbox', { p_rental: b.rental_id, p_reason: $('mbCloseWhy').value }));
-    toast('Box ' + b.number + ' closed'); MB.mode = null; await loadBoard(); drawMailboxes(); return selectBox(b.id);
+    toast('Box ' + b.number + ' closed'); MB.mode = null; MB.closed = { box: b.id, rental_id: b.rental_id, number: b.number, holder: holderName(b), email: b.email };
+    await loadBoard(); drawMailboxes(); return selectBox(b.id);
   },
-  mbOpen: function () { S.modal = null; planModal('open'); },
+  mbOpen: function () { S.modal = null; MB.closed = null; planModal('open'); },
+  mbNotice: function (el) { var b = MB.boxes.find(function (x) { return x.rental_id === Number(el.dataset.r); }); return mbSendNotices([{ rental_id: Number(el.dataset.r), notice: el.dataset.n, number: b ? b.number : (MB.closed && MB.closed.number) }], el.dataset.c); },
+  mbNoticeAll: function (el) {
+    var rows = MB.boxes.filter(function (b) { return (b.status === 'renew' || b.status === 'late') && (el.dataset.c !== 'email' || b.email); });
+    if (!rows.length) return;
+    if (!confirm((el.dataset.c === 'email' ? 'Email ' : 'Print ') + rows.length + ' notices?')) return;
+    return mbSendNotices(rows.map(function (b) { return { rental_id: b.rental_id, notice: mbNoticeFor(b), number: b.number }; }), el.dataset.c);
+  },
+  mbNameAdd: async function () {
+    var b = boxById(MB.sel), name = ($('mbNameNew').value || '').trim(); if (!name) return toast('Enter a name', true);
+    await run(sb.from('pos_mailbox_names').insert({ store_id: S.store, rental_id: b.rental_id, kind: $('mbKind').value, name: name }));
+    toast(name + ' added to box ' + b.number); await loadBoard(); drawMbPanel();
+  },
+  mbNameDel: async function (el) { await run(sb.from('pos_mailbox_names').update({ deleted_at: new Date().toISOString() }).eq('id', Number(el.dataset.id))); toast('Removed from the box'); await loadBoard(); drawMbPanel(); },
+  mbPuAdd: async function () { var b = boxById(MB.sel); await addPickup(b.customer_id, 'mbPu'); MB.pickups = await listPickups(b.customer_id); drawMbPanel(); },
+  mbPuDel: async function (el) { var b = boxById(MB.sel); await delPickup(Number(el.dataset.id)); MB.pickups = await listPickups(b.customer_id); drawMbPanel(); },
+  planNameAdd: function () {
+    var M = S.modal, name = ($('planName').value || '').trim(); M.nameKind = $('planKind').value; if (!name) return toast('Enter a name', true);
+    (M.nameKind === 'business' ? M.businesses : M.people).push(name); planSync(M); planModal(M.mode); if ($('planName')) $('planName').focus();
+  },
+  planNameDel: function (el) { var M = S.modal, k = el.dataset.i.charAt(0), i = Number(el.dataset.i.slice(1)); (k === 'b' ? M.businesses : M.people).splice(i, 1); planSync(M); planModal(M.mode); },
+  planPuAdd: function () {
+    var M = S.modal, name = ($('planPuName').value || '').trim(); if (!name) return toast('Enter the person’s name', true);
+    M.pickups.push({ name: name, phone: ($('planPuPhone').value || '').trim() }); planModal(M.mode); if ($('planPuName')) $('planPuName').focus();
+  },
+  planPuDel: function (el) { S.modal.pickups.splice(Number(el.dataset.i), 1); planModal(S.modal.mode); },
   mbRenew: function () { S.modal = null; planModal('renew'); },
   mbForward: forwardModal,
   fwdOk: fwdOk,
   planLevel: function (el) { S.modal.level = el.dataset.v; planModal(S.modal.mode); },
   planTerm: function (el) { S.modal.term = el.dataset.v; planModal(S.modal.mode); },
-  planAdd: function (el) { var k = el.dataset.k; S.modal[k] = Math.max(0, S.modal[k] + Number(el.dataset.d)); planModal(S.modal.mode); },
+  planAdd: function (el) { var k = el.dataset.k; S.modal.manual = true; S.modal[k] = Math.max(0, S.modal[k] + Number(el.dataset.d)); planModal(S.modal.mode); },
   planWaive: function () { if ($('waiveWhy')) S.modal.waiveWhy = $('waiveWhy').value; S.modal.waive = !S.modal.waive; planModal(S.modal.mode); },
   planCust: function () { var keep = S.modal; S.afterCustomer = function () { S.modal = keep; planModal(keep.mode); }; customerModal(); },
   planOk: planOk
@@ -2750,6 +2874,14 @@ async function addPickup(cid, pre) {
   toast(name + ' can now pick up');
 }
 async function delPickup(id) { await run(sb.from('pos_customer_pickups').update({ deleted_at: new Date().toISOString() }).eq('id', id)); toast('Removed from the pickup list'); }
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Enter') return;
+  var id = e.target.id;
+  if (id === 'planName') { e.preventDefault(); ACT.planNameAdd(); }
+  else if (id === 'planPuName' || id === 'planPuPhone') { e.preventDefault(); ACT.planPuAdd(); }
+  else if (id === 'mbNameNew') { e.preventDefault(); ACT.mbNameAdd().catch(fail); }
+  else if (id === 'mbPuName' || id === 'mbPuPhone') { e.preventDefault(); ACT.mbPuAdd().catch(fail); }
+});
 document.addEventListener('change', function (e) {
   var t = e.target; if (!t || !t.dataset || !t.dataset.pkpick) return;
   var cid = Number(t.dataset.cust); pkSetPick(cid, Number(t.dataset.pkpick), t.checked);

@@ -309,13 +309,59 @@ ${where ? `<div style="color:#666;font-size:13px;margin-top:14px">${esc(where)}<
   return { html, text, subject };
 }
 
+// ---------- mailbox notices: renewal, past due, cancelled ----------
+export type MbNotice = {
+  store_id: string; notice: 'renewal' | 'past_due' | 'cancelled'; rental_id: number; store_name: string; from_email: string | null; from_name: string | null; reply_to: string | null;
+  address: string | null; location: string | null; phone: string | null; box: number; service_level: string; term: string; paid_through: string; closed_on: string | null;
+  days_left: number; customer: { first_name: string | null; last_name: string | null; business_name: string | null; email: string | null };
+  names: { kind: string; name: string }[]; quote: { amount: number | null; late_fee: number; total: number | null; months: number }; text: string;
+};
+const LEVEL: Record<string, string> = { personal: 'Personal', business: 'Business', corporate: 'Corporate' };
+const TERM: Record<string, string> = { '6': '6 months', '12': '12 months', m2m: 'Month to month' };
+function longDate(iso: string | null) { if (!iso) return ''; const [y, m, d] = iso.slice(0, 10).split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' }); }
+function nextDay(iso: string) { const [y, m, d] = iso.slice(0, 10).split('-').map(Number); const t = new Date(Date.UTC(y, m - 1, d + 1)); return t.toISOString().slice(0, 10); }
+export function buildMailboxNotice(d: MbNotice) {
+  const first = (d.customer.first_name || d.customer.business_name || '').trim();
+  const title = d.notice === 'renewal' ? `Mailbox ${d.box} renewal reminder` : d.notice === 'past_due' ? `Mailbox ${d.box} is past due` : `Mailbox ${d.box} has been closed`;
+  const rows: [string, string][] = [['Mailbox', String(d.box)]];
+  if (d.notice !== 'cancelled') {
+    rows.push(['Plan', `${LEVEL[d.service_level] || d.service_level} · ${TERM[d.term] || d.term}`]);
+    rows.push([d.notice === 'past_due' ? 'Was due' : 'Renews on', longDate(nextDay(d.paid_through))]);
+    if (d.quote && d.quote.amount != null) {
+      rows.push([`Renewal (${d.quote.months} month${d.quote.months === 1 ? '' : 's'})`, money(d.quote.amount)]);
+      if (Number(d.quote.late_fee) > 0) rows.push(['Late fee', money(d.quote.late_fee)]);
+      if (Number(d.quote.late_fee) > 0) rows.push(['Total due', money(Number(d.quote.total))]);
+    }
+  } else {
+    rows.push(['Closed on', longDate(d.closed_on)]);
+  }
+  const names = (d.names || []).map((n) => n.name);
+  const where = [d.address, d.location].filter(Boolean).join(', ');
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fff;border-radius:10px;overflow:hidden">
+<tr><td style="background:#ffcc00;padding:18px 24px;font-size:18px;font-weight:700;color:#d40511">${esc(d.store_name)}</td></tr>
+<tr><td style="padding:20px 24px">
+<div style="font-size:17px;font-weight:700">${esc(title)}</div>
+${first ? '<div style="font-size:15px;margin-top:8px">Hi ' + esc(first) + ',</div>' : ''}<div style="font-size:15px;margin-top:8px">${esc(d.text)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;font-size:14px">${rows.map(([k, v], i) =>
+    `<tr><td style="padding:7px 0;border-top:1px solid #eee;color:#555">${esc(k)}</td><td style="padding:7px 0;border-top:1px solid #eee;text-align:right;${i === rows.length - 1 && d.notice === 'past_due' ? 'font-weight:700' : ''}">${esc(v)}</td></tr>`).join('')}</table>
+${names.length ? `<div style="font-size:13px;color:#555;margin-top:12px">Also on this box: ${esc(names.join(', '))}</div>` : ''}
+${where || d.phone ? `<div style="color:#666;font-size:13px;margin-top:16px">${esc([where, d.phone].filter(Boolean).join(' · '))}</div>` : ''}
+<div style="color:#666;font-size:12px;margin-top:20px">Questions? Just reply to this email.</div>
+</td></tr></table></td></tr></table></body></html>`;
+  const text = [d.store_name, '', title, '', ...(first ? ['Hi ' + first + ','] : []), d.text, '', ...rows.map(([k, v]) => `${k}: ${v}`),
+    ...(names.length ? ['', 'Also on this box: ' + names.join(', ')] : []), ...(where || d.phone ? ['', [where, d.phone].filter(Boolean).join(' · ')] : [])].join('\n');
+  return { html, text, subject: `${title} · ${d.from_name || d.store_name}` };
+}
+
 export async function handle(req: Request, env: { url: string; key: string; resendKey: string }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
   const auth = req.headers.get('Authorization');
   if (!auth) return json(401, { error: 'Sign in first' });
   if (!env.resendKey) return json(500, { error: 'Email is not set up yet: add the RESEND_API_KEY secret in Supabase.' });
-  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[] };
+  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; rental_id?: number; notice?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
 
   const apikey = req.headers.get('apikey') || env.key;
@@ -355,6 +401,26 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   };
   const branded = (m: { html: string; text: string; subject: string }, ex: { html: string; text: string; brand: Extras | null; hasLogo: boolean }) =>
     ({ ...addExtras(m, ex), html: brandHeader(addExtras(m, ex).html, ex.brand, ex.hasLogo) });
+
+  if (body.kind === 'mailbox_notice') {
+    const b = body as { rental_id?: number; notice?: string; to?: string };
+    if (!b.rental_id || !b.notice) return json(400, { error: 'Missing mailbox or notice' });
+    const res = await rpc('pos_mailbox_notice_data', { p_rental: b.rental_id, p_notice: b.notice });
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({})) as { message?: string; code?: string };
+      const m = e.message || `database error ${res.status}`;
+      if (e.code === 'PGRST202' || /Could not find the function/i.test(m)) return json(500, { error: 'The mailbox notices database update is missing. Run 16_counter_mailbox_names_notices.sql in Supabase.' });
+      return json(400, { error: m });
+    }
+    const d = await res.json() as MbNotice;
+    const to = String(b.to || d.customer.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(to)) return json(400, { error: 'This box holder has no email on file' });
+    if (!d.from_email || !EMAIL_RE.test(d.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
+    const ex = await getExtras(d.store_id);
+    const r = await sendMail(d.from_email, d.from_name || d.store_name, to, d.reply_to, branded(buildMailboxNotice(d), ex), ex.attachments);
+    await rpc('pos_mark_mailbox_notice', { p_rental: d.rental_id, p_notice: d.notice, p_channel: 'email', p_to: to, p_ok: r.ok, p_error: r.ok ? null : r.error });
+    return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
+  }
 
   if (body.kind === 'package') {
     const ids = (body.package_ids || []).map(Number).filter(Boolean);
