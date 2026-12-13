@@ -1533,11 +1533,12 @@ async function completeSale() {
   var change = Math.round(Number(res.change) * 100);
   modal('<h2>Sale complete · ticket ' + esc(res.number) + '</h2>' + (change ? '<div style="font-size:34px;font-weight:700;color:var(--y)">Change ' + $c(change) + '</div>' : '') +
     '<div class="kv"><span>Total</span><b>' + $c(Math.round(Number(res.total) * 100)) + '</b></div>' +
-    (paidFees && PK.afterPay ? '<div class="card" style="display:flex;flex-direction:column;gap:8px;background:var(--field)"><b>Package fees paid</b><div class="sub">Release the packages now: signature, ID check and staff notes.</div><button class="btn y" data-act="goRelease">Release packages now</button></div>' : '') +
+    (paidFees && PK.afterPay ? '<div class="card" style="display:flex;flex-direction:column;gap:8px;background:var(--field)"><b>Package fees paid</b><div class="sub">Going back to release the packages…</div><button class="btn y" data-act="goRelease">Release packages now</button></div>' : '') +
     '<div id="emailStatus"></div>' +
     '<div class="row"><button class="btn" style="flex:1" data-act="reprint">Print receipt</button><button class="btn" style="flex:1" data-act="emailAgain">Email receipt</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="newSale">New sale</button></div>');
   renderTicket();
   if (sale.receipt === 'email' || sale.receipt === 'both') emailReceipt(res.id, sale.customer.email).catch(fail);
+  if (paidFees && PK.afterPay) { S.releaseFromSale = { number: res.number, change: change }; setTimeout(function () { if (S.modal === null && $('modalRoot').innerHTML && PK.afterPay) ACT.goRelease(); }, 900); }
 }
 
 // ---------- emailed receipts (Supabase function send-receipt, sent through Resend from the store's address) ----------
@@ -2797,8 +2798,8 @@ function drawPkPanel() {
     (ow.setup ? '<div class="kv"><span>Hold agreement setup (first time)</span><b>' + $c(ow.setup) + '</b></div>' : '') +
     '<div class="kv" style="font-size:16px"><b>Owed</b><b style="color:' + (ow.total ? 'var(--y)' : 'var(--green)') + '">' + (ow.total ? $c(ow.total) : 'Nothing') + '</b></div>' +
     (!picked.length ? '<div class="sub">Check the packages they are taking.</div>'
-      : ow.total ? '<button class="btn y" style="height:52px;font-size:16px" data-act="pkCharge">Charge ' + $c(ow.total) + ' at the Counter</button><div class="sub">After it’s paid, come back here to release the packages with a signature.</div><button class="btn" data-act="pkWaive">Waive fees and release' + (role() === 'associate' ? ' · manager PIN' : '') + '</button>'
-      : '<button class="btn y" style="height:52px;font-size:16px" data-act="pkRelease">Release ' + (picked.length === 1 ? 'package' : picked.length + ' packages') + '</button>') +
+      : '<button class="btn y" style="height:52px;font-size:16px" data-act="pkRelease">Release ' + (picked.length === 1 ? 'package' : picked.length + ' packages') + '</button>' +
+        (ow.total ? '<div class="sub">' + $c(ow.total) + ' in storage fees is paid at the Counter first.</div>' : '')) +
     (c.email ? '<button class="btn" data-act="pkNotify">Email "ready for pickup" again</button>' : '<div class="sub">No email on file, so no pickup notice was sent. Add one on the Customers tab.</div>') +
     '</section><section class="card"><h2 style="margin-bottom:4px">Authorized to pick up</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(PK.pickups, 'pkPu') + '</section>';
 }
@@ -2948,16 +2949,34 @@ async function rcFinish() {
   await loadPackages(); drawPackages();
 }
 
+// ---------- fees due before a release: go pay them at the Counter (or a manager waives them) ----------
+function feesModal() {
+  var ow = pkOwed(PK.sel), c = pkCust(ow.mine[0]);
+  S.modal = { type: 'pkfees', cust: PK.sel };
+  modal('<h2>' + $c(ow.total) + ' in storage fees</h2>' +
+    '<div class="sub">' + esc(custName(c)) + ' owes storage on ' + (ow.chosen.filter(function (k) { return pkFee(k) > 0; }).length === 1 ? 'this package' : 'these packages') + '. Do you want to proceed?</div>' +
+    '<div>' + ow.chosen.filter(function (k) { return pkFee(k) > 0; }).map(function (k) {
+      return '<div class="kv"><span><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="psub" style="display:block">' + esc(pkTail(k.tracking)) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days') +
+        (k.fee.extra_days ? ', ' + k.fee.extra_days + ' past the free days' : '') + (Number(k.fee.per_package) ? ' · includes ' + $c(Math.round(Number(k.fee.per_package) * 100)) + ' receiving fee' : '') + '</span></span><b>' + $c(pkFee(k)) + '</b></div>';
+    }).join('') + (ow.setup ? '<div class="kv"><span>Hold agreement setup (first time)</span><b>' + $c(ow.setup) + '</b></div>' : '') +
+    '<div class="kv" style="font-size:17px"><b>Total</b><b style="color:var(--y)">' + $c(ow.total) + '</b></div></div>' +
+    '<div class="sub">The Counter opens with ' + esc(custName(c)) + ' and the fees on the ticket. Once it’s paid, you come right back here to release the packages.</div>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="pkFeesGo">Proceed to Counter</button></div>' +
+    '<button class="linkbtn" style="color:var(--dim);font-size:13px;align-self:center" data-act="pkWaive">Waive fees and release' + (role() === 'associate' ? ' (manager PIN)' : '') + '</button>');
+}
+
 // ---------- release ----------
 function releaseModal(waive) {
   var ow = pkOwed(PK.sel); if (!ow.chosen.length) return toast('Check the packages they are taking', true);
   var c = pkCust(ow.mine[0]);
   var M = S.modal && S.modal.type === 'release' && S.modal.cust === PK.sel ? S.modal
-    : { type: 'release', cust: PK.sel, who: 'self', other: '', idOk: false, notes: '', waive: !!waive, waiveWhy: '', pin: '', ink: false };
+    : { type: 'release', cust: PK.sel, who: 'self', other: '', idOk: false, notes: '', waive: !!waive, waiveWhy: '', pin: '', ink: false, fromSale: S.releaseFromSale || null };
+  S.releaseFromSale = null;
   S.modal = M; M.ids = ow.chosen.map(function (k) { return k.id; });
   if (ow.total && !M.waive) { S.modal = null; return toast('Charge the ' + $c(ow.total) + ' at the Counter first, or waive the fees', true); }
   var opts = [['self', custName(c)]].concat(PK.pickups.map(function (p) { return [String(p.id), p.name + ' (authorized)']; }));
-  modal('<h2>Release to ' + esc(custName(c)) + '</h2>' +
+  modal((M.fromSale ? '<div class="tag g" style="padding:10px 12px;font-size:14px;align-self:stretch">Fees paid · ticket ' + esc(M.fromSale.number) + (M.fromSale.change ? ' · <b>Change due ' + $c(M.fromSale.change) + '</b>' : '') + '</div>' : '') +
+    '<h2>Release to ' + esc(custName(c)) + '</h2>' +
     '<div>' + ow.chosen.map(function (k) {
       var f = pkFee(k);
       return '<div class="kv"><span><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="psub" style="display:block">' + esc(pkTail(k.tracking)) + ' · ' + esc(k.shelf) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days') + '</span></span>' +
@@ -3115,7 +3134,8 @@ Object.assign(ACT, {
   },
   rcSave: rcSave,
   rcFinish: rcFinish,
-  pkRelease: function () { S.modal = null; releaseModal(false); },
+  pkRelease: function () { S.modal = null; var ow = pkOwed(PK.sel); if (ow.total && ow.chosen.length) return feesModal(); releaseModal(false); },
+  pkFeesGo: function () { closeModal(); pkCharge(); },
   pkWaive: function () { S.modal = null; releaseModal(true); },
   pkCharge: pkCharge,
   ctrPkFees: function () { var cid = T.customer.id; if (!cid) return; PK.sel = cid; delete PK.pick[cid]; pkCharge(); },
@@ -3127,7 +3147,7 @@ Object.assign(ACT, {
   },
   goRelease: function () {
     var a = PK.afterPay; closeModal(); if (!a) return;
-    PK.sel = a.cust; PK.pick[a.cust] = a.ids; PK.open[a.cust] = true; PK.view = 'shelf'; PK.recv = null; PK.afterPay = null;
+    PK.sel = a.cust; PK.pick[a.cust] = a.ids; PK.open[a.cust] = true; PK.view = 'shelf'; PK.recv = null; PK.afterPay = null; PK.data = null;
     S.tab = 'packages'; try { localStorage.setItem('counter_tab', 'packages'); } catch (e) {}
     renderShell();
     var wait = function (n) { if (PK.data && $('pkPanel')) { pkPick(a.cust).then(function () { S.modal = null; releaseModal(false); }).catch(fail); } else if (n < 40) setTimeout(function () { wait(n + 1); }, 150); };
