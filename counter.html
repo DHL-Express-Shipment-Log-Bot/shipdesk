@@ -1324,11 +1324,13 @@ async function completeSale() {
   var sale = { res: res, lines: T.lines.map(function (l) { var c = lineCalc(l); return { description: l.description, qty: l.qty, price: l.price, disc: c.disc, net: c.net, label: l.disc ? (l.disc.type === 'pct' ? l.disc.value + '% off' : '$' + Number(l.disc.value).toFixed(2) + ' off') : '', ret: l.return_reason }; }),
     pays: M.pays.slice(), customer: Object.assign({}, T.customer), exempt: T.exempt ? T.exemptReason : null, receipt: M.receipt };
   S.lastSale = sale;
+  var paidFees = T.lines.some(function (l) { return l.pkAction && l.pkAction.type === 'fees'; });
   T = newTicket(); S.modal = null;
   if (sale.receipt === 'print' || sale.receipt === 'both') printReceipt(sale);
   var change = Math.round(Number(res.change) * 100);
   modal('<h2>Sale complete · ticket ' + esc(res.number) + '</h2>' + (change ? '<div style="font-size:34px;font-weight:700;color:var(--y)">Change ' + $c(change) + '</div>' : '') +
     '<div class="kv"><span>Total</span><b>' + $c(Math.round(Number(res.total) * 100)) + '</b></div>' +
+    (paidFees && PK.afterPay ? '<div class="card" style="display:flex;flex-direction:column;gap:8px;background:var(--field)"><b>Package fees paid</b><div class="sub">Release the packages now: signature, ID check and staff notes.</div><button class="btn y" data-act="goRelease">Release packages now</button></div>' : '') +
     '<div id="emailStatus"></div>' +
     '<div class="row"><button class="btn" style="flex:1" data-act="reprint">Print receipt</button><button class="btn" style="flex:1" data-act="emailAgain">Email receipt</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="newSale">New sale</button></div>');
   renderTicket();
@@ -2196,7 +2198,7 @@ Object.assign(ACT, {
 // ---------------------------------------------------------------------------
 // Packages: receive from delivery drivers, hold on a shelf, release with a signature
 // ---------------------------------------------------------------------------
-var PK = { open: {}, data: null, view: 'shelf', q: '', shelf: 'all', sel: null, recv: null, session: [], log: [], logQ: '', pickups: [], boxes: null, notice: null };
+var PK = { open: {}, pick: {}, data: null, view: 'shelf', q: '', shelf: 'all', sel: null, recv: null, session: [], log: [], logQ: '', pickups: [], boxes: null, notice: null };
 var CARRIERS = ['Amazon', 'DHL', 'FedEx', 'UPS', 'USPS', 'OnTrac', 'Other'];
 // which carrier a scanned tracking number belongs to (null when it can't tell)
 function detectCarrier(raw) {
@@ -2213,7 +2215,18 @@ function detectCarrier(raw) {
   return null;
 }
 function pkgTypeName(t) { var x = PKG_TYPES.find(function (p) { return p[0] === t; }); return x ? x[1] : 'Other'; }
-function pkFee(k) { return Math.round(Number((k.fee || {}).fee || 0) * 100); }
+function pkFee(k) { var f = k.fee || {}; return Math.round(Number(f.owed != null ? f.owed : (f.fee || 0)) * 100); }
+function pkPaid(k) { return Math.round(Number(k.fees_paid || (k.fee || {}).paid || 0) * 100); }
+// which of a customer's packages are checked for this pickup (all of them until someone unticks one)
+function pkPicked(cid) { var held = pkHeld().filter(function (k) { return k.customer_id === cid; }).map(function (k) { return k.id; }); var p = PK.pick[cid]; return p ? p.filter(function (id) { return held.indexOf(id) > -1; }) : held; }
+function pkSetPick(cid, id, on) { var cur = pkPicked(cid).filter(function (x) { return x !== id; }); if (on) cur.push(id); PK.pick[cid] = cur; }
+// what this pickup owes: storage still unpaid on the checked packages, plus the hold agreement setup fee the first time
+function pkOwed(cid) {
+  var mine = pkHeld().filter(function (k) { return k.customer_id === cid; }), ids = pkPicked(cid), chosen = mine.filter(function (k) { return ids.indexOf(k.id) > -1; });
+  var fees = chosen.reduce(function (a, k) { return a + pkFee(k); }, 0);
+  var setup = (mine[0] && !mine[0].hold_agreement_on && chosen.some(function (k) { return k.plan === 'hold'; }) && Number((PK.data || {}).setup_fee) > 0) ? Math.round(Number(PK.data.setup_fee) * 100) : 0;
+  return { mine: mine, chosen: chosen, fees: fees, setup: setup, total: fees + setup };
+}
 function pkCust(k) { return { id: k.customer_id, first_name: k.first_name, last_name: k.last_name, business_name: k.business_name, email: k.email, phone: k.phone }; }
 function pkTail(t) { return t ? (t.length > 10 ? '…' + t.slice(-8) : t) : 'No tracking'; }
 function pkDept() { var d = deptByName('Pick Up') || deptByName('PickUp') || deptByName('Mailbox'); return d ? d.id : (S.depts[0] && S.depts[0].id); }
@@ -2331,15 +2344,15 @@ async function loadPkLog() {
 
 // the packages under a customer's row: tracking, carrier, type, shelf, when received, days, fee
 function pkDetailRow(g, alert) {
-  return '<tr class="pkexp"><td colspan="6"><table class="pkinner"><colgroup><col style="width:30%"><col style="width:11%"><col style="width:13%"><col style="width:11%"><col style="width:17%"><col style="width:7%"><col style="width:11%"></colgroup><thead><tr><th>Tracking</th><th>Carrier</th><th>Type</th><th>Shelf</th><th>Received</th><th class="r">Days</th><th class="r">Fee today</th></tr></thead><tbody>' +
+  return '<tr class="pkexp"><td colspan="6"><table class="pkinner"><colgroup><col style="width:5%"><col style="width:27%"><col style="width:10%"><col style="width:12%"><col style="width:11%"><col style="width:16%"><col style="width:7%"><col style="width:12%"></colgroup><thead><tr><th><span class="hidden">Picking up</span></th><th>Tracking</th><th>Carrier</th><th>Type</th><th>Shelf</th><th>Received</th><th class="r">Days</th><th class="r">Fee today</th></tr></thead><tbody>' +
     g.map(function (k) {
-      var f = pkFee(k);
-      return '<tr><td><span style="font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:600;word-break:break-all">' + esc(k.tracking || 'No tracking') + '</span>' +
+      var f = pkFee(k), picked = pkPicked(k.customer_id).indexOf(k.id) > -1;
+      return '<tr' + (picked ? '' : ' style="opacity:0.55"') + '><td><input type="checkbox" data-pkpick="' + k.id + '" data-cust="' + k.customer_id + '"' + (picked ? ' checked' : '') + ' aria-label="Picking up ' + esc(pkTail(k.tracking)) + '" style="width:20px;height:20px;accent-color:var(--y);cursor:pointer"></td><td><span style="font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:600;word-break:break-all">' + esc(k.tracking || 'No tracking') + '</span>' +
         (k.recipient_name || k.notes ? '<div class="psub">' + esc([k.recipient_name ? 'Label: ' + k.recipient_name : '', k.notes].filter(Boolean).join(' · ')) + '</div>' : '') + '</td>' +
         '<td>' + esc(k.carrier) + '</td><td>' + esc(pkgTypeName(k.pkg_type)) + '</td><td><span class="tag y">' + esc(k.shelf) + '</span></td>' +
         '<td>' + esc(new Date(k.received_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '<div class="psub">' + esc(k.received_by_name || '') + '</div></td>' +
         '<td class="r"' + (k.fee.days >= alert ? ' style="color:var(--pink);font-weight:700"' : '') + '>' + k.fee.days + '</td>' +
-        '<td class="r"><b' + (f ? '' : ' style="color:var(--dim)"') + '>' + (f ? $c(f) : 'None') + '</b>' + (k.fee.extra_days ? '<div class="psub">' + k.fee.extra_days + ' past free days</div>' : '') + '</td></tr>';
+        '<td class="r"><b' + (f ? '' : ' style="color:var(--dim)"') + '>' + (f ? $c(f) : pkPaid(k) ? 'Paid' : 'None') + '</b>' + (pkPaid(k) ? '<div class="psub">' + $c(pkPaid(k)) + ' paid</div>' : k.fee.extra_days ? '<div class="psub">' + k.fee.extra_days + ' past free days</div>' : '') + '</td></tr>';
     }).join('') + '</tbody></table></td></tr>';
 }
 async function pkPick(id) {
@@ -2365,17 +2378,17 @@ function drawPkPanel() {
   var mine = pkHeld().filter(function (k) { return k.customer_id === PK.sel; });
   if (!PK.sel || !mine.length) { PK.sel = null; el.innerHTML = '<section class="card sub">Pick a customer to release their packages, or press <b>+ Receive packages</b> when a driver drops some off.</section>'; return; }
   var c = pkCust(mine[0]), alert = (PK.data && PK.data.alert_days) || 30;
-  var total = mine.reduce(function (a, k) { return a + pkFee(k); }, 0);
+  var ow = pkOwed(PK.sel), picked = pkPicked(PK.sel);
   el.innerHTML = '<section class="card" style="display:flex;flex-direction:column;gap:12px"><div class="row" style="gap:10px;flex-wrap:nowrap"><span class="avatar">' + esc(initials(c)) + '</span>' +
     '<div style="flex:1;min-width:0"><b style="font-size:17px">' + esc(custName(c)) + '</b><div class="psub">' + esc([mine[0].box ? 'Box ' + mine[0].box : 'Hold agreement', c.phone, c.email].filter(Boolean).join(' · ')) + '</div></div></div>' +
     mine.map(function (k) {
-      var f = pkFee(k);
-      return '<div style="padding:10px 12px;border-radius:12px;background:var(--field);border:1px solid ' + (k.fee.days >= alert ? 'rgba(215,23,54,0.5)' : 'rgba(255,255,255,0.1)') + ';display:flex;flex-direction:column;gap:6px">' +
-        '<div class="row" style="gap:8px;justify-content:space-between"><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="tag y">' + esc(k.shelf) + '</span></div>' +
+      var f = pkFee(k), on = picked.indexOf(k.id) > -1;
+      return '<div style="padding:10px 12px;border-radius:12px;background:var(--field);border:1px solid ' + (k.fee.days >= alert ? 'rgba(215,23,54,0.5)' : on ? 'rgba(var(--y-rgb),0.45)' : 'rgba(255,255,255,0.1)') + ';display:flex;flex-direction:column;gap:6px' + (on ? '' : ';opacity:0.6') + '">' +
+        '<div class="row" style="gap:8px;justify-content:space-between;flex-wrap:nowrap"><label class="row" style="gap:8px;cursor:pointer;flex-wrap:nowrap;min-width:0"><input type="checkbox" data-pkpick="' + k.id + '" data-cust="' + k.customer_id + '"' + (on ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y);flex:none"><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b></label><span class="tag y">' + esc(k.shelf) + '</span></div>' +
         '<div class="psub">' + esc(pkTail(k.tracking)) + ' · in ' + esc(new Date(k.received_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' by ' + esc(k.received_by_name || '') +
         (k.recipient_name ? ' · label: ' + esc(k.recipient_name) : '') + (k.notes ? ' · ' + esc(k.notes) : '') + '</div>' +
         '<div class="row" style="gap:8px;justify-content:space-between"><span class="sub"' + (k.fee.days >= alert ? ' style="color:var(--pink)"' : '') + '>' + (k.fee.days === 0 ? 'Arrived today' : k.fee.days + (k.fee.days === 1 ? ' day' : ' days')) +
-        (k.fee.extra_days ? ' · ' + k.fee.extra_days + ' past the free days' : '') + '</span><b>' + (f ? $c(f) : 'No fee yet') + '</b></div>' +
+        (k.fee.extra_days ? ' · ' + k.fee.extra_days + ' past the free days' : '') + '</span><b>' + (f ? $c(f) : pkPaid(k) ? '<span class="tag g">Fees paid</span>' : 'No fee yet') + '</b></div>' +
         (PK.move === k.id
           ? '<div class="row" style="gap:6px"><select class="sel" id="pkMoveTo" style="flex:1">' + pkShelves().map(function (s) { return '<option' + (s.name === k.shelf ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select><button class="btn sm" data-act="pkMoveCancel">Cancel</button><button class="btn sm y" data-act="pkMoveOk" data-id="' + k.id + '">Move</button></div>'
           : PK.ret === k.id
@@ -2383,8 +2396,12 @@ function drawPkPanel() {
           : '<div class="row" style="gap:6px"><button class="btn sm" data-act="pkMove" data-id="' + k.id + '">Move shelf</button><button class="btn sm" data-act="pkRet" data-id="' + k.id + '">Return to sender</button></div>') +
         '</div>';
     }).join('') +
-    '<div class="kv" style="font-size:16px"><b>Fees today</b><b style="color:' + (total ? 'var(--y)' : 'var(--dim)') + '">' + (total ? $c(total) : 'None') + '</b></div>' +
-    '<button class="btn y" style="height:52px;font-size:16px" data-act="pkRelease">Release ' + (mine.length === 1 ? 'package' : mine.length + ' packages') + '</button>' +
+    '<div class="kv"><span>Picking up</span><b>' + picked.length + ' of ' + mine.length + '</b></div>' +
+    (ow.setup ? '<div class="kv"><span>Hold agreement setup (first time)</span><b>' + $c(ow.setup) + '</b></div>' : '') +
+    '<div class="kv" style="font-size:16px"><b>Owed</b><b style="color:' + (ow.total ? 'var(--y)' : 'var(--green)') + '">' + (ow.total ? $c(ow.total) : 'Nothing') + '</b></div>' +
+    (!picked.length ? '<div class="sub">Check the packages they are taking.</div>'
+      : ow.total ? '<button class="btn y" style="height:52px;font-size:16px" data-act="pkCharge">Charge ' + $c(ow.total) + ' at the Counter</button><div class="sub">After it’s paid, come back here to release the packages with a signature.</div><button class="btn" data-act="pkWaive">Waive fees and release' + (role() === 'associate' ? ' · manager PIN' : '') + '</button>'
+      : '<button class="btn y" style="height:52px;font-size:16px" data-act="pkRelease">Release ' + (picked.length === 1 ? 'package' : picked.length + ' packages') + '</button>') +
     (c.email ? '<button class="btn" data-act="pkNotify">Email "ready for pickup" again</button>' : '<div class="sub">No email on file, so no pickup notice was sent. Add one on the Customers tab.</div>') +
     '</section><section class="card"><h2 style="margin-bottom:4px">Authorized to pick up</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(PK.pickups, 'pkPu') + '</section>';
 }
@@ -2519,31 +2536,24 @@ async function rcFinish() {
 }
 
 // ---------- release ----------
-function releaseModal() {
-  var mine = pkHeld().filter(function (k) { return k.customer_id === PK.sel; }); if (!mine.length) return;
-  var c = pkCust(mine[0]);
+function releaseModal(waive) {
+  var ow = pkOwed(PK.sel); if (!ow.chosen.length) return toast('Check the packages they are taking', true);
+  var c = pkCust(ow.mine[0]);
   var M = S.modal && S.modal.type === 'release' && S.modal.cust === PK.sel ? S.modal
-    : { type: 'release', cust: PK.sel, ids: mine.map(function (k) { return k.id; }), who: 'self', other: '', idOk: false, notes: '', waive: false, waiveWhy: '', pin: '', ink: false };
-  S.modal = M;
-  var chosen = mine.filter(function (k) { return M.ids.indexOf(k.id) > -1; });
-  var fees = chosen.reduce(function (a, k) { return a + pkFee(k); }, 0);
-  var setup = (!mine[0].hold_agreement_on && chosen.some(function (k) { return k.plan === 'hold'; }) && Number(PK.data.setup_fee) > 0) ? Math.round(Number(PK.data.setup_fee) * 100) : 0;
-  var owed = M.waive ? 0 : fees + setup;
+    : { type: 'release', cust: PK.sel, who: 'self', other: '', idOk: false, notes: '', waive: !!waive, waiveWhy: '', pin: '', ink: false };
+  S.modal = M; M.ids = ow.chosen.map(function (k) { return k.id; });
+  if (ow.total && !M.waive) { S.modal = null; return toast('Charge the ' + $c(ow.total) + ' at the Counter first, or waive the fees', true); }
   var opts = [['self', custName(c)]].concat(PK.pickups.map(function (p) { return [String(p.id), p.name + ' (authorized)']; }));
   modal('<h2>Release to ' + esc(custName(c)) + '</h2>' +
-    '<div>' + mine.map(function (k) {
+    '<div>' + ow.chosen.map(function (k) {
       var f = pkFee(k);
-      return '<label class="kv" style="cursor:pointer;align-items:center"><span class="row" style="gap:10px;flex-wrap:nowrap"><input type="checkbox" data-pkid="' + k.id + '"' + (M.ids.indexOf(k.id) > -1 ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)">' +
-        '<span><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="psub" style="display:block">' + esc(pkTail(k.tracking)) + ' · ' + esc(k.shelf) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days') + '</span></span></span>' +
-        '<b' + (M.waive && f ? ' style="text-decoration:line-through;color:var(--dim)"' : '') + '>' + (f ? $c(f) : '—') + '</b></label>';
+      return '<div class="kv"><span><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="psub" style="display:block">' + esc(pkTail(k.tracking)) + ' · ' + esc(k.shelf) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days') + '</span></span>' +
+        '<b' + (M.waive && f ? ' style="text-decoration:line-through;color:var(--dim)"' : '') + '>' + (f ? $c(f) : pkPaid(k) ? '<span class="tag g">Paid</span>' : '—') + '</b></div>';
     }).join('') +
-    (setup ? '<div class="kv"><span>Package hold agreement setup (first time)</span><b' + (M.waive ? ' style="text-decoration:line-through;color:var(--dim)"' : '') + '>' + $c(setup) + '</b></div>' : '') +
-    '<div class="kv" style="font-size:17px"><b>Owed</b><b style="color:' + (owed ? 'var(--y)' : 'var(--green)') + '">' + (owed ? $c(owed) : 'Nothing') + '</b></div></div>' +
-    (fees + setup ? (M.waive
-      ? '<div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>Waiving ' + $c(fees + setup) + '</b><span class="fld"><input id="rlWaiveWhy" placeholder="Reason for waiving" value="' + esc(M.waiveWhy) + '"></span>' +
-        (role() === 'associate' ? '<span class="fld"><input id="rlPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Manager PIN" aria-label="Manager PIN" value="' + esc(M.pin) + '"></span>' : '') +
-        '<button class="btn sm" data-act="rlWaive">Charge the fees</button></div>'
-      : '<button class="btn sm" style="align-self:flex-start" data-act="rlWaive">Waive fees' + (role() === 'associate' ? ' · manager PIN' : '') + '</button>') : '') +
+    (ow.setup ? '<div class="kv"><span>Hold agreement setup (first time)</span><b style="text-decoration:line-through;color:var(--dim)">' + $c(ow.setup) + '</b></div>' : '') +
+    (ow.chosen.length < ow.mine.length ? '<div class="sub" style="padding-top:6px">' + (ow.mine.length - ow.chosen.length) + ' more stay on the shelf.</div>' : '') + '</div>' +
+    (M.waive ? '<div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>Waiving ' + $c(ow.total) + '</b><span class="fld"><input id="rlWaiveWhy" placeholder="Reason for waiving" value="' + esc(M.waiveWhy) + '"></span>' +
+        (role() === 'associate' ? '<span class="fld"><input id="rlPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Manager PIN" aria-label="Manager PIN" value="' + esc(M.pin) + '"></span>' : '') + '</div>' : '') +
     '<label class="lb"><span>Picked up by</span><select class="sel" id="rlWho">' + opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (M.who === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') +
     '<option value="add"' + (M.who === 'add' ? ' selected' : '') + '>+ Add an authorized person…</option></select></label>' +
     (M.who === 'add' ? '<div class="row" style="gap:6px"><span class="fld" style="flex:2"><input id="rlNewName" placeholder="Name of the person picking up" value="' + esc(M.other) + '"></span><span class="fld" style="flex:1"><input id="rlNewPhone" type="tel" placeholder="Phone (optional)"></span></div><div class="sub">They are saved to ' + esc(custName(c)) + '’s authorized pickup list.</div>' : '') +
@@ -2552,11 +2562,9 @@ function releaseModal() {
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Signature</span><div style="position:relative;border-radius:12px;background:#fff;overflow:hidden;touch-action:none">' +
     '<canvas id="sigPad" style="display:block;width:100%;height:160px;cursor:crosshair"></canvas><span id="sigHint" style="position:absolute;left:14px;bottom:10px;color:#999;font-size:13px;pointer-events:none">Customer signs here</span></div>' +
     '<button class="btn sm" style="align-self:flex-start" data-act="sigClear">Clear signature</button></div>' +
-    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="rlOk"' + (chosen.length ? '' : ' disabled') + '>' +
-    (owed ? 'Add ' + $c(owed) + ' to ticket' : 'Release ' + (chosen.length === 1 ? 'package' : chosen.length + ' packages')) + '</button></div>');
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="rlOk">Release ' + (ow.chosen.length === 1 ? 'package' : ow.chosen.length + ' packages') + '</button></div>');
   if (M.who === 'add' && $('rlNewName')) $('rlNewName').focus();
   $('rlWho').addEventListener('change', function (e) { rlRead(); M.who = e.target.value; releaseModal(); });
-  document.querySelectorAll('[data-pkid]').forEach(function (cb) { cb.addEventListener('change', function () { rlRead(); var id = Number(cb.dataset.pkid); M.ids = cb.checked ? M.ids.concat([id]) : M.ids.filter(function (x) { return x !== id; }); releaseModal(); }); });
   sigPad(M);
 }
 function rlRead() {
@@ -2589,10 +2597,9 @@ function sigPad(M) {
 
 async function releaseOk() {
   rlRead();
-  var M = S.modal, mine = pkHeld().filter(function (k) { return k.customer_id === M.cust; }), c = pkCust(mine[0]);
-  var chosen = mine.filter(function (k) { return M.ids.indexOf(k.id) > -1; }); if (!chosen.length) return toast('Pick at least one package', true);
-  var fees = chosen.reduce(function (a, k) { return a + pkFee(k); }, 0);
-  var setup = (!mine[0].hold_agreement_on && chosen.some(function (k) { return k.plan === 'hold'; }) && Number(PK.data.setup_fee) > 0) ? Math.round(Number(PK.data.setup_fee) * 100) : 0;
+  var M = S.modal, ow = pkOwed(M.cust), c = pkCust(ow.mine[0]);
+  if (!ow.chosen.length) return toast('Check the packages they are taking', true);
+  if (ow.total && !M.waive) return toast('Charge the fees at the Counter first', true);
   if (!M.ink || !M.sig) return toast('The customer needs to sign', true);
   if (M.waive && !M.waiveWhy.trim()) return toast('Enter a reason for waiving the fees', true);
   if (M.waive && role() === 'associate' && !M.pin.trim()) return toast('A manager enters their PIN to waive fees', true);
@@ -2604,28 +2611,36 @@ async function releaseOk() {
   } else if (M.who !== 'self') {
     var p = PK.pickups.find(function (x) { return String(x.id) === M.who; }); if (p) { who = p.name + ' (authorized)'; pickupId = p.id; }
   }
-  var action = { package_ids: chosen.map(function (k) { return k.id; }), customer_id: M.cust, picked_up_by: who, pickup_id: pickupId, id_checked: M.idOk,
-    signature: M.sig, notes: M.notes.trim(), setup_fee: !!setup && !M.waive,
-    waived: M.waive ? chosen.map(function (k) { return k.id; }) : [], waive_setup: !!(M.waive && setup), waive_reason: M.waive ? M.waiveWhy.trim() : null };
-  if (M.waive || fees + setup === 0) {
-    await run(sb.rpc('pos_release_packages', { p: Object.assign({ store_id: S.store, approval_pin: M.pin.trim() || null }, action) }));
-    closeModal(); toast('Released ' + chosen.length + (chosen.length === 1 ? ' package' : ' packages') + ' to ' + who);
-    await loadPackages(); drawPackages(); return;
-  }
-  // fees go on the Counter ticket; the packages are released when it is paid
-  if (T.customer.id && T.customer.id !== M.cust) return toast('The ticket on the Counter has a different customer. Finish or hold it first.', true);
-  if (T.lines.some(function (l) { return l.pkAction && l.pkAction.package_ids.some(function (id) { return action.package_ids.indexOf(id) > -1; }); })) return toast('These packages are already on the ticket', true);
+  var waived = M.waive && ow.total;
+  await run(sb.rpc('pos_release_packages', { p: { store_id: S.store, approval_pin: (M.pin || '').trim() || null, package_ids: ow.chosen.map(function (k) { return k.id; }), customer_id: M.cust,
+    picked_up_by: who, pickup_id: pickupId, id_checked: M.idOk, signature: M.sig, notes: M.notes.trim(),
+    waived: waived ? ow.chosen.filter(function (k) { return pkFee(k) > 0; }).map(function (k) { return k.id; }) : [], waive_setup: !!(waived && ow.setup), waive_reason: waived ? M.waiveWhy.trim() : null } }));
+  var n = ow.chosen.length, left = ow.mine.length - n;
+  closeModal(); delete PK.pick[M.cust];
+  toast('Released ' + n + (n === 1 ? ' package' : ' packages') + ' to ' + who + (left ? ' · ' + left + ' still on the shelf' : ''));
+  await loadPackages(); drawPackages();
+}
+
+// put the checked packages' fees on the Counter ticket; when it is paid the fees are marked paid and the packages can be released
+function pkCharge() {
+  var cid = PK.sel, ow = pkOwed(cid); if (!ow.total) return;
+  var c = pkCust(ow.mine[0]), ids = ow.chosen.map(function (k) { return k.id; });
+  if (T.customer.id && T.customer.id !== cid) return toast('The ticket on the Counter has a different customer. Finish or hold it first.', true);
+  if (T.lines.some(function (l) { return l.pkAction && l.pkAction.package_ids.some(function (id) { return ids.indexOf(id) > -1; }); })) return toast('These package fees are already on the ticket', true);
   if (!T.customer.id) setTicketCustomer(c);
+  var action = { type: 'fees', package_ids: ow.chosen.filter(function (k) { return pkFee(k) > 0; }).map(function (k) { return k.id; }), customer_id: cid, setup_fee: !!ow.setup };
+  if (!action.package_ids.length) action.package_ids = ids;
   var g = 'pk' + (++_lineKey), dept = pkDept(), first = true;
   T.mode = 'sale';
-  chosen.forEach(function (k) {
+  ow.chosen.forEach(function (k) {
     var f = pkFee(k); if (!f) return;
     T.lines.push({ key: ++_lineKey, product_id: null, department_id: dept, description: 'Package ' + (k.plan === 'hold' ? 'hold' : 'storage') + ' · ' + k.carrier + ' ' + pkTail(k.tracking) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days'),
       qty: 1, price: f, disc: null, mbGroup: g, pkAction: first ? action : undefined });
     first = false;
   });
-  if (setup) T.lines.push({ key: ++_lineKey, product_id: null, department_id: dept, description: 'Package hold agreement setup', qty: 1, price: setup, disc: null, mbGroup: g, pkAction: first ? action : undefined });
-  closeModal(); toast('Fees added to the ticket. The packages are released when it’s paid.');
+  if (ow.setup) T.lines.push({ key: ++_lineKey, product_id: null, department_id: dept, description: 'Package hold agreement setup', qty: 1, price: ow.setup, disc: null, mbGroup: g, pkAction: first ? action : undefined });
+  PK.afterPay = { cust: cid, ids: ids };
+  toast('Fees added to the ticket. After it’s paid, release the packages.');
   S.tab = 'counter'; try { localStorage.setItem('counter_tab', 'counter'); } catch (e) {} renderShell();
 }
 
@@ -2686,8 +2701,17 @@ Object.assign(ACT, {
   },
   rcSave: rcSave,
   rcFinish: rcFinish,
-  pkRelease: function () { S.modal = null; releaseModal(); },
-  rlWaive: function () { rlRead(); S.modal.waive = !S.modal.waive; releaseModal(); },
+  pkRelease: function () { S.modal = null; releaseModal(false); },
+  pkWaive: function () { S.modal = null; releaseModal(true); },
+  pkCharge: pkCharge,
+  goRelease: function () {
+    var a = PK.afterPay; closeModal(); if (!a) return;
+    PK.sel = a.cust; PK.pick[a.cust] = a.ids; PK.open[a.cust] = true; PK.view = 'shelf'; PK.recv = null; PK.afterPay = null;
+    S.tab = 'packages'; try { localStorage.setItem('counter_tab', 'packages'); } catch (e) {}
+    renderShell();
+    var wait = function (n) { if (PK.data && $('pkPanel')) { pkPick(a.cust).then(function () { S.modal = null; releaseModal(false); }).catch(fail); } else if (n < 40) setTimeout(function () { wait(n + 1); }, 150); };
+    wait(0);
+  },
   sigClear: function () { var M = S.modal; M.ink = false; M.sig = null; releaseModal(); },
   rlOk: releaseOk,
   pkSig: function (el) { return showSignature(Number(el.dataset.id)); },
@@ -2726,6 +2750,12 @@ async function addPickup(cid, pre) {
   toast(name + ' can now pick up');
 }
 async function delPickup(id) { await run(sb.from('pos_customer_pickups').update({ deleted_at: new Date().toISOString() }).eq('id', id)); toast('Removed from the pickup list'); }
+document.addEventListener('change', function (e) {
+  var t = e.target; if (!t || !t.dataset || !t.dataset.pkpick) return;
+  var cid = Number(t.dataset.cust); pkSetPick(cid, Number(t.dataset.pkpick), t.checked);
+  if (PK.sel !== cid) { PK.sel = cid; pkPick(cid).catch(fail); }
+  drawPkMain(); drawPkPanel();
+});
 document.addEventListener('keydown', function (e) {
   if (e.key === 'Enter' && e.target.id === 'rcQ') { e.preventDefault(); var R = PK.recv; if (R && R.results.length === 1) ACT.rcPick({ dataset: { i: '0' } }); }
   if (e.key === 'Enter' && e.target.id === 'shelfNew') ACT.shelfAdd().catch(fail);
