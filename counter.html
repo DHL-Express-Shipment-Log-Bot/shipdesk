@@ -7,6 +7,7 @@
 <link rel="icon" type="image/png" href="brand/shipdesk-icon.png">
 <link rel="apple-touch-icon" href="brand/shipdesk-icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;700;800;900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.min.js"></script>
 <style>
@@ -170,6 +171,11 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:20px;z-index:40}
 .modal{width:100%;max-width:520px;max-height:90vh;overflow-y:auto;background:var(--panel);border:1px solid rgba(255,255,255,0.14);border-radius:18px;padding:20px;display:flex;flex-direction:column;gap:14px}
 .modal h2{font-size:19px}
+.modal.wide{max-width:1180px}
+.agrwrap{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.agrform{flex:1 1 320px;max-width:420px;display:flex;flex-direction:column;gap:12px}
+.agrprev{flex:999 1 520px;min-width:0;max-height:70vh;overflow-y:auto;border-radius:10px;border:1px solid var(--line2);background:#fff}
+.agpad{border-radius:10px;background:#fff;overflow:hidden;touch-action:none}.agpad canvas{display:block;width:100%;height:120px;cursor:crosshair;touch-action:none}
 .tender{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .tender button{height:54px;border-radius:12px;border:1px solid rgba(255,255,255,0.2);background:var(--field);color:#fff;font-size:16px;font-weight:700;cursor:pointer}
 .seg{display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--field)}
@@ -217,6 +223,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
   #printArea.letter{width:auto;font:11pt/1.5 Arial,Helvetica,sans-serif;color:#111}
   #printArea.letter .lp{page-break-after:always;break-after:page}
   #printArea.letter .lp:last-child{page-break-after:auto;break-after:auto}
+  #printArea.letter .agr{font-size:11.5px}
 }
 </style>
 </head>
@@ -255,11 +262,18 @@ var SECTIONS = [
       { label: '12 month plan: free months added', help: 'Same monthly rate as 6 months, plus these months free.', inputs: [cnt('mb_free_months', 'months')] },
       { label: 'Month to month: minimum paid up front', help: 'Then billed month to month.', inputs: [cnt('mb_m2m_min_months', 'months')] },
       ] },
+    { title: 'Included with each plan', note: 'The box holder counts as one of the people, and their own business as one of the businesses. Names beyond these are billed as add-ons. These also fill in the mailbox agreement.', cols: ['People included', 'Businesses included', 'Setup fee'], rows: [
+      { label: 'Personal', inputs: [cnt('mb_personal_incl_people', 'people'), cnt('mb_personal_incl_businesses', 'businesses'), money('mb_personal_setup_fee')] },
+      { label: 'Business', inputs: [cnt('mb_business_incl_people', 'people'), cnt('mb_business_incl_businesses', 'businesses'), money('mb_business_setup_fee')] },
+      { label: 'Corporate', inputs: [cnt('mb_corporate_incl_people', 'people'), cnt('mb_corporate_incl_businesses', 'businesses'), money('mb_corporate_setup_fee')] }] },
+    { title: 'Mailbox agreement', note: 'Every new box is signed on screen at the Counter. These fill in the agreement.', cols: ['Value'], rows: [
+      { label: 'Legal name on mailbox agreements', help: 'The "Mail Service" on the agreement, for example TriPoint Logistics.', inputs: [{ k: 'mb_legal_name', type: 'text' }] },
+      { label: 'Extra mailbox key', help: 'Corporate: first extra key free, then this.', inputs: [money('mb_key_fee')] }] },
     { title: 'Add-ons', note: 'Monthly add-ons a box can carry.', cols: ['Price per month'], rows: [
       { label: 'Additional mail name', inputs: [permo('mb_addon_name')] },
       { label: 'Additional business', inputs: [permo('mb_addon_business')] }] },
     { title: 'Fees', cols: ['Amount'], rows: [
-      { label: 'Setup fee', help: 'Charged once when a box is opened. No key or service deposits.', inputs: [money('mb_setup_fee')] },
+      { label: 'Setup fee', help: 'Used only for a plan without its own setup fee (see Included with each plan).', inputs: [money('mb_setup_fee')] },
       { label: 'Forwarding fee per shipment', help: 'Added on top of the Stamps.com postage.', inputs: [money('mb_forward_fee')] },
       { label: 'Late fee', help: 'Added to the mailbox bill if unpaid by the due date.', inputs: [money('mb_late_fee')] }] },
     { title: 'Notices', note: 'The message on emailed and printed notices. The box number, plan, due date and renewal amount are added automatically.', cols: ['Message'], rows: [
@@ -851,7 +865,7 @@ function renderSettings() {
                 ' style="width:22px;height:22px;accent-color:var(--y)"><b' + (on ? ' style="color:var(--y)"' : '') + '>' + (on ? 'On' : 'Off') + '</b></label>';
             }
             var v = setVal(f.k), cls = 'fld' + ((f.k in S.setEdits && S.setEdits[f.k] !== (S.settings[f.k] == null ? '' : String(S.settings[f.k]))) ? ' edited' : '') + (v === '' ? ' empty' : '') + (setBad(f.k) ? ' bad' : '');
-            return '<label class="' + cls + (f.type === 'text' && /^mb_notice_/.test(f.k) ? ' wide xwide' : f.type === 'text' && /^(receipt_|brand_|store_phone)/.test(f.k) ? ' wide' : '') + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
+            return '<label class="' + cls + (f.type === 'text' && /^mb_notice_/.test(f.k) ? ' wide xwide' : f.type === 'text' && /^(receipt_|brand_|store_phone|mb_legal_name)/.test(f.k) ? ' wide' : '') + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
               '<input data-set="' + f.k + '" aria-label="' + esc(f.label) + '" value="' + esc(v) + '" placeholder="Not set"' + (f.type === 'text' ? '' : ' inputmode="decimal"') + (edit ? '' : ' disabled') + '>' +
               (f.suf ? '<span class="suf">' + esc(f.suf) + '</span>' : '') + '</label>';
           }).join('') + '</div>';
@@ -1413,7 +1427,7 @@ async function saveCustomer() {
 function afterCustomer() { var f = S.afterCustomer; S.afterCustomer = null; if (f) f(); }
 
 // ---------- modals ----------
-function modal(html) { $('modalRoot').innerHTML = '<div class="modal-bg"><div class="modal" role="dialog" aria-modal="true">' + html + '</div></div>'; var f = $('modalRoot').querySelector('input,select,button.y'); if (f) f.focus(); }
+function modal(html, cls) { $('modalRoot').innerHTML = '<div class="modal-bg"><div class="modal' + (cls ? ' ' + cls : '') + '" role="dialog" aria-modal="true">' + html + '</div></div>'; var f = $('modalRoot').querySelector('input,select,button.y'); if (f) f.focus(); }
 function closeModal() { $('modalRoot').innerHTML = ''; S.modal = null; if ($('ctrSearch')) $('ctrSearch').focus(); }
 
 function askPin(why, done) {
@@ -2371,7 +2385,7 @@ function drawMbPanel() {
       (b.status === 'late' ? '<div class="danger" style="padding:10px 12px"><b>Past due since ' + esc(fmtD(nextDayISO(b.paid_through))) + '</b>' + (setC('mb_late_fee') ? '<div class="sub">The ' + $c(setC('mb_late_fee')) + ' late fee is added when it’s renewed.</div>' : '') + '</div>' : '') +
       '<button class="btn y" style="height:50px;font-size:16px" data-act="mbRenew">Renew box ' + b.number + '</button>' +
       '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbForward">Forward mail</button><button class="btn" style="flex:1" data-act="mbAskClose">Close box</button></div>';
-    h += mbNamesCard(b) + mbNoticeCard(b);
+    h += mbNamesCard(b) + mbAgreementCard(b) + mbNoticeCard(b);
     if (MB.mode === 'close') h += '<div class="danger"><b>Close box ' + b.number + ' for ' + esc(holderName(b)) + '?</b><div class="sub">The box goes back to Open. Paid through ' + esc(fmtD(b.paid_through)) + '. Refunds, if any, are done on the Counter as a return.</div>' +
       '<label class="lb"><span>Reason (optional)</span><span class="fld"><input id="mbCloseWhy" placeholder="For example: moved"></span></label><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbCancelMode">Keep it</button><button class="btn redf" style="flex:1" data-act="mbCloseOk">Close box</button></div></div>';
   } else if (MB.closed && MB.closed.box === b.id) {
@@ -2395,7 +2409,7 @@ function drawMbPanel() {
   h += '</section>';
   if (MB.hist.length) {
     h += '<section class="card"><h2 style="margin-bottom:8px">History</h2>' + MB.hist.slice(0, 12).map(function (e) {
-      var label = ({ open: 'Opened', renew: 'Renewed', forward: 'Mail forwarded', late_fee: 'Late fee', late_fee_waived: 'Late fee waived', close: 'Closed', box_added: 'Box added', box_changed: 'Box changed' })[e.type] || e.type;
+      var label = ({ open: 'Opened', renew: 'Renewed', forward: 'Mail forwarded', late_fee: 'Late fee', late_fee_waived: 'Late fee waived', close: 'Closed', box_added: 'Box added', box_changed: 'Box changed', agreement: 'Agreement signed' })[e.type] || e.type;
       var det = e.type === 'open' || e.type === 'renew' ? 'through ' + fmtD((e.details || {}).paid_through) : e.type === 'forward' ? ((e.details || {}).tracking ? 'tracking ' + e.details.tracking : '') : e.type === 'close' ? ((e.details || {}).reason || '') : e.type === 'late_fee_waived' ? ((e.details || {}).reason || '') + ((e.details || {}).approved_by ? ' · ' + e.details.approved_by : '') : '';
       return '<div class="kv"><span><b>' + esc(label) + '</b>' + (e.ticket_number ? ' · ticket ' + esc(e.ticket_number) : '') + '<span class="psub" style="display:block">' + esc(new Date(e.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + ' · ' + esc(e.user_name || '') + (det ? ' · ' + esc(det) : '') + '</span></span><span>' + (e.amount != null ? $c(Math.round(Number(e.amount) * 100)) : '') + '</span></div>';
     }).join('') + '</section>';
@@ -2414,8 +2428,10 @@ function planModal(mode) {
     level: isOpen ? 'personal' : b.service_level, term: isOpen ? '6' : b.term, names: isOpen ? 0 : (b.addon_names || 0), biz: isOpen ? 0 : (b.addon_businesses || 0), waive: false, waiveWhy: '',
     people: [], businesses: [], pickups: [], manual: !isOpen, nameKind: 'person' };
   S.modal = M;
+  if (isOpen && M.term === 'm2m') M.term = '6';
+  if (isOpen) planSync(M);
   var pc = planCalc(M.level, M.term, M.names, M.biz, isOpen);
-  var setup = isOpen ? (setC('mb_setup_fee') || 0) : 0;
+  var setup = isOpen ? mbSetupFee(M.level) : 0;
   var late = !isOpen && b.status === 'late' ? (setC('mb_late_fee') || 0) : 0;
   var start = isOpen ? MB.today : nextDayISO(b.paid_through);
   var through = addMonthsISO(start, pc.covered);
@@ -2427,10 +2443,12 @@ function planModal(mode) {
     '<div class="custbox" style="padding:0;border:0">' + (cust && (cust.id || cust.name) ? '<div class="row" style="gap:10px;flex-wrap:nowrap"><span class="avatar">' + esc(initials(cust)) + '</span><div style="flex:1;min-width:0"><b>' + esc(custName(cust)) + '</b><div class="psub">' + esc([cust.phone, cust.email].filter(Boolean).join(' · ')) + '</div></div>' + (isOpen ? '<button class="btn sm" data-act="planCust">Change</button>' : '') + '</div>'
       : '<button class="btn y" style="width:100%" data-act="planCust">+ Pick the box holder</button>') + '</div>' +
     '<div class="sub">Service level</div>' + seg('planLevel', LEVELS.map(function (l) { var r = setC('mb_' + l[0] + '_rate'); return [l[0], l[1] + (r !== null ? ' ' + $c(r) : '')]; }), M.level) +
-    '<div class="sub">Term</div>' + seg('planTerm', [['6', '6 months'], ['12', '12 months +' + free + ' free'], ['m2m', 'Month to month']], M.term) +
+    '<div class="sub">Term</div>' + seg('planTerm', [['6', '6 months'], ['12', '12 months +' + free + ' free']].concat(isOpen ? [] : [['m2m', 'Month to month']]), M.term) +
     (M.term === 'm2m' ? '<div class="sub">' + (isOpen ? setN('mb_m2m_min_months', 3) + ' month minimum paid up front, then monthly.' : 'Renews one month.') + '</div>' : '') +
     (isOpen ? planNamesHtml(M) : (b.names && b.names.length ? '<div class="sub">On this box: ' + esc(b.names.map(function (n) { return n.name; }).join(', ')) + '</div>' : '')) +
-    '<div class="sub" style="margin-top:4px">Billed add-ons' + (isOpen ? ' (they follow the names above; change them if, for example, the first business is included)' : '') + '</div>' +
+    (isOpen && M.level === 'personal' && (M.businesses.length || (T.customer && T.customer.business_name)) ? '<div class="tag o" style="padding:8px 10px">Business use needs the Business or Corporate plan.</div>' : '') +
+    '<div class="sub" style="margin-top:4px">Billed add-ons' + (isOpen ? ': the ' + esc(levelName(M.level)) + ' plan includes ' + mbIncl(M.level, 'people') + (mbIncl(M.level, 'people') === 1 ? ' person' : ' people') +
+      (mbIncl(M.level, 'businesses') ? ' and ' + mbIncl(M.level, 'businesses') + (mbIncl(M.level, 'businesses') === 1 ? ' business' : ' businesses') : '') + ' (the box holder counts); the rest are billed' : '') + '</div>' +
     '<div class="row" style="gap:8px;justify-content:space-between"><span>Additional mail names</span><div class="qty"><button data-act="planAdd" data-k="names" data-d="-1" aria-label="One less name">−</button><span>' + M.names + '</span><button data-act="planAdd" data-k="names" data-d="1" aria-label="One more name">+</button></div></div>' +
     '<div class="row" style="gap:8px;justify-content:space-between"><span>Additional business</span><div class="qty"><button data-act="planAdd" data-k="biz" data-d="-1" aria-label="One less business">−</button><span>' + M.biz + '</span><button data-act="planAdd" data-k="biz" data-d="1" aria-label="One more business">+</button></div></div>' +
     (pc.ok ? '<div>' +
@@ -2442,7 +2460,9 @@ function planModal(mode) {
       : '<div class="danger"><b>Set these prices for this store first</b><div class="sub">' + esc(pc.missing.join(', ')) + '. ' + (isAdmin() ? 'Settings > Mailboxes.' : 'Ask a manager to set them in Settings.') + '</div></div>') +
     (late ? (M.waive ? '<label class="lb"><span>Reason for waiving the late fee</span><span class="fld"><input id="waiveWhy" value="' + esc(M.waiveWhy) + '"></span></label><button class="btn" data-act="planWaive">Charge the late fee</button>'
       : '<button class="btn" data-act="planWaive">Waive late fee' + (role() === 'associate' ? ' · manager PIN' : '') + '</button>') : '') +
-    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="planOk"' + (pc.ok ? '' : ' disabled') + '>Add to ticket</button></div>');
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button>' + (isOpen
+      ? '<button class="btn y" style="flex:1" data-act="planSign"' + (pc.ok ? '' : ' disabled') + '>Sign agreement</button>'
+      : '<button class="btn y" style="flex:1" data-act="planOk"' + (pc.ok ? '' : ' disabled') + '>Add to ticket</button>') + '</div>');
   if ($('waiveWhy')) $('waiveWhy').addEventListener('input', function (e) { M.waiveWhy = e.target.value; });
 }
 
@@ -2463,14 +2483,24 @@ function planNamesHtml(M) {
     '<div class="row" style="gap:6px;flex-wrap:nowrap"><span class="fld" style="flex:2;height:40px"><input id="planPuName" placeholder="Name" aria-label="Authorized person name"></span>' +
     '<span class="fld" style="flex:1;height:40px"><input id="planPuPhone" type="tel" placeholder="Phone (optional)" aria-label="Authorized person phone"></span><button class="btn sm" data-act="planPuAdd">Add</button></div></div>';
 }
-// Names on the box bill as add-ons only when the store has an add-on price set.
-function planSync(M) { if (!M.manual) { M.names = setC('mb_addon_name') === null ? 0 : M.people.length; M.biz = setC('mb_addon_business') === null ? 0 : M.businesses.length; } }
+// what each plan includes (Settings > Mailboxes > Included with each plan); the box holder counts as one of the people,
+// and the holder's own business as one of the businesses
+function mbIncl(level, k) { return Math.max(0, Math.round(setN('mb_' + level + '_incl_' + k, k === 'people' ? 1 : 0))); }
+function mbSetupFee(level) { var v = setC('mb_' + level + '_setup_fee'); return v !== null ? v : (setC('mb_setup_fee') || 0); }
+// names beyond what the plan includes are billed as add-ons (only when the store has an add-on price set)
+function planSync(M) {
+  if (M.manual) return;
+  var people = 1 + M.people.length, biz = (T.customer && T.customer.business_name ? 1 : 0) + M.businesses.length;
+  M.names = setC('mb_addon_name') === null ? 0 : Math.max(0, people - mbIncl(M.level, 'people'));
+  M.biz = setC('mb_addon_business') === null ? 0 : Math.max(0, biz - mbIncl(M.level, 'businesses'));
+}
 function planOk() {
   var M = S.modal, b = boxById(M.box), isOpen = M.mode === 'open';
   if (isOpen && !T.customer.id) return toast('Pick the box holder first', true);
   var pc = planCalc(M.level, M.term, M.names, M.biz, isOpen); if (!pc.ok) return;
   var late = !isOpen && b.status === 'late' ? (setC('mb_late_fee') || 0) : 0;
   if (M.waive && !M.waiveWhy.trim()) return toast('Enter a reason for waiving the late fee', true);
+  if (isOpen && !M.agreement) return toast('The mailbox agreement needs to be signed first', true);
   var add = function () {
     if (!isOpen && !T.customer.id) setTicketCustomer({ id: b.customer_id, first_name: b.first_name, last_name: b.last_name, business_name: b.business_name, email: b.email, phone: b.phone });
     var g = 'mb' + (++_lineKey), md = mbDept();
@@ -2478,9 +2508,10 @@ function planOk() {
       type: M.mode, mailbox_id: b.id, rental_id: b.rental_id || null, service_level: M.level, term: M.term, addon_names: M.names, addon_businesses: M.biz,
       months_covered: pc.covered, monthly_rate: pc.monthly / 100, amount: pc.amount / 100, late_fee: M.waive ? 0 : late / 100,
       late_fee_waived: !!(late && M.waive), waived_amount: late && M.waive ? late / 100 : 0, waive_reason: late && M.waive ? M.waiveWhy.trim() : null };
+    if (isOpen && M.agreement) action.agreement = M.agreement;
     T.mode = 'sale';
     T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · ' + levelName(M.level) + ' Box · ' + termName(M.term, pc.covered) + (M.names || M.biz ? ' · add-ons' : ''), qty: 1, price: pc.amount, disc: null, mbGroup: g, mbAction: action });
-    if (isOpen && setC('mb_setup_fee')) T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · Setup fee', qty: 1, price: setC('mb_setup_fee'), disc: null, mbGroup: g });
+    if (isOpen && mbSetupFee(M.level)) T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · Setup fee', qty: 1, price: mbSetupFee(M.level), disc: null, mbGroup: g });
     if (late && !M.waive) T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · Late fee', qty: 1, price: late, disc: null, mbGroup: g });
     closeModal(); toast('Box ' + b.number + ' added to the ticket');
     S.tab = 'counter'; try { localStorage.setItem('counter_tab', 'counter'); } catch (e) {} renderShell();
@@ -2489,22 +2520,318 @@ function planOk() {
   add();
 }
 
+// ---------------------------------------------------------------------------
+// Mailbox Service Agreement: filled in from the rental and this store's Settings, signed on screen by the
+// customer and the associate, printed on letter paper and saved with the rental when the sale is paid.
+// The wording is the approved agreement (version AGR_VERSION); only the blanks are filled in.
+// ---------------------------------------------------------------------------
+var AGR_VERSION = '2026-12';
+var AGR_PLANS = {
+  personal: { best: 'Individuals & households', pk: 'Up to 15', names: '2 adults 18+ (children free)', biz: 'No', notary: 'Standard price', fax: 'Standard price', print: 'Standard price', ship: '5% off', cards: '—', ra: false },
+  business: { best: '1 business or sole proprietor', pk: 'Up to 40', names: '1 business + 4 people', biz: 'Yes', notary: '2 free per month', fax: '10 free pages / month', print: '10% off', ship: '10% off', cards: '100 cards (12-month plans only)', ra: true },
+  corporate: { best: 'Several businesses or high volume', pk: 'Unlimited (fair use)', names: 'Up to 3 businesses + 10 people', biz: 'Yes', notary: 'Unlimited (fair use)', fax: '50 free pages / month', print: '15% off', ship: '15% off', cards: '250 cards (12-month plans only)', ra: true }
+};
+var AGR_ID_TYPES = ["Driver's license", 'State ID', 'Passport', 'Military ID', 'Other government photo ID'];
+var AGR_ADDR_TYPES = ['Lease or mortgage', 'Utility bill', 'Vehicle registration', 'Home or vehicle insurance policy', 'Voter registration card'];
+var AGR_CSS = '<style>' +
+  '.agr{background:#fff;color:#1a1a1a;font:12.5px/1.5 Archivo,Arial,Helvetica,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.agr *{box-sizing:border-box}' +
+  '.agr .a-ph{background:#1a1a1a;color:#fff;padding:22px 40px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}' +
+  '.agr .a-ph .a-l{display:flex;align-items:center;gap:14px}.agr .a-ph img{height:44px;width:auto}' +
+  '.agr .a-ph b{display:block;font-size:17px;font-weight:800;text-transform:uppercase;letter-spacing:.3px}' +
+  '.agr .a-ph small{display:block;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;color:#ffca05;letter-spacing:1.2px}' +
+  '.agr .a-ph .a-a{font-family:"IBM Plex Mono",Consolas,monospace;font-size:10.5px;line-height:1.6;color:#d4d4d4;text-align:right}' +
+  '.agr .a-st{height:6px;background:#ffca05}.agr .a-st2{height:3px;background:#d71736}' +
+  '.agr .a-pb{padding:26px 40px 30px}' +
+  '.agr h2{margin:0 0 4px;font-size:30px;font-weight:900;letter-spacing:-.6px;line-height:1.05;color:#1a1a1a}' +
+  '.agr .a-lead{margin:6px 0 16px;font-size:13px}' +
+  '.agr .a-sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:2px solid #1a1a1a;margin-bottom:18px;break-inside:avoid}' +
+  '.agr .a-sum>div{padding:8px 10px;border-right:1px solid #e5e5e5;border-bottom:1px solid #e5e5e5}' +
+  '.agr .a-sum span.k{display:block;font-family:"IBM Plex Mono",Consolas,monospace;font-size:9px;letter-spacing:1px;color:#d71736}' +
+  '.agr .a-sum strong{display:block;font-size:13px;overflow-wrap:anywhere}' +
+  '.agr .a-sum .a-hl{background:#ffca05}.agr .a-sum .a-hl span.k{color:#1a1a1a}' +
+  '.agr .a-sec{margin:0 0 9px;break-inside:avoid;page-break-inside:avoid}' +
+  '.agr .a-sec b.a-n{font-family:"IBM Plex Mono",Consolas,monospace;color:#d71736;font-weight:500;margin-right:6px}' +
+  '.agr .a-sec p{margin:0}' +
+  '.agr .a-f{background:#fff3b8;padding:0 3px;font-weight:700}.agr .a-f.a-e{background:#fbd5db;color:#a01026}' +
+  '.agr table.a-t{width:100%;border-collapse:collapse;margin:6px 0 2px;font-size:11.5px;break-inside:avoid}' +
+  '.agr .a-t th{background:#1a1a1a;color:#fff;text-align:left;padding:5px 8px;font-weight:700}.agr .a-t th:last-child{color:#ffca05}' +
+  '.agr .a-t td{padding:4px 8px;border-bottom:1px solid #e5e5e5;color:#1a1a1a}.agr .a-t tr:nth-child(even) td{background:#f6f4ef}.agr .a-t tr{break-inside:avoid}' +
+  '.agr .a-addr{background:#f6f4ef;padding:8px 12px;margin:6px 0;font-weight:700;line-height:1.45}' +
+  '.agr .a-sigs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;margin-top:22px;break-inside:avoid;page-break-inside:avoid}' +
+  '.agr .a-sigs>div{display:flex;flex-direction:column;gap:3px}' +
+  '.agr .a-sigs .a-ln{height:64px;border-bottom:2px solid #1a1a1a;display:flex;align-items:flex-end}' +
+  '.agr .a-sigs .a-ln img{max-height:60px;max-width:100%}' +
+  '.agr .a-sigs small{font-family:"IBM Plex Mono",Consolas,monospace;font-size:9.5px;letter-spacing:1px;color:#555}' +
+  '.agr .a-pf{border-top:1px solid #e5e5e5;padding:10px 40px;display:flex;justify-content:space-between;font-family:"IBM Plex Mono",Consolas,monospace;font-size:9.5px;color:#555;letter-spacing:1px}' +
+  '@media print{.agr .a-f,.agr .a-f.a-e{background:none;color:#1a1a1a;padding:0}.agr .a-pb{padding:18px 4px 8px}.agr .a-ph{padding:16px 20px}.agr .a-pf{padding:8px 4px}}' +
+  '</style>';
+
+function agrLong(iso) { if (!iso) return ''; var d = new Date(String(iso).slice(0, 10) + 'T12:00:00'); return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }); }
+function agrMoney(c) { return '$' + (c / 100).toFixed(2); }
+function agrStore() { return S.stores.find(function (x) { return x.id === S.store; }) || {}; }
+// the logo on the agreement's dark header: the store's own light logo (Ship Utah), otherwise the DHL plane
+function agrLogo() { return brandSet('brand_logo_dark_url') || new URL('brand/dhl-plane.png', location.href).href; }
+
+// everything the agreement needs, from a plan being opened (M) or an existing rental (b)
+async function agrData(src) {
+  var st = agrStore(), set = S.settings || {}, d = { src: src };
+  d.entity = String(set.mb_legal_name || '').trim() || st.name || '';
+  d.brand = st.pos_only ? (st.name || '') : 'DHL Express Service Point';
+  d.a1 = st.address || ''; d.city = st.location || '';
+  d.logo = agrLogo();
+  if (src.mode === 'open') {
+    var M = src.M, pc = planCalc(M.level, M.term, M.names, M.biz, true);
+    d.cust = T.customer; d.level = M.level; d.term = M.term; d.box = boxById(M.box).number;
+    d.months = pc.covered; d.start = MB.today; d.end = addMonthsISO(MB.today, pc.covered); d.price = pc.amount;
+    d.people = M.people.map(function (n) { return n.name; }); d.biz = M.businesses.map(function (n) { return n.name; });
+    d.extraNames = M.names; d.extraBiz = M.biz;
+  } else {
+    var b = src.b;
+    d.cust = { id: b.customer_id }; d.level = b.service_level; d.term = b.term; d.box = b.number;
+    d.months = b.term === '12' ? 12 + setN('mb_free_months', 2) : b.term === '6' ? 6 : 1; d.start = b.start_date; d.end = b.paid_through;
+    d.price = b.term === 'm2m' ? null : Math.round(Number(b.monthly_rate || 0) * 100) * (b.term === '12' ? 12 : 6) + ((b.addon_names || 0) * (setC('mb_addon_name') || 0) + (b.addon_businesses || 0) * (setC('mb_addon_business') || 0)) * (b.term === '12' ? 12 : 6);
+    d.people = (b.names || []).filter(function (n) { return n.kind === 'person'; }).map(function (n) { return n.name; });
+    d.biz = (b.names || []).filter(function (n) { return n.kind === 'business'; }).map(function (n) { return n.name; });
+    d.extraNames = b.addon_names || 0; d.extraBiz = b.addon_businesses || 0;
+  }
+  // the full customer record (home address, phone, email)
+  try { var rows = await run(sb.from('pos_customers').select('*').eq('id', d.cust.id).limit(1)); if (rows && rows[0]) d.cust = rows[0]; } catch (e) {}
+  if (d.cust.business_name && d.biz.indexOf(d.cust.business_name) < 0) d.biz.unshift(d.cust.business_name);
+  d.home = [d.cust.address_line1, d.cust.address_line2, [d.cust.city, [d.cust.state, d.cust.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(', ');
+  // fees from Settings, so the agreement always matches what is charged
+  d.setup = mbSetupFee(d.level); d.addonName = setC('mb_addon_name') || 0; d.addonBiz = setC('mb_addon_business') || 0;
+  d.keyFee = setC('mb_key_fee') || 1000; d.late = setC('mb_late_fee') || 0; d.fwdFee = setC('mb_forward_fee') || 0;
+  d.freeDays = setN('pkg_env_free_days', 7);
+  d.storage = PKG_TYPES.map(function (t) {
+    var free = setN('pkg_' + t[0] + '_free_days', 0), daily = setC('pkg_' + t[0] + '_daily_fee') || 0, rec = setC('pkg_' + t[0] + '_receive_fee') || 0;
+    return [t[1], t[2], 'After ' + free + (free === 1 ? ' day' : ' days'), (rec ? agrMoney(rec).replace('.00', '') + ' receiving fee + ' : '') + agrMoney(daily) + ' per day'];
+  });
+  return d;
+}
+
+// the agreement page. sigC / sigA: image sources (data URLs, or {{customer_signature}} / {{associate_signature}} for the saved copy)
+function agreementHtml(d, f) {
+  f = f || {};
+  var P = AGR_PLANS[d.level] || AGR_PLANS.personal, plan = levelName(d.level), e = esc;
+  var fill = function (v, ph) { return v ? '<span class="a-f">' + e(v) + '</span>' : '<span class="a-f a-e">' + e(ph) + '</span>'; };
+  var pmb = 'PMB ' + d.box, BOX = fill(String(d.box), '[Mailbox #]'), ENT = e(d.entity);
+  var cname = custName(d.cust);
+  var termTxt = d.term === '12' ? '12-month' : d.term === '6' ? '6-month' : 'month-to-month';
+  var monthly = d.extraNames * d.addonName + d.extraBiz * d.addonBiz;
+  var keyTxt = d.level === 'corporate' ? 'First extra key free, then ' + agrMoney(d.keyFee) + ' each' : agrMoney(d.keyFee) + ' each';
+  var fwd = d.level === 'personal' ? agrMoney(d.fwdFee) + ' handling fee + postage & materials' : 'Postage only';
+  var inclBiz = mbIncl(d.level, 'businesses');
+  var keys = Math.max(1, parseInt(f.keys, 10) || 1);
+  var n = 0, N = function () { return ++n; };
+  var sec = function (t, b) { return '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>' + t + ':</b> ' + b + '</p></div>'; };
+  var recips = [cname].concat(d.people).map(e).join(', ');
+  var bizs = d.biz.length ? d.biz.map(e).join(', ') : 'None';
+  var addTxt = monthly ? (d.extraNames ? d.extraNames + ' extra name' + (d.extraNames > 1 ? 's' : '') + ' × ' + agrMoney(d.addonName) : '') + (d.extraNames && d.extraBiz ? ' · ' : '') +
+    (d.extraBiz ? d.extraBiz + ' extra business' + (d.extraBiz > 1 ? 'es' : '') + ' × ' + agrMoney(d.addonBiz) : '') + ' = ' + agrMoney(monthly) + '/month' : 'None';
+  var ra = !!f.ra && P.ra;
+  var sigImg = function (src, alt) { return src ? '<img src="' + e(src) + '" alt="' + alt + '">' : ''; };
+  return '<div class="agr">' + AGR_CSS +
+    '<div class="a-ph"><div class="a-l"><img src="' + e(d.logo) + '" alt="' + e(d.brand) + '"><div><b>' + e(d.brand) + '</b><small>' + ENT.toUpperCase() + '</small></div></div>' +
+    '<div class="a-a">' + e(d.a1) + '<br>' + e(d.city) + '</div></div><div class="a-st"></div><div class="a-st2"></div>' +
+    '<div class="a-pb"><h2>Mailbox Service Agreement</h2>' +
+    '<p class="a-lead">This Agreement is between ' + fill(cname, '[Customer legal name]') + ', referred to as “Customer”, and ' + ENT + ', operating at ' + e(d.a1) + ', ' + e(d.city) + ', referred to as “Mail Service”. Both parties agree to the following terms.</p>' +
+    '<div class="a-sum">' +
+     '<div class="a-hl"><span class="k">MAILBOX</span><strong>' + e(pmb) + '</strong></div>' +
+     '<div class="a-hl"><span class="k">PLAN</span><strong>' + e(plan) + '</strong></div>' +
+     '<div><span class="k">TERM</span><strong>' + (d.term === 'm2m' ? 'Month to month' : d.term + ' months' + (d.term === '12' ? ' (+' + (d.months - 12) + ' free)' : '')) + '</strong></div>' +
+     '<div><span class="k">PLAN PRICE PAID</span><strong>' + (d.price == null ? '—' : agrMoney(d.price)) + '</strong></div>' +
+     '<div><span class="k">START</span><strong>' + e(agrLong(d.start)) + '</strong></div>' +
+     '<div><span class="k">SERVICE THROUGH</span><strong>' + e(agrLong(d.end)) + '</strong></div>' +
+     '<div><span class="k">KEYS ISSUED</span><strong>' + keys + '</strong></div>' +
+     '<div><span class="k">SETUP FEE</span><strong>' + (d.setup ? agrMoney(d.setup) : 'Waived') + '</strong></div>' +
+     '<div style="grid-column:span 2"><span class="k">NAMES ON BOX</span><strong>' + recips + '</strong></div>' +
+     '<div style="grid-column:span 2"><span class="k">BUSINESSES ON BOX</span><strong>' + bizs + '</strong></div>' +
+     '<div style="grid-column:span 2"><span class="k">MONTHLY ADD-ONS</span><strong>' + e(addTxt) + '</strong></div>' +
+     '<div><span class="k">REGISTERED AGENT</span><strong>' + (ra ? 'Yes' : 'No') + '</strong></div>' +
+     '<div><span class="k">AUTO-RENEWAL</span><strong>' + (f.auto ? 'Card on file' : '<span class="a-f a-e">Required</span>') + '</strong></div>' +
+    '</div>' +
+    sec('Contract', 'By completing this Agreement and PS Form 1583, which will be made available to the United States Postal Service® (USPS), Customer appoints Mail Service as agent for the receipt of mail and packages through common carriers for a period not to exceed that for which rent has been paid in advance. Customer will pick up mail and other shipments at least once each week or make other suitable arrangements, in advance, with Mail Service.') +
+    sec('Plan and Term', 'Customer selects the <b>' + e(plan) + '</b> plan for a <b>' + termTxt + '</b> term' + (d.term === '12' ? '. Because Customer prepaid 12 months, the term includes ' + (d.months - 12) + ' additional months at no charge (' + d.months + ' months of service)' : '') + '. Mailboxes are sold by plan, not by box size: Mail Service assigns a box size that fits Customer\'s expected volume at no extra charge. A business name, LLC filing or business mail on the mailbox requires the Business or Corporate plan.') +
+    sec('Lawful Use', 'Customer will not use ' + BOX + ' or Mail Service for any unlawful, illegitimate or fraudulent purpose, or for any purpose prohibited by the USPS. Customer\'s use of ' + BOX + ' shall conform to this Agreement and all applicable federal, state and local laws. Each individual or entity must complete a separate PS Form 1583 to be authorized to receive mail or packages at Mail Service.') +
+    sec('Keys', 'Mail Service issues ' + keys + ' mailbox key' + (keys > 1 ? 's' : '') + ' to Customer, who may collect mail during the business hours posted by Mail Service. Mailbox keys remain the property of Mail Service and may not be duplicated or modified. Additional keys are available for a fee (' + e(keyTxt) + '). The relationship of the parties is one of bailment and not landlord and tenant.') +
+    sec('Delivery by USPS', 'Customer releases the USPS and its representatives from any liability or responsibility for mail delivered to Mail Service by USPS personnel. All collection, distribution, handling, forwarding or other related services are separate, non-related transactions between Customer and Mail Service.') +
+    sec('Delivery by Mail Service', 'Once Mail Service has placed Customer\'s mail in ' + BOX + ', the mail is deemed delivered, and Mail Service is not responsible for loss, theft or damage. Mail Service emails Customer for every package received. Packages too large for the mailbox are held at the counter and may require a signature on pickup. Mail Service is not responsible for the failure of the USPS or other carriers to deliver on time or undamaged.') +
+    sec('Authorized Collector', 'Customer is the Authorized Collector of mail as defined by the USPS. If Customer appoints another person to collect mail or shipments, Customer must provide that person\'s name and identification to Mail Service and update PS Form 1583. Mail Service may treat possession of a key as evidence of authority to collect mail.') +
+    sec('Identification', 'Per USPS regulation, Customer\'s photo and address identification must be current. Customer provided a ' + e(String(f.idType || '').toLowerCase() || '[photo ID]') + ' (PS Form 1583, Section 8e) and a ' + e(String(f.addrType || '').toLowerCase() || '[proof of address]') + ' (Section 9g). Customer must provide updated photo identification if it expires during the term and must notify Mail Service of any change in permanent address. Photo ID expires on: ' + fill(f.idExp ? agrLong(f.idExp) : '', '[Expiration date]') + '.') +
+    sec('Mail Forwarding', 'Mail forwarding is available as a separate service while this Agreement is active and paid: ' + e(fwd) + ' on the ' + e(plan) + ' plan. USPS regulation requires a new PS Form 1583 each time Customer\'s official forwarding address changes. Mail delivered to Mail Service by the USPS is considered delivered, and any later physical or electronic forwarding is a separate, non-related transaction.') +
+    sec('Compliance', 'Customer will use services in accordance with Mail Service rules and USPS regulations, and local, state and federal law. Requests for updated identification or other required information will be made in writing and delivered to ' + BOX + '. Failure to promptly supply requested information may result in cancellation of service without notice, refund or mail forwarding.') +
+    sec('Confidentiality', 'Information provided by Customer is kept confidential and will not knowingly be disclosed without Customer\'s prior consent, except for law enforcement or postal operation purposes, in which case Mail Service will cooperate fully. Law enforcement includes all city, county, state or federal agencies or their representatives acting in an official capacity.') +
+    sec('Authorized Recipients', 'The ' + e(plan) + ' plan includes ' + e(P.names) + ' on the mailbox. Additional names are ' + agrMoney(d.addonName) + ' per name per month' + (inclBiz ? ' and additional businesses are ' + agrMoney(d.addonBiz) + ' per business per month' : '') + '. Every recipient must complete a separate PS Form 1583 and provide required documentation before Mail Service can accept mail on their behalf; minor children must be listed on PS Form 1583. All employees receiving mail for a registered company must be listed on PS Form 1583, or the company name must appear on every mail piece. Mail for unregistered individuals, companies or employees will be marked “Undeliverable” per USPS regulation and returned to sender.') +
+    sec('Package Allowance and Plan Changes', 'The ' + e(plan) + ' plan includes <b>' + e(P.pk) + '</b> packages per month. If Customer exceeds the allowance two months in a row, Mail Service will move Customer up a plan and prorate the difference for the remainder of the term. If business mail or a business name appears on a Personal mailbox, Mail Service will move Customer to the Business plan the following month and prorate the difference. In either case Customer remains on the higher plan for the following renewal. Mail Service does not charge per-package fees.' + (d.level === 'corporate' ? ' “Unlimited” means normal business volume; anything unusual, such as pallets or daily bulk freight, requires manager approval.' : '')) +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Package Holding and Storage:</b> Packages not placed in the mailbox are held free for ' + d.freeDays + ' days on every plan. After the free hold, storage is charged per day by package type:</p>' +
+     '<table class="a-t"><thead><tr><th>Package type</th><th>Size</th><th>Charges start</th><th>Rate</th></tr></thead><tbody>' + d.storage.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + e(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>' +
+    sec('Restrictions', 'Parcels for Customer will be delivered by common carrier only. Truck-line, freight, crate or pallet deliveries require advance approval from Mail Service and are subject to the receiving and storage fees above. No hazardous or dangerous material will be delivered to Customer. Personal deliveries or deliveries without an established chain of custody will not be accepted. Failure to follow these stipulations may result in additional fees and/or termination of service.') +
+    sec('Indemnity', 'Customer agrees to protect, indemnify and hold harmless Mail Service from and against any and all claims, demands and causes of action of any nature relating to Customer\'s use of Mail Service facilities or services.') +
+    sec('Liability', 'If Mail Service commits or fails to commit an act that disrupts service and Customer suffers a loss, Mail Service\'s liability is limited to the Mail Service fees paid by Customer for service not yet received or $100, whichever is less. Mail Service is not liable for incidental or consequential damages.') +
+    sec('Accountable Mail', 'Per USPS regulations, Mail Service will accept all types of properly addressed mail for registered recipients, including certified, insured, registered and restricted mail. C.O.D. charges must be paid to Mail Service before C.O.D. packages are accepted. Properly addressed accountable mail may not be refused and returned to sender by Customer.') +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Fees:</b> Mail Service fees are due and payable in advance. Mail Service does not provide refunds if Customer cancels or if Mail Service terminates service with cause; only plan upgrades are prorated. Shipping and print discounts included in Customer\'s plan apply to retail prices for the boxholder\'s own orders and cannot be combined with other promotions. Mail Service may charge fees for additional services, for failure to follow requirements, or for failure to respond to requests for USPS-required information.</p>' +
+     '<table class="a-t"><thead><tr><th>Fee</th><th>Amount</th></tr></thead><tbody>' +
+     '<tr><td>Setup fee</td><td>' + (d.setup ? agrMoney(d.setup) + ' one time' : 'Waived on ' + e(plan)) + '</td></tr>' +
+     '<tr><td>Additional name beyond included</td><td>' + agrMoney(d.addonName) + ' per month</td></tr>' +
+     '<tr><td>Additional business beyond included</td><td>' + (inclBiz ? agrMoney(d.addonBiz) + ' per month' : 'Not available on ' + e(plan)) + '</td></tr>' +
+     '<tr><td>Extra mailbox key</td><td>' + e(keyTxt) + '</td></tr>' +
+     '<tr><td>Mail forwarding</td><td>' + e(fwd) + '</td></tr>' +
+     '<tr><td>Late fee</td><td>' + (d.late ? agrMoney(d.late) + ' when renewed after expiration' : 'None') + '</td></tr>' +
+     '</tbody></table></div>' +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Addressing:</b> Customer\'s mailing address must conform to USPS DMM regulation. Customer shall use only the designation “PMB” or “#” with the mailbox number. No other designation is valid, including suite, apt, dept or other physical designators. The USPS may refuse to deliver mail without the “PMB” or “#” designation. Customer is responsible for notifying correspondents of the correct address format:</p>' +
+     '<div class="a-addr">' + fill(cname, '[Customer name]') + '<br>' + e(d.a1) + ' ' + e(pmb) + '<br>' + e(d.city) + '</div></div>' +
+    sec('End of Term', 'At the end of the term or on cancellation, Customer agrees not to submit a Change of Address Order with the USPS. Customer is solely responsible for notifying correspondents of a new address before cancelling. Mail Service does not forward mail for customers without an active, paid Mailbox Service Agreement. This constitutes a “Do Not Forward” agreement per DMM 508.1.8.3.b.') +
+    sec('Failure to Pay', 'Failure to pay rent in advance will result in termination of mail services. Customer understands that per USPS regulation, Mail Service must continue to accept mail for Customer for 180 days after termination, and will not release this mail to Customer without payment in full for services rendered. Mail Service will handle such mail in accordance with USPS DMM regulations.') +
+    sec('Termination With Cause', 'Repeated failure to follow USPS or Mail Service requirements will result in termination of services. Suspicious activity will be reported to the U.S. Postal Inspection Service (USPIS), and mail will be handled according to USPIS instructions during any investigation.') +
+    sec('Auto-Renewal', 'Auto-renewal is required on every mailbox. Customer\'s card is stored encrypted with Mail Service\'s card processor. Mail Service will email Customer and place a printed invoice in ' + BOX + ' two (2) weeks before the renewal date, and will renew the mailbox one (1) week before the expiration date for the same term at the store\'s then-current price, providing a receipt. To cancel, Customer must notify Mail Service in writing at least 21 days before the expiration date.') +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Included Services — ' + e(plan) + ' plan:</b> a real street address (not a P.O. Box), packages from all carriers, an email alert for every package, and call-in mail checks during business hours, plus:</p>' +
+     '<table class="a-t"><thead><tr><th>Benefit</th><th>' + e(plan) + '</th></tr></thead><tbody>' +
+     '<tr><td>Packages per month</td><td>' + e(P.pk) + '</td></tr><tr><td>Names on box</td><td>' + e(P.names) + '</td></tr>' +
+     '<tr><td>Business address / LLC filing</td><td>' + e(P.biz) + '</td></tr><tr><td>Free package hold</td><td>' + d.freeDays + ' days</td></tr>' +
+     '<tr><td>Notary</td><td>' + e(P.notary) + '</td></tr><tr><td>Fax (send/receive)</td><td>' + e(P.fax) + '</td></tr>' +
+     '<tr><td>Print &amp; copy</td><td>' + e(P.print) + '</td></tr><tr><td>Shipping &amp; packing</td><td>' + e(P.ship) + '</td></tr>' +
+     '<tr><td>Free business cards</td><td>' + e(d.term === '12' ? P.cards : (P.cards === '—' ? '—' : '12-month plans only')) + '</td></tr>' +
+     '<tr><td>Registered Agent</td><td>' + (P.ra ? (ra ? 'Included as add-on' : 'Available as add-on') : 'Not available') + '</td></tr>' +
+     '</tbody></table></div>' +
+    sec('Duration', 'The term of this Agreement is the initial period paid for by Customer and any renewal period paid for by Customer. Renewal for additional terms is at Mail Service\'s sole discretion. The terms of this Agreement extend to every individual or entity registered to ' + BOX + '.') +
+    '<div class="a-sec"><p><b>Customer contact:</b> ' + fill(d.cust.phone, '[Phone]') + ' · ' + fill(d.cust.email, '[Email]') + ' · Permanent address: ' + fill(d.home, '[Home address]') + '</p></div>' +
+    '<div class="a-sigs">' +
+     '<div><div class="a-ln">' + sigImg(f.sigC, 'Customer signature') + '</div><b>' + e(cname) + '</b><small>CUSTOMER · ' + e(agrLong(f.date || d.start)) + '</small></div>' +
+     '<div><div class="a-ln">' + sigImg(f.sigA, 'Agent signature') + '</div><b>' + e(f.agent || '') + '</b><small>' + ENT.toUpperCase() + ' · AGENT</small></div>' +
+    '</div></div>' +
+    '<div class="a-pf"><span>' + ENT.toUpperCase() + ' · MAILBOX SERVICE AGREEMENT</span><span>' + e(pmb) + '</span></div></div>';
+}
+function agrFill(html, sigC, sigA) { return String(html).split('{{customer_signature}}').join(sigC || '').split('{{associate_signature}}').join(sigA || ''); }
+
+// the sign screen. src = { mode: 'open', M } while opening a box, or { mode: 'later', b } for a box opened before agreements
+async function agreementModal(src) {
+  var d = await agrData(src);
+  var me = ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() || S.user.email;
+  var keep = src.mode === 'open' ? (src.M.agrForm || {}) : {};
+  var A = { type: 'agr', src: src, d: d, me: me, idType: keep.idType || AGR_ID_TYPES[0], idExp: keep.idExp || '', addrType: keep.addrType || AGR_ADDR_TYPES[0], keys: keep.keys || 1,
+    auto: !!keep.auto, ra: !!keep.ra, sigC: null, sigA: null };
+  S.modal = A;
+  var P = AGR_PLANS[d.level] || AGR_PLANS.personal;
+  var opt = function (list, cur) { return list.map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); };
+  modal('<div class="row" style="justify-content:space-between"><h2>Mailbox agreement · box ' + esc(d.box) + '</h2><span class="sub">' + esc(custName(d.cust)) + ' · ' + esc(levelName(d.level)) + '</span></div>' +
+    '<div class="agrwrap"><div class="agrform">' +
+    '<div class="grid2"><label class="lb"><span>Photo ID type</span><select class="sel" id="agIdType">' + opt(AGR_ID_TYPES, A.idType) + '</select></label>' +
+    '<label class="lb"><span>Photo ID expires</span><span class="fld"><input id="agIdExp" type="date" value="' + esc(A.idExp) + '" style="color-scheme:dark"></span></label></div>' +
+    '<div class="grid2"><label class="lb"><span>Proof of address</span><select class="sel" id="agAddr">' + opt(AGR_ADDR_TYPES, A.addrType) + '</select></label>' +
+    '<label class="lb"><span>Keys issued</span><span class="fld"><input id="agKeys" type="number" min="1" value="' + A.keys + '"></span></label></div>' +
+    (P.ra ? '<label class="row" style="gap:10px;cursor:pointer;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="agRa"' + (A.ra ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Registered Agent add-on</span></label>' : '') +
+    '<label class="row" style="gap:10px;cursor:pointer;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="agAuto"' + (A.auto ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span style="flex:1;min-width:0"><b>Card saved for auto-renewal</b> (required: no auto-renewal, no box)</span></label>' +
+    (!d.home ? '<div class="tag o" style="padding:8px 10px">No home address on file. Add it to the customer (Edit) so it shows on the agreement.</div>' : '') +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Customer signature</span><div class="agpad"><canvas id="agSigC" aria-label="Customer signature pad"></canvas></div><button class="btn sm" style="align-self:flex-start" data-act="agClear" data-k="sigC">Clear</button></div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Associate signature · ' + esc(me) + '</span><div class="agpad"><canvas id="agSigA" aria-label="Associate signature pad"></canvas></div><button class="btn sm" style="align-self:flex-start" data-act="agClear" data-k="sigA">Clear</button></div>' +
+    '<div class="sub" id="agNeed"></div>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="agCancel">' + (src.mode === 'open' ? 'Back' : 'Cancel') + '</button>' +
+    '<button class="btn" style="flex:1" data-act="agPrint">Print agreement</button>' +
+    '<button class="btn y" style="flex:2" data-act="agDone">' + (src.mode === 'open' ? 'Done — add to ticket' : 'Save agreement') + '</button></div>' +
+    '</div><div class="agrprev" id="agPrev"></div></div>', 'wide');
+  ['agIdType', 'agIdExp', 'agAddr', 'agKeys', 'agRa', 'agAuto'].forEach(function (id) { var el = $(id); if (el) { el.addEventListener('input', agRead); el.addEventListener('change', agRead); } });
+  agPad('agSigC', 'sigC'); agPad('agSigA', 'sigA');
+  agRender();
+}
+function agRead() {
+  var A = S.modal; if (!A || A.type !== 'agr') return;
+  A.idType = $('agIdType').value; A.idExp = $('agIdExp').value; A.addrType = $('agAddr').value;
+  A.keys = Math.max(1, parseInt($('agKeys').value, 10) || 1); A.ra = $('agRa') ? $('agRa').checked : false; A.auto = $('agAuto').checked;
+  agRender();
+}
+function agMissing(A) {
+  var m = [];
+  if (!A.idExp) m.push('photo ID expiration date'); if (!A.auto) m.push('card saved for auto-renewal');
+  if (!A.sigC) m.push('customer signature'); if (!A.sigA) m.push('associate signature');
+  return m;
+}
+function agForm(A) { return { idType: A.idType, idExp: A.idExp, addrType: A.addrType, keys: A.keys, auto: A.auto, ra: A.ra, sigC: A.sigC, sigA: A.sigA, agent: A.me, date: MB.today }; }
+function agRender() {
+  var A = S.modal; if (!A || A.type !== 'agr') return;
+  if ($('agPrev')) $('agPrev').innerHTML = agreementHtml(A.d, agForm(A));
+  var miss = agMissing(A);
+  if ($('agNeed')) $('agNeed').innerHTML = miss.length ? 'Still needed: ' + esc(miss.join(', ')) + '.' : '<span style="color:var(--green)">Ready to print and save.</span>';
+  document.querySelectorAll('[data-act=agPrint],[data-act=agDone]').forEach(function (b) { b.disabled = !!miss.length; });
+}
+function agPad(id, key) {
+  var cv = $(id); if (!cv) return; var ctx = cv.getContext && cv.getContext('2d'); if (!ctx) return;
+  var ratio = window.devicePixelRatio || 1, w = cv.clientWidth || 420, h = cv.clientHeight || 120;
+  cv.width = w * ratio; cv.height = h * ratio; ctx.scale(ratio, ratio); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
+  var down = false, last = null, ink = false;
+  var pos = function (e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('pointerdown', function (e) { down = true; last = pos(e); try { cv.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
+  cv.addEventListener('pointermove', function (e) { if (!down) return; var p = pos(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; ink = true; });
+  var up = function () { if (down && ink) { var A = S.modal; if (A && A.type === 'agr') { try { A[key] = cv.toDataURL('image/png'); } catch (x) {} agRender(); } } down = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointerleave', up); cv.addEventListener('pointercancel', up);
+  cv._clear = function () { ctx.clearRect(0, 0, cv.width, cv.height); ink = false; };
+}
+function agPrintHtml(html) { printHtml(html, true); }
+
+Object.assign(ACT, {
+  planSign: async function () {
+    var M = S.modal; if (!M || M.type !== 'plan') return;
+    if (!T.customer.id) return toast('Pick the box holder first', true);
+    if (!planCalc(M.level, M.term, M.names, M.biz, true).ok) return;
+    await agreementModal({ mode: 'open', M: M });
+  },
+  agClear: function (el) { var A = S.modal, k = el.dataset.k, cv = $(k === 'sigC' ? 'agSigC' : 'agSigA'); if (cv && cv._clear) cv._clear(); A[k] = null; agRender(); },
+  agCancel: function () {
+    var A = S.modal; if (!A || A.type !== 'agr') return;
+    if (A.src.mode === 'open') { A.src.M.agrForm = agForm(A); S.modal = A.src.M; planModal(A.src.M.mode); } else closeModal();
+  },
+  agPrint: function () { var A = S.modal; if (agMissing(A).length) return; agPrintHtml(agreementHtml(A.d, agForm(A))); A.printed = true; },
+  agDone: async function () {
+    var A = S.modal; if (!A || A.type !== 'agr' || agMissing(A).length) return;
+    var g = { version: AGR_VERSION, terms_html: agreementHtml(A.d, Object.assign(agForm(A), { sigC: '{{customer_signature}}', sigA: '{{associate_signature}}' })),
+      id_type: A.idType, id_expires: A.idExp, address_proof: A.addrType, keys: A.keys, auto_renew: true, registered_agent: !!(A.ra && (AGR_PLANS[A.d.level] || {}).ra),
+      customer_sig: A.sigC, associate_sig: A.sigA, associate_name: A.me, signed_at: new Date().toISOString() };
+    if (A.src.mode === 'open') { var M = A.src.M; M.agreement = g; M.agrForm = agForm(A); S.modal = M; return planOk(); }
+    await run(sb.rpc('pos_save_mailbox_agreement', { p_rental: A.src.b.rental_id, g: g }));
+    closeModal(); toast('Agreement saved for box ' + A.d.box); await loadBoard(); drawMailboxes(); return selectBox(A.src.b.id);
+  },
+  // box panel: reprint, email, or sign one now for an older box
+  mbAgrPrint: async function () {
+    var b = boxById(MB.sel); if (!b) return;
+    var rows = await run(sb.from('pos_mailbox_agreements').select('terms_html,customer_signature,associate_signature').eq('rental_id', b.rental_id).order('signed_at', { ascending: false }).limit(1));
+    if (!rows || !rows[0]) return toast('No agreement on file for this box', true);
+    agPrintHtml(agrFill(rows[0].terms_html, rows[0].customer_signature, rows[0].associate_signature));
+  },
+  mbAgrEmail: async function () {
+    var b = boxById(MB.sel); if (!b) return;
+    var r; try { r = await sb.functions.invoke('send-receipt', { body: { kind: 'mailbox_agreement', rental_id: b.rental_id } }); } catch (e) { r = { error: e }; }
+    var msg = null;
+    if (r.error) { msg = r.error.message || 'Email not sent'; try { if (r.error.context && r.error.context.json) { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } } catch (x) {} }
+    else if (r.data && r.data.error) msg = r.data.error;
+    if (msg) return toast('Email not sent: ' + msg, true);
+    toast('Agreement emailed to ' + ((r.data && r.data.to) || b.email));
+  },
+  mbAgrSign: function () { var b = boxById(MB.sel); if (b) return agreementModal({ mode: 'later', b: b }); }
+});
+function mbAgreementCard(b) {
+  var g = b.agreement;
+  return '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>Agreement</h2>' + (g
+    ? '<div class="sub">Signed ' + esc(new Date(g.signed_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + (g.associate_name ? ' by ' + esc(g.associate_name) : '') + '</div>' +
+      '<div class="row" style="gap:8px"><button class="btn sm" data-act="mbAgrPrint">Reprint</button>' + (b.email ? '<button class="btn sm" data-act="mbAgrEmail">Email a copy</button>' : '') + '</div>'
+    : '<div class="sub">No agreement on file.</div><button class="btn sm y" style="align-self:flex-start" data-act="mbAgrSign">Sign agreement now</button>') + '</section>';
+}
+
 function forwardModal() {
   var b = boxById(MB.sel); if (!b) return;
   if (T.customer.id && T.customer.id !== b.customer_id) return toast('The ticket has a different customer. Finish or hold it first.', true);
-  var fee = setC('mb_forward_fee');
+  var fee = b.service_level === 'business' || b.service_level === 'corporate' ? 0 : setC('mb_forward_fee');
   S.modal = { type: 'fwd', box: b.id };
   modal('<h2>Forward mail · box ' + b.number + '</h2><div class="sub">' + esc(holderName(b)) + '. Buy the label in Stamps.com, then enter what it cost and the tracking number.</div>' +
     '<div class="grid2"><label class="lb"><span>Stamps.com postage</span><span class="fld"><span class="pre">$</span><input id="fwPost" inputmode="decimal" placeholder="0.00"></span></label>' +
     '<label class="lb"><span>Tracking number</span><span class="fld"><input id="fwTrack" placeholder="Scan or type"></span></label></div>' +
-    '<div class="kv"><span>Forwarding fee (store setting)</span><b>' + (fee !== null ? $c(fee) : 'Not set') + '</b></div>' +
+    '<div class="kv"><span>Forwarding fee' + (fee === 0 ? ' (postage only on the ' + esc(levelName(b.service_level)) + ' plan)' : ' (store setting)') + '</span><b>' + (fee !== null ? $c(fee) : 'Not set') + '</b></div>' +
     (fee === null ? '<div class="sub">' + (isAdmin() ? 'Set the forwarding fee in Settings > Mailboxes.' : 'A manager can set the forwarding fee in Settings.') + ' Only the postage goes on the ticket for now.</div>' : '') +
     '<div class="sub">Postage is charged at cost. It goes on the ticket, and the customer pays at the counter. Charging a card on file comes with Square.</div>' +
     '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="fwdOk">Add to ticket</button></div>');
   $('fwPost').focus();
 }
 function fwdOk() {
-  var b = boxById(S.modal.box), post = cents($('fwPost').value), track = $('fwTrack').value.trim(), fee = setC('mb_forward_fee') || 0;
+  var b = boxById(S.modal.box), post = cents($('fwPost').value), track = $('fwTrack').value.trim(), fee = b.service_level === 'business' || b.service_level === 'corporate' ? 0 : (setC('mb_forward_fee') || 0);
   if (post === null || isNaN(post) || post <= 0) return toast('Enter the postage', true);
   if (!T.customer.id) setTicketCustomer({ id: b.customer_id, first_name: b.first_name, last_name: b.last_name, business_name: b.business_name, email: b.email, phone: b.phone });
   var g = 'mb' + (++_lineKey);
