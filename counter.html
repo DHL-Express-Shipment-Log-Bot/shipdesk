@@ -8,7 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.min.js"></script>
 <style>
-:root{--bg:#141414;--panel:#1f1f1f;--bar:#1a1a1a;--line:rgba(255,255,255,0.08);--line2:rgba(255,255,255,0.16);--mute:rgba(255,255,255,0.65);--dim:rgba(255,255,255,0.5);--y:#ffca05;--red:#d71736;--pink:#ff9bab;--green:#6ee7b7;--orange:#ffb38a}
+:root{--bg:#141414;--panel:#1f1f1f;--bar:#1a1a1a;--field:#141414;--line:rgba(255,255,255,0.08);--line2:rgba(255,255,255,0.16);--mute:rgba(255,255,255,0.65);--dim:rgba(255,255,255,0.5);--y:#ffca05;--on-y:#1a1a1a;--y-rgb:255,202,5;--red:#d71736;--pink:#ff9bab;--green:#6ee7b7;--orange:#ffb38a}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:#fff;font-family:'DM Sans',system-ui,sans-serif;font-size:14px}
 a{color:inherit;text-decoration:none}
@@ -17,15 +17,16 @@ input::placeholder{color:rgba(255,255,255,0.45)}
 .hidden{display:none !important}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:14px 24px;padding:12px 24px;border-bottom:1px solid var(--line);background:var(--bar)}
 .logo{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:700}
-.posbadge{padding:3px 8px;border-radius:7px;background:var(--y);color:#1a1a1a;font-size:13px;font-weight:700;letter-spacing:0.04em}
-.logo i{width:34px;height:34px;border-radius:9px;background:var(--y);display:flex;align-items:center;justify-content:center}
+.posbadge{padding:3px 8px;border-radius:7px;background:var(--y);color:var(--on-y);font-size:13px;font-weight:700;letter-spacing:0.04em}
+.logo i{width:34px;height:34px;border-radius:9px;background:var(--y);color:var(--on-y);display:flex;align-items:center;justify-content:center}
+.logo img.brandlogo{height:38px;width:auto;display:block}
 nav.tabs{display:flex;flex-wrap:wrap;gap:6px}
 nav.tabs button{padding:9px 16px;border-radius:9px;border:0;background:transparent;color:rgba(255,255,255,0.75);font-weight:600;cursor:pointer}
-nav.tabs button.on{background:var(--y);color:#1a1a1a;font-weight:700}
+nav.tabs button.on{background:var(--y);color:var(--on-y);font-weight:700}
 nav.tabs button:disabled{opacity:0.45;cursor:default}
 .hright{margin-left:auto;display:flex;align-items:center;gap:12px;color:var(--mute);font-size:13px}
 .pill{padding:6px 12px;border-radius:8px;background:rgba(255,255,255,0.07);font-weight:600;color:#fff}
-select.store{height:40px;padding:0 10px;border-radius:10px;background:#141414;color:#fff;border:1px solid var(--line2);font-weight:700}
+select.store{height:40px;padding:0 10px;border-radius:10px;background:var(--field);color:#fff;border:1px solid var(--line2);font-weight:700}
 main{padding:20px 24px 32px;display:flex;flex-direction:column;gap:16px;max-width:1600px}
 h1{margin:0;font-size:24px;letter-spacing:-0.01em}
 h2{margin:0;font-size:16px}
@@ -33,13 +34,13 @@ h2{margin:0;font-size:16px}
 .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
 .btn{height:44px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.22);background:transparent;color:#fff;font-weight:600;cursor:pointer;white-space:nowrap}
-.btn.y{background:var(--y);border-color:var(--y);color:#1a1a1a;font-weight:700}
+.btn.y{background:var(--y);border-color:var(--y);color:var(--on-y);font-weight:700}
 .btn.red{border-color:rgba(255,107,129,0.5);color:var(--pink);font-weight:700}
 .btn.redf{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
-.btn.soft{background:rgba(255,202,5,0.16);border-color:transparent;color:var(--y);font-weight:700}
+.btn.soft{background:rgba(var(--y-rgb),0.16);border-color:transparent;color:var(--y);font-weight:700}
 .btn.sm{height:36px;padding:0 12px;font-size:12px;font-weight:700}
 .btn:disabled{opacity:0.45;cursor:default}
-.fld{display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;border-radius:10px;background:#141414;border:1px solid var(--line2)}
+.fld{display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;border-radius:10px;background:var(--field);border:1px solid var(--line2)}
 .fld:focus-within{border-color:var(--y)}
 .fld input{flex:1;min-width:0;width:100%;background:transparent;border:0;outline:none;color:#fff;font-size:15px;font-weight:600}
 .fld .pre,.fld .suf{color:var(--dim);font-weight:600;white-space:nowrap;font-size:13px}
@@ -48,9 +49,9 @@ h2{margin:0;font-size:16px}
 .fld.bad{border-color:var(--red)}
 label.lb{display:flex;flex-direction:column;gap:6px}
 label.lb>span{font-size:12px;font-weight:600;color:var(--mute)}
-select.sel{height:44px;padding:0 10px;border-radius:10px;background:#141414;color:#fff;border:1px solid var(--line2);font-weight:600}
+select.sel{height:44px;padding:0 10px;border-radius:10px;background:var(--field);color:#fff;border:1px solid var(--line2);font-weight:600}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
-.bar.dirty{background:rgba(255,202,5,0.1);border-color:rgba(255,202,5,0.5)}
+.bar.dirty{background:rgba(var(--y-rgb),0.1);border-color:rgba(var(--y-rgb),0.5)}
 .bar .t{font-size:14px;font-weight:700}
 .bar.dirty .t{color:var(--y)}
 .layout{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
@@ -59,12 +60,12 @@ select.sel{height:44px;padding:0 10px;border-radius:10px;background:#141414;colo
 .side button.d{min-height:38px;padding:6px 10px;border-radius:9px;border:0;background:transparent;color:rgba(255,255,255,0.85);font-weight:600;display:flex;gap:8px;align-items:center;text-align:left;cursor:pointer;font-size:13px}
 .side button.d span:first-child{flex:1;min-width:0}
 .side button.d span:last-child{font-size:12px;opacity:0.7}
-.side button.d.on{background:rgba(255,202,5,0.14);color:var(--y)}
+.side button.d.on{background:rgba(var(--y-rgb),0.14);color:var(--y)}
 .content{flex:999 1 600px;min-width:0;display:flex;flex-direction:column;gap:12px}
 .tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;background:rgba(255,255,255,0.1)}
 .tag.o{background:rgba(255,138,76,0.2);color:var(--orange)}
 .tag.g{background:rgba(52,211,153,0.16);color:var(--green)}
-.tag.y{background:rgba(255,202,5,0.18);color:var(--y)}
+.tag.y{background:rgba(var(--y-rgb),0.18);color:var(--y)}
 .tablebox{overflow-x:auto}
 .linkbtn{background:none;border:0;padding:0;color:#fff;cursor:pointer;text-align:left;font:inherit}
 .linkbtn:hover .pname{text-decoration:underline}
@@ -74,7 +75,7 @@ table.t{width:100%;min-width:720px;border-collapse:separate;border-spacing:0;ove
 table.t th{font-size:12px;font-weight:600;color:var(--mute);text-align:left;padding:11px 14px;border-bottom:1px solid rgba(255,255,255,0.1)}
 table.t td,table.t tbody th{font-size:14px;padding:9px 14px;border-bottom:1px solid rgba(255,255,255,0.07);vertical-align:middle;text-align:left;color:#fff}
 table.t tbody tr:last-child td,table.t tbody tr:last-child th{border-bottom:0}
-table.t tr.sel td,table.t tr.sel th{background:rgba(255,202,5,0.07)}
+table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .r{text-align:right !important}
 .pname{font-weight:600}
 .psub{font-size:12px;color:var(--dim);margin-top:2px;font-weight:400}
@@ -97,7 +98,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(255,202,5,0.07)}
 .danger{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:12px;background:rgba(215,23,54,0.14);border:1px solid rgba(215,23,54,0.4)}
 .danger b{color:#ffb3bf}
 .slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.slot{min-height:46px;border-radius:10px;padding:8px;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;text-align:center;background:#141414;border:1px solid rgba(255,255,255,0.18)}
+.slot{min-height:46px;border-radius:10px;padding:8px;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;text-align:center;background:var(--field);border:1px solid rgba(255,255,255,0.18)}
 .slot.empty{background:transparent;border-style:dashed;color:var(--dim)}
 .setrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:10px 0;border-top:1px solid rgba(255,255,255,0.07)}
 .setrow .lbl{flex:1 1 240px;min-width:0}
@@ -111,7 +112,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(255,202,5,0.07)}
 .secnav{flex:1 1 220px;max-width:260px;display:flex;flex-direction:column;gap:4px;padding:8px;border-radius:16px;background:var(--panel);border:1px solid var(--line)}
 .secnav button{height:46px;padding:0 12px;border-radius:10px;border:0;background:transparent;color:rgba(255,255,255,0.85);font-weight:700;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px}
 .secnav button span{flex:1}
-.secnav button.on{background:rgba(255,202,5,0.14);color:var(--y)}
+.secnav button.on{background:rgba(var(--y-rgb),0.14);color:var(--y)}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:12px 18px;border-radius:12px;background:#2d6a4f;color:#fff;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,0.4);z-index:50}
 .toast.err{background:var(--red)}
 .center{min-height:80vh;display:flex;align-items:center;justify-content:center;padding:24px}
@@ -125,12 +126,12 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(255,202,5,0.07)}
 .pos .left{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px}
 .pos .ticket{flex:1 1 400px;max-width:520px;min-width:0;background:var(--panel);border:1px solid rgba(255,255,255,0.1);border-radius:16px;display:flex;flex-direction:column}
 .qbtns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-.qbtn{min-height:68px;border-radius:12px;border:1px solid rgba(255,255,255,0.14);background:#1f1f1f;color:#fff;font-weight:700;font-size:14px;cursor:pointer;padding:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center}
+.qbtn{min-height:68px;border-radius:12px;border:1px solid rgba(255,255,255,0.14);background:var(--panel);color:#fff;font-weight:700;font-size:14px;cursor:pointer;padding:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center}
 .qbtn small{font-weight:600;color:var(--mute);font-size:12px}
 .qbtn:active{background:#2a2a2a}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{height:36px;padding:0 13px;border-radius:18px;border:0;background:rgba(255,255,255,0.08);color:#fff;font-weight:700;font-size:13px;cursor:pointer}
-.chip.on{background:var(--y);color:#1a1a1a}
+.chip.on{background:var(--y);color:var(--on-y)}
 .plist{display:flex;flex-direction:column}
 .prow{display:flex;align-items:center;gap:12px;padding:10px 12px;border-top:1px solid rgba(255,255,255,0.07);background:transparent;border-left:0;border-right:0;border-bottom:0;color:#fff;text-align:left;cursor:pointer;width:100%}
 .prow:hover{background:rgba(255,255,255,0.04)}
@@ -153,16 +154,16 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(255,202,5,0.07)}
 .tots div{display:flex;justify-content:space-between;gap:10px}
 .tots .big{font-size:26px;font-weight:700;padding-top:6px}
 .tk-actions{padding:0 16px 16px;display:flex;flex-direction:column;gap:10px}
-.paybtn{height:58px;border-radius:14px;border:0;background:var(--y);color:#1a1a1a;font-size:19px;font-weight:700;cursor:pointer}
+.paybtn{height:58px;border-radius:14px;border:0;background:var(--y);color:var(--on-y);font-size:19px;font-weight:700;cursor:pointer}
 .paybtn:disabled{opacity:0.4;cursor:default}
 .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:20px;z-index:40}
-.modal{width:100%;max-width:520px;max-height:90vh;overflow-y:auto;background:#1f1f1f;border:1px solid rgba(255,255,255,0.14);border-radius:18px;padding:20px;display:flex;flex-direction:column;gap:14px}
+.modal{width:100%;max-width:520px;max-height:90vh;overflow-y:auto;background:var(--panel);border:1px solid rgba(255,255,255,0.14);border-radius:18px;padding:20px;display:flex;flex-direction:column;gap:14px}
 .modal h2{font-size:19px}
 .tender{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.tender button{height:54px;border-radius:12px;border:1px solid rgba(255,255,255,0.2);background:#141414;color:#fff;font-size:16px;font-weight:700;cursor:pointer}
-.seg{display:flex;gap:4px;padding:4px;border-radius:12px;background:#141414}
+.tender button{height:54px;border-radius:12px;border:1px solid rgba(255,255,255,0.2);background:var(--field);color:#fff;font-size:16px;font-weight:700;cursor:pointer}
+.seg{display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--field)}
 .seg button{flex:1;height:40px;border-radius:9px;border:0;background:transparent;color:rgba(255,255,255,0.8);font-weight:700;cursor:pointer}
-.seg button.on{background:var(--y);color:#1a1a1a}
+.seg button.on{background:var(--y);color:var(--on-y)}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06)}
 .stat{flex:1 1 150px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
 .stat div:first-child{font-size:12px;font-weight:600;color:var(--mute)}
@@ -175,13 +176,13 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(255,202,5,0.07)}
 .blist button.d{min-height:38px;padding:6px 10px;border-radius:9px;border:0;background:transparent;color:rgba(255,255,255,0.85);font-weight:600;display:flex;gap:8px;align-items:center;text-align:left;cursor:pointer;font-size:13px}
 .blist button.d span:first-child{flex:1;min-width:0}
 .blist button.d span:last-child{font-size:12px;opacity:0.7}
-.blist button.d.on{background:rgba(255,202,5,0.14);color:var(--y)}
+.blist button.d.on{background:rgba(var(--y-rgb),0.14);color:var(--y)}
 .bprods{flex:999 1 300px;min-width:0;max-height:60vh;overflow-y:auto}
 .lhead{position:sticky;top:0;background:var(--panel);padding:8px 12px 4px;font-weight:700;color:var(--y);font-size:13px;z-index:1}
 .cres{display:flex;align-items:center;gap:12px;padding:10px 12px;border-top:1px solid rgba(255,255,255,0.07);background:transparent;border-left:0;border-right:0;border-bottom:0;color:#fff;text-align:left;cursor:pointer;width:100%}
 .cres:hover{background:rgba(255,255,255,0.04)}
 .btnlist{display:flex;flex-direction:column;gap:6px}
-.btnrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:10px;background:#141414;border:1px solid rgba(255,255,255,0.12)}
+.btnrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:10px;background:var(--field);border:1px solid rgba(255,255,255,0.12)}
 .btnrow.drag{opacity:0.4}
 .btnrow.over{border-color:var(--y)}
 .btnrow .handle{cursor:grab;color:var(--dim);font-size:16px;padding:0 4px;user-select:none}
@@ -279,6 +280,15 @@ var SECTIONS = [
       { label: 'TikTok', inputs: [{ k: 'receipt_tiktok', type: 'text' }] }] },
     { title: 'Message at the bottom', note: 'Optional, on paper and email receipts and package emails. For example holiday hours or a promotion.', cols: ['Value'], rows: [
       { label: 'Message', inputs: [{ k: 'receipt_message', type: 'text' }] }] }] },
+  { id: 'brand', label: 'Branding', groups: [
+    { title: 'Colors', note: 'Leave empty for the standard ShipDesk look (DHL yellow). Colors are hex codes, for example #cd5930.', cols: ['Value'], rows: [
+      { label: 'Main color', help: 'Buttons, tabs and highlights on the POS screen; the email header line and Join Perks button.', inputs: [{ k: 'brand_color', type: 'text' }] },
+      { label: 'Header color', help: 'A dark color for the POS header; the screen background is a darker shade of it.', inputs: [{ k: 'brand_header', type: 'text' }] }] },
+    { title: 'Logos', note: 'Links to PNG images. Leave empty to show the store name instead.', cols: ['Value'], rows: [
+      { label: 'Logo for emails', help: 'Shown at the top of emailed receipts and package emails, on a light background.', inputs: [{ k: 'brand_logo_url', type: 'text' }] },
+      { label: 'Logo for the POS header', help: 'A white or light version, shown on the dark header.', inputs: [{ k: 'brand_logo_dark_url', type: 'text' }] },
+      { label: 'Logo for printed receipts', help: 'A black version; receipt printers print black only.', inputs: [{ k: 'brand_logo_print_url', type: 'text' }] },
+      { label: 'Small icon', help: 'Shown on the browser tab.', inputs: [{ k: 'brand_icon_url', type: 'text' }] }] }] },
   { id: 'square', label: 'Square', owner: true, groups: [] },
   { id: 'pin', label: 'My approval PIN', groups: [] },
   { id: 'log', label: 'Change log', groups: [] }
@@ -415,15 +425,31 @@ async function loadStore() {
 // ---------------------------------------------------------------------------
 // Shell
 // ---------------------------------------------------------------------------
-var LOGO = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1a1a1a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"></path><path d="M3 8l9 5 9-5M12 13v8"></path></svg>';
+// ---------- per-store branding (Settings > Branding). Stores without it keep the DHL yellow look ----------
+function brandSet(k) { var v = String((S.settings || {})[k] || '').trim(); return /^https?:\/\/\S+$/i.test(v) || /^#[0-9a-f]{6}$/i.test(v) ? v : ''; }
+function hexRgb(h) { h = h.replace('#', ''); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]; }
+function mixHex(h, toward, t) { var a = hexRgb(h), b = hexRgb(toward); return '#' + a.map(function (x, i) { return Math.round(x + (b[i] - x) * t).toString(16).padStart(2, '0'); }).join(''); }
+function lum(h) { return hexRgb(h).map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce(function (a, v, i) { return a + v * [0.2126, 0.7152, 0.0722][i]; }, 0); }
+function applyBrand() {
+  var st = document.documentElement.style, c = brandSet('brand_color'), hd = brandSet('brand_header');
+  ['--y', '--on-y', '--y-rgb', '--bar', '--panel', '--bg', '--field'].forEach(function (k) { st.removeProperty(k); });
+  if (c) { st.setProperty('--y', c); st.setProperty('--on-y', lum(c) > 0.42 ? '#1a1a1a' : '#ffffff'); st.setProperty('--y-rgb', hexRgb(c).join(',')); }
+  if (hd) { st.setProperty('--bar', hd); st.setProperty('--panel', mixHex(hd, '#000000', 0.12)); st.setProperty('--bg', mixHex(hd, '#000000', 0.38)); st.setProperty('--field', mixHex(hd, '#000000', 0.52)); }
+  var ic = brandSet('brand_icon_url'), link = document.querySelector('link[rel=icon]');
+  if (ic) { if (!link) { link = document.createElement('link'); link.rel = 'icon'; document.head.appendChild(link); } link.href = ic; }
+  else if (link) link.remove();
+  document.title = (brandSet('brand_logo_dark_url') ? storeName(S.store) + ' · ' : '') + 'ShipDesk POS';
+}
+var LOGO = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"></path><path d="M3 8l9 5 9-5M12 13v8"></path></svg>';
 
 function renderShell() {
+  applyBrand();
   var name = ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() || S.user.email;
   var storeCtl = multiStore()
     ? '<select class="store" id="storeSel" aria-label="Store">' + S.stores.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === S.store ? ' selected' : '') + '>' + esc(storeLabel(s.id)) + '</option>'; }).join('') + '</select>'
     : '<span class="pill">' + esc(storeLabel(S.store)) + '</span>';
   $('root').innerHTML =
-    '<header><div class="logo"><i>' + LOGO + '</i>ShipDesk<span class="posbadge">POS</span></div>' +
+    '<header><div class="logo">' + (brandSet('brand_logo_dark_url') ? '<img class="brandlogo" src="' + esc(S.settings.brand_logo_dark_url) + '" alt="' + esc(storeName(S.store)) + '">' : '<i>' + LOGO + '</i>ShipDesk') + '<span class="posbadge">POS</span></div>' +
     '<nav class="tabs" aria-label="Sections">' +
     '<button data-act="tab" data-tab="counter" class="' + (S.tab === 'counter' ? 'on' : '') + '">Counter</button>' +
     '<button data-act="tab" data-tab="customers" class="' + (S.tab === 'customers' ? 'on' : '') + '">Customers</button>' +
@@ -584,7 +610,7 @@ function renderDrawer() {
       '<label class="lb"><span>Reorder level</span><span class="fld"><input id="f_ro" value="' + esc(f.reorder_level) + '" inputmode="numeric"></span></label>' +
       '<div class="lb" style="display:flex;flex-direction:column;gap:6px"><span style="font-size:12px;font-weight:600;color:var(--mute)">On hand here</span><b style="height:44px;display:flex;align-items:center;font-size:15px">' + (isNew ? 0 : (S.stock[f.id] || 0)) + '</b></div></div>' +
       '<div class="sub">The product list is shared by all stores. Price and counter button are for this store only. On hand changes through receiving stock or an adjustment with a reason.</div>' +
-      (edit ? '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="f_pin"' + (f.pinned ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:#ffca05"><span>Counter button at this store</span></label>' : '') +
+      (edit ? '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="f_pin"' + (f.pinned ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Counter button at this store</span></label>' : '') +
       '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="closeDrawer">Cancel</button><button class="btn y" style="flex:1" data-act="saveProduct"' + (S.busy ? ' disabled' : '') + '>' + (isNew ? 'Add product' : 'Save product') + '</button></div>' +
       (!isNew ? (S.confirmDel
         ? '<div class="danger"><b>Delete ' + esc(f.name) + '?</b><div class="sub">It comes off the product list and counter buttons at every store. Past sales keep their record. The deletion is logged.</div><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="keepProduct">Keep it</button><button class="btn redf" style="flex:1" data-act="deleteProduct">Delete</button></div></div>'
@@ -759,7 +785,7 @@ async function confirmDeleteDept() {
 // ---------------------------------------------------------------------------
 function setVal(k) { if (k in S.setEdits) return S.setEdits[k]; var v = S.settings[k]; return v == null ? '' : String(v); }
 function setDirty() { return Object.keys(S.setEdits).filter(function (k) { var v = S.settings[k]; return S.setEdits[k] !== (v == null ? '' : String(v)); }); }
-function setBad(k) { var f = FIELD[k], v = setVal(k); if (f && (k === 'receipt_from_email' || k === 'receipt_reply_to') && v !== '') return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim()); if (f && /^receipt_(perks_url|facebook|instagram|tiktok)$/.test(k) && v !== '') return !/^https?:\/\/\S+$/i.test(v.trim()); if (!f || f.type === 'text' || v === '') return false; var n = num(v); return isNaN(n) || n < 0 || (f.type === 'int' && Math.floor(n) !== n); }
+function setBad(k) { var f = FIELD[k], v = setVal(k); if (f && (k === 'receipt_from_email' || k === 'receipt_reply_to') && v !== '') return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim()); if (f && /^(receipt_(perks_url|facebook|instagram|tiktok)|brand_(logo_url|logo_dark_url|logo_print_url|icon_url))$/.test(k) && v !== '') return !/^https?:\/\/\S+$/i.test(v.trim()); if (f && /^brand_(color|header)$/.test(k) && v !== '') return !/^#[0-9a-f]{6}$/i.test(v.trim()); if (!f || f.type === 'text' || v === '') return false; var n = num(v); return isNaN(n) || n < 0 || (f.type === 'int' && Math.floor(n) !== n); }
 function visibleSections() { return SECTIONS.filter(function (s) { return !s.owner || isOwner(); }); }
 
 function renderSettings() {
@@ -785,7 +811,7 @@ function renderSettings() {
         return '<div class="setrow"><div class="lbl"><b>' + esc(r.label) + '</b>' + (r.help ? '<div>' + esc(r.help) + '</div>' : '') + '</div>' +
           r.inputs.map(function (f) {
             var v = setVal(f.k), cls = 'fld' + ((f.k in S.setEdits && S.setEdits[f.k] !== (S.settings[f.k] == null ? '' : String(S.settings[f.k]))) ? ' edited' : '') + (v === '' ? ' empty' : '') + (setBad(f.k) ? ' bad' : '');
-            return '<label class="' + cls + (f.type === 'text' && /receipt_/.test(f.k) ? ' wide' : '') + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
+            return '<label class="' + cls + (f.type === 'text' && /^(receipt_|brand_)/.test(f.k) ? ' wide' : '') + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
               '<input data-set="' + f.k + '" aria-label="' + esc(f.label) + '" value="' + esc(v) + '" placeholder="Not set"' + (f.type === 'text' ? '' : ' inputmode="decimal"') + (edit ? '' : ' disabled') + '>' +
               (f.suf ? '<span class="suf">' + esc(f.suf) + '</span>' : '') + '</label>';
           }).join('') + '</div>';
@@ -816,6 +842,7 @@ async function saveSettings() {
   try {
     await run(sb.from('pos_store_settings').upsert({ store_id: S.store, settings: next }, { onConflict: 'store_id' }));
     S.settings = next; S.setEdits = {};
+    if (d.some(function (k) { return /^brand_/.test(k); })) { renderShell(); }
     toast('Saved ' + d.length + (d.length === 1 ? ' change' : ' changes'));
   } catch (e) { fail(e); }
   S.busy = false; renderSettings();
@@ -1326,7 +1353,8 @@ async function emailReceipt(ticketId, to) {
 // ---------- printing (the Citizen driver opens the cash drawer on each print) ----------
 function storeHeader() {
   var s = S.stores.find(function (x) { return x.id === S.store; }) || {};
-  return '<div class="c b">' + esc(s.name || '') + '</div>' + (s.address ? '<div class="c">' + esc(s.address) + '</div>' : '') + (s.location ? '<div class="c">' + esc(s.location) + '</div>' : '');
+  var pl = brandSet('brand_logo_print_url');
+  return (pl ? '<div class="c"><img src="' + esc(pl) + '" alt="' + esc(s.name || '') + '" style="width:48mm;height:auto"></div>' : '<div class="c b">' + esc(s.name || '') + '</div>') + (s.address ? '<div class="c">' + esc(s.address) + '</div>' : '') + (s.location ? '<div class="c">' + esc(s.location) + '</div>' : '');
 }
 function printHtml(html) { $('printArea').innerHTML = html; try { window.print(); } catch (e) {} }
 function printReceipt(sale) {
@@ -1889,7 +1917,7 @@ document.addEventListener('keydown', function (e) {
 // ---------------------------------------------------------------------------
 var MB = { boxes: [], today: null, filter: 'all', q: '', sel: null, mode: null, view: 'grid', hist: [] };
 var LEVELS = [['personal', 'Personal'], ['business', 'Business'], ['corporate', 'Corporate']];
-var MB_STATUS = { open: ['Open', '#141414', 'rgba(255,255,255,0.75)', 'rgba(255,255,255,0.25)'], active: ['Active', '#1f3d33', '#8de3bb', '#2d6a4f'],
+var MB_STATUS = { open: ['Open', 'var(--field)', 'rgba(255,255,255,0.75)', 'rgba(255,255,255,0.25)'], active: ['Active', '#1f3d33', '#8de3bb', '#2d6a4f'],
   renew: ['Renews in 30 days', '#4a3a00', '#ffd84d', '#ffca05'], late: ['Past due', '#4a1620', '#ff9bab', '#d71736'], out: ['Out of service', '#2a2a2a', 'rgba(255,255,255,0.4)', 'rgba(255,255,255,0.12)'] };
 
 function deptByName(n) { return S.depts.find(function (d) { return d.name.toLowerCase() === n.toLowerCase(); }); }
@@ -1988,7 +2016,7 @@ function drawMbPanel() {
   var b = boxById(MB.sel);
   if (!b) { el.innerHTML = '<section class="card sub">Pick a box to open, renew, forward mail or see its history. Type a box number and press Enter to jump to it.</section>'; return; }
   var st = MB_STATUS[b.status], h = '<section class="card" style="display:flex;flex-direction:column;gap:12px">' +
-    '<div class="row" style="gap:12px;flex-wrap:nowrap"><span style="min-width:58px;height:52px;border-radius:12px;background:var(--y);color:#1a1a1a;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;padding:0 8px">' + b.number + '</span>' +
+    '<div class="row" style="gap:12px;flex-wrap:nowrap"><span style="min-width:58px;height:52px;border-radius:12px;background:var(--y);color:var(--on-y);display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;padding:0 8px">' + b.number + '</span>' +
     '<div style="flex:1;min-width:0"><b style="font-size:17px">' + (b.rental_id ? esc(holderName(b)) : 'Box ' + b.number) + '</b><div class="psub">' + esc([b.rental_id && b.business_name && (b.first_name || b.last_name) ? b.business_name : '', b.size, b.lock_number ? 'Lock ' + b.lock_number : ''].filter(Boolean).join(' · ') || 'No size or lock number yet') + '</div></div>' +
     '<span class="tag" style="background:' + st[1] + ';color:' + st[2] + '">' + st[0] + '</span></div>';
   if (b.rental_id) {
@@ -2011,8 +2039,8 @@ function drawMbPanel() {
   }
   if (canEditStore()) {
     h += MB.mode === 'edit'
-      ? '<div class="card" style="display:flex;flex-direction:column;gap:10px;background:#141414"><b>Edit box ' + b.number + '</b><div class="grid2"><label class="lb"><span>Size</span><span class="fld"><input id="ebSize" value="' + esc(b.size || '') + '"></span></label><label class="lb"><span>Lock number</span><span class="fld"><input id="ebLock" value="' + esc(b.lock_number || '') + '"></span></label></div>' +
-        '<label class="lb"><span>Notes</span><span class="fld"><input id="ebNotes" value="' + esc(b.notes || '') + '"></span></label><label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="ebIn"' + (b.in_service ? ' checked' : '') + (b.rental_id ? ' disabled' : '') + ' style="width:20px;height:20px;accent-color:#ffca05"><span>In service' + (b.rental_id ? ' (close the rental first to take it out)' : '') + '</span></label>' +
+      ? '<div class="card" style="display:flex;flex-direction:column;gap:10px;background:var(--field)"><b>Edit box ' + b.number + '</b><div class="grid2"><label class="lb"><span>Size</span><span class="fld"><input id="ebSize" value="' + esc(b.size || '') + '"></span></label><label class="lb"><span>Lock number</span><span class="fld"><input id="ebLock" value="' + esc(b.lock_number || '') + '"></span></label></div>' +
+        '<label class="lb"><span>Notes</span><span class="fld"><input id="ebNotes" value="' + esc(b.notes || '') + '"></span></label><label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="ebIn"' + (b.in_service ? ' checked' : '') + (b.rental_id ? ' disabled' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>In service' + (b.rental_id ? ' (close the rental first to take it out)' : '') + '</span></label>' +
         '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbCancelMode">Cancel</button><button class="btn y" style="flex:1" data-act="mbEditOk">Save box</button></div></div>'
       : '<button class="btn" data-act="mbEdit">Edit box (size, lock, notes)</button>';
   }
@@ -2303,7 +2331,7 @@ function drawPkPanel() {
     '<div style="flex:1;min-width:0"><b style="font-size:17px">' + esc(custName(c)) + '</b><div class="psub">' + esc([mine[0].box ? 'Box ' + mine[0].box : 'Hold agreement', c.phone, c.email].filter(Boolean).join(' · ')) + '</div></div></div>' +
     mine.map(function (k) {
       var f = pkFee(k);
-      return '<div style="padding:10px 12px;border-radius:12px;background:#141414;border:1px solid ' + (k.fee.days >= alert ? 'rgba(215,23,54,0.5)' : 'rgba(255,255,255,0.1)') + ';display:flex;flex-direction:column;gap:6px">' +
+      return '<div style="padding:10px 12px;border-radius:12px;background:var(--field);border:1px solid ' + (k.fee.days >= alert ? 'rgba(215,23,54,0.5)' : 'rgba(255,255,255,0.1)') + ';display:flex;flex-direction:column;gap:6px">' +
         '<div class="row" style="gap:8px;justify-content:space-between"><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="tag y">' + esc(k.shelf) + '</span></div>' +
         '<div class="psub">' + esc(pkTail(k.tracking)) + ' · in ' + esc(new Date(k.received_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' by ' + esc(k.received_by_name || '') +
         (k.recipient_name ? ' · label: ' + esc(k.recipient_name) : '') + (k.notes ? ' · ' + esc(k.notes) : '') + '</div>' +
@@ -2329,11 +2357,11 @@ function drawReceive() {
   var chips = function (act, items, cur) { return '<div class="chips">' + items.map(function (x) { var v = Array.isArray(x) ? x[0] : x, l = Array.isArray(x) ? x[1] : x; return '<button class="chip' + (v === cur ? ' on' : '') + '" data-act="' + act + '" data-v="' + esc(v) + '">' + esc(l) + '</button>'; }).join('') + '</div>'; };
   var who;
   if (R.cust) {
-    who = '<div class="row" style="gap:10px;flex-wrap:nowrap;padding:10px;border-radius:12px;background:#141414"><span class="avatar">' + esc(initials(R.cust)) + '</span><div style="flex:1;min-width:0"><b>' + esc(custName(R.cust)) + '</b>' +
+    who = '<div class="row" style="gap:10px;flex-wrap:nowrap;padding:10px;border-radius:12px;background:var(--field)"><span class="avatar">' + esc(initials(R.cust)) + '</span><div style="flex:1;min-width:0"><b>' + esc(custName(R.cust)) + '</b>' +
       '<div class="psub">' + esc([R.cust.box ? 'Box ' + R.cust.box : 'No box · hold agreement fees', R.cust.email || 'no email'].filter(Boolean).join(' · ')) + '</div></div><button class="btn sm" data-act="rcChange">Change</button></div>';
   } else if (R.newCust) {
     var f = function (id, label, type, ph) { return '<label class="lb"><span>' + label + '</span><span class="fld"><input id="' + id + '"' + (type ? ' type="' + type + '"' : '') + (ph ? ' placeholder="' + esc(ph) + '"' : '') + ' value="' + esc((R.prefill || {})[id] || '') + '"></span></label>'; };
-    who = '<div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:#141414"><b>New customer from the label</b>' +
+    who = '<div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:var(--field)"><b>New customer from the label</b>' +
       '<div class="grid2">' + f('rcFirst', 'First name') + f('rcLast', 'Last name') + '</div>' + f('rcBiz', 'Business (optional)') +
       '<div class="grid2">' + f('rcPhone', 'Phone (optional)', 'tel') + f('rcEmail', 'Email (optional)', 'email') + '</div>' +
       '<div class="sub">They are added as a customer with hold agreement fees, and the fees start today.</div>' +
@@ -2461,21 +2489,21 @@ function releaseModal() {
   modal('<h2>Release to ' + esc(custName(c)) + '</h2>' +
     '<div>' + mine.map(function (k) {
       var f = pkFee(k);
-      return '<label class="kv" style="cursor:pointer;align-items:center"><span class="row" style="gap:10px;flex-wrap:nowrap"><input type="checkbox" data-pkid="' + k.id + '"' + (M.ids.indexOf(k.id) > -1 ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:#ffca05">' +
+      return '<label class="kv" style="cursor:pointer;align-items:center"><span class="row" style="gap:10px;flex-wrap:nowrap"><input type="checkbox" data-pkid="' + k.id + '"' + (M.ids.indexOf(k.id) > -1 ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)">' +
         '<span><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="psub" style="display:block">' + esc(pkTail(k.tracking)) + ' · ' + esc(k.shelf) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days') + '</span></span></span>' +
         '<b' + (M.waive && f ? ' style="text-decoration:line-through;color:var(--dim)"' : '') + '>' + (f ? $c(f) : '—') + '</b></label>';
     }).join('') +
     (setup ? '<div class="kv"><span>Package hold agreement setup (first time)</span><b' + (M.waive ? ' style="text-decoration:line-through;color:var(--dim)"' : '') + '>' + $c(setup) + '</b></div>' : '') +
     '<div class="kv" style="font-size:17px"><b>Owed</b><b style="color:' + (owed ? 'var(--y)' : 'var(--green)') + '">' + (owed ? $c(owed) : 'Nothing') + '</b></div></div>' +
     (fees + setup ? (M.waive
-      ? '<div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:#141414"><b>Waiving ' + $c(fees + setup) + '</b><span class="fld"><input id="rlWaiveWhy" placeholder="Reason for waiving" value="' + esc(M.waiveWhy) + '"></span>' +
+      ? '<div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:var(--field)"><b>Waiving ' + $c(fees + setup) + '</b><span class="fld"><input id="rlWaiveWhy" placeholder="Reason for waiving" value="' + esc(M.waiveWhy) + '"></span>' +
         (role() === 'associate' ? '<span class="fld"><input id="rlPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Manager PIN" aria-label="Manager PIN" value="' + esc(M.pin) + '"></span>' : '') +
         '<button class="btn sm" data-act="rlWaive">Charge the fees</button></div>'
       : '<button class="btn sm" style="align-self:flex-start" data-act="rlWaive">Waive fees' + (role() === 'associate' ? ' · manager PIN' : '') + '</button>') : '') +
     '<label class="lb"><span>Picked up by</span><select class="sel" id="rlWho">' + opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (M.who === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') +
     '<option value="add"' + (M.who === 'add' ? ' selected' : '') + '>+ Add an authorized person…</option></select></label>' +
     (M.who === 'add' ? '<div class="row" style="gap:6px"><span class="fld" style="flex:2"><input id="rlNewName" placeholder="Name of the person picking up" value="' + esc(M.other) + '"></span><span class="fld" style="flex:1"><input id="rlNewPhone" type="tel" placeholder="Phone (optional)"></span></div><div class="sub">They are saved to ' + esc(custName(c)) + '’s authorized pickup list.</div>' : '') +
-    '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="rlId"' + (M.idOk ? ' checked' : '') + ' style="width:22px;height:22px;accent-color:#ffca05"><span><b>Photo ID checked</b></span></label>' +
+    '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="rlId"' + (M.idOk ? ' checked' : '') + ' style="width:22px;height:22px;accent-color:var(--y)"><span><b>Photo ID checked</b></span></label>' +
     '<label class="lb"><span>Staff notes (who picked up, anything else)</span><span class="fld"><input id="rlNotes" placeholder="For example: husband, showed driver license" value="' + esc(M.notes) + '"></span></label>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Signature</span><div style="position:relative;border-radius:12px;background:#fff;overflow:hidden;touch-action:none">' +
     '<canvas id="sigPad" style="display:block;width:100%;height:160px;cursor:crosshair"></canvas><span id="sigHint" style="position:absolute;left:14px;bottom:10px;color:#999;font-size:13px;pointer-events:none">Customer signs here</span></div>' +
