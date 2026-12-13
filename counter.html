@@ -315,7 +315,7 @@ var SECTIONS = [
       { label: 'Logo for the POS header', help: 'A white or light version, shown on the dark header.', inputs: [{ k: 'brand_logo_dark_url', type: 'text' }] },
       { label: 'Logo for printed receipts', help: 'A black version; receipt printers print black only.', inputs: [{ k: 'brand_logo_print_url', type: 'text' }] },
       { label: 'Small icon', help: 'Shown on the browser tab.', inputs: [{ k: 'brand_icon_url', type: 'text' }] }] }] },
-  { id: 'square', label: 'Square', owner: true, groups: [] },
+  { id: 'square', label: 'Square', groups: [] },
   { id: 'pin', label: 'My approval PIN', groups: [] },
   { id: 'log', label: 'Change log', groups: [] }
 ];
@@ -416,11 +416,15 @@ async function afterLogin() {
   S.stores = S.stores.filter(function (x) { return S.myStores.indexOf(x.id) > -1 || x.id === S.profile.store_id; })
     .sort(function (a, b) { var na = /^store\d+$/i.test(a.id), nb = /^store\d+$/i.test(b.id); return na !== nb ? (na ? -1 : 1) : a.id.localeCompare(b.id); });
   var saved = null; try { saved = localStorage.getItem('counter_store'); } catch (e) {}
+  var back = null; try { var qp = new URLSearchParams(location.search); if (qp.get('square')) { back = { square: qp.get('square'), store: qp.get('store'), msg: qp.get('msg') }; history.replaceState(null, '', location.pathname); } } catch (e) {}
+  if (back && back.store && S.myStores.indexOf(back.store) > -1) { saved = back.store; try { localStorage.setItem('counter_store', saved); } catch (e) {} }
   S.store = S.myStores.indexOf(saved) > -1 ? saved : (S.myStores.indexOf(S.profile.store_id) > -1 ? S.profile.store_id : (S.stores[0] && S.stores[0].id));
   try { var t = localStorage.getItem('counter_tab'); if (t === 'products' || t === 'customers' || t === 'mailboxes' || t === 'packages' || ((t === 'settings' || t === 'reports') && isAdmin())) S.tab = t; } catch (e) {}
   await loadCatalog();
   await loadStore();
+  if (back && isAdmin()) { S.tab = 'settings'; S.section = 'square'; }
   renderShell();
+  if (back) toast(back.square === 'linked' ? 'Square linked for ' + storeLabel(S.store) : (back.msg || 'Square was not linked'), back.square !== 'linked');
 }
 
 async function loadCatalog() {
@@ -445,6 +449,7 @@ async function loadStore() {
   S.buttons = res[3] || [];
   S.settings = (res[4] && res[4][0] && res[4][0].settings) || {};
   S.edits = {}; S.setEdits = {};
+  S.square = null; loadSquare().catch(function () {});
   await loadRegister();
 }
 
@@ -905,12 +910,94 @@ async function renderLog() {
   } catch (e) { fail(e); body.innerHTML = '<div class="empty">Could not load the change log.</div>'; }
 }
 
-function renderSquare() {
-  $('setBody').innerHTML = '<section class="card" style="display:flex;flex-direction:column;gap:12px"><div class="row"><h2>Square for ' + esc(storeLabel(S.store)) + '</h2><span class="tag">Owner only</span></div>' +
-    '<div class="sub">Each store links its own Square account and Terminal. You will sign in on Square’s own page, so ShipDesk never sees the password, and the connection key stays on the server.</div>' +
-    ['Link the Square account', 'Pair the Square Terminal', 'Run a $1 test charge'].map(function (t, i) {
-      return '<div class="setrow"><span class="tag y" style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:50%">' + (i + 1) + '</span><div class="lbl"><b>' + t + '</b></div><span class="tag">Not linked</span><button class="btn" disabled>' + ['Connect Square', 'Pair Terminal', 'Run test'][i] + '</button></div>';
-    }).join('') + '<div class="sub">Square linking arrives with the counter in the next build step.</div></section>';
+// ---------------------------------------------------------------------------
+// Square: each store links its own Square account and pairs its Square Terminal (Supabase function "square")
+// ---------------------------------------------------------------------------
+async function sqCall(action, extra) {
+  var r; try { r = await sb.functions.invoke('square', { body: Object.assign({ action: action, store: S.store }, extra || {}) }); } catch (e) { r = { error: e }; }
+  if (r.error) {
+    var msg = r.error.message || 'Square request failed';
+    try { if (r.error.context && r.error.context.json) { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } } catch (x) {}
+    if (r.error.name === 'FunctionsFetchError' || /Failed to send a request/i.test(msg)) msg = 'Couldn’t reach the square function in Supabase. Check it is deployed with exactly that name.';
+    else if (r.error.context && r.error.context.status === 404 && /Requested function was not found|NOT_FOUND/i.test(msg)) msg = 'There is no function named square in Supabase yet.';
+    throw new Error(msg);
+  }
+  if (r.data && r.data.error) throw new Error(r.data.error);
+  return r.data;
+}
+async function loadSquare() {
+  var st = S.store, d = null;
+  try { d = await sqCall('status'); } catch (e) { d = { linked: false, unavailable: e.message }; }
+  if (S.store === st) S.square = d;
+  return d;
+}
+function sqReady() { return !!(S.square && S.square.linked && S.square.device); }
+
+async function renderSquare() {
+  var body = $('setBody'); if (!body) return;
+  body.innerHTML = '<div class="spin">Checking Square…</div>';
+  var d = await loadSquare(); if (!$('setBody') || S.section !== 'square') return;
+  var step = function (n, title, state, html) {
+    return '<div class="setrow" style="align-items:flex-start"><span class="tag ' + (state === 'done' ? 'g' : 'y') + '" style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:50%;flex:none">' + (state === 'done' ? '✓' : n) + '</span>' +
+      '<div class="lbl" style="display:flex;flex-direction:column;gap:8px"><b>' + title + '</b>' + html + '</div></div>';
+  };
+  var h = '<section class="card" style="display:flex;flex-direction:column;gap:12px"><div class="row"><h2>Square for ' + esc(storeLabel(S.store)) + '</h2></div>' +
+    '<div class="sub">Each store links its own Square account and Terminal. You sign in on Square’s own page, so ShipDesk never sees the password. The connection stays on the server.</div>';
+  if (d.unavailable && !d.linked) {
+    h += '<div class="danger" style="padding:10px 12px"><b>Square isn’t set up in Supabase yet</b><div class="sub">' + esc(d.unavailable) + '</div></div></section>';
+    body.innerHTML = h; return;
+  }
+  // 1. link the account
+  h += step(1, 'Link the Square account', d.linked ? 'done' : '',
+    d.linked ? '<div class="sub">Linked to <b>' + esc(d.merchant_name || 'Square') + '</b>' + (d.connected_by ? ' by ' + esc(d.connected_by) : '') + (d.connected_at ? ' · ' + esc(new Date(d.connected_at).toLocaleDateString()) : '') + '</div>' +
+      (isOwner() ? '<div class="row" style="gap:8px"><button class="btn sm" data-act="sqLink">Link again</button><button class="btn sm red" data-act="sqUnlink">Unlink</button></div>' : '')
+    : isOwner() ? '<div class="sub">Square opens. Sign in with <b>this store’s</b> Square account and tap Allow. Square always asks you to sign in, so you won’t link the wrong account by mistake.</div><button class="btn y" style="align-self:flex-start" data-act="sqLink">Link Square</button>'
+      : '<div class="sub">The owner links this store’s Square account.</div>');
+  // 2. location
+  if (d.linked) {
+    h += step(2, 'Square location', d.location_id ? 'done' : '', d.location_id
+      ? '<div class="sub">' + esc(d.location_name || d.location_id) + (isOwner() ? ' · <button class="linkbtn" style="color:var(--y)" data-act="sqLocations">Change</button>' : '') + '</div><div id="sqLocs"></div>'
+      : '<div class="sub">This Square account has more than one location. Pick this store’s.</div><div id="sqLocs"></div>' + (isOwner() ? '' : '<div class="sub">The owner picks it.</div>'));
+  }
+  // 3. Terminal
+  if (d.linked && d.location_id) {
+    var p = d.pairing;
+    h += step(3, 'Pair the Square Terminal', d.device ? 'done' : '', d.device
+      ? '<div class="sub">Paired: ' + esc(d.device.name || 'Square Terminal') + '</div><div class="row" style="gap:8px"><button class="btn sm" data-act="sqTest">Send a $1.00 test to the Terminal</button><button class="btn sm" data-act="sqPair">Pair a new Terminal</button></div><div id="sqTestBox"></div>'
+      : p ? '<div style="font-size:34px;font-weight:700;letter-spacing:0.12em;color:var(--y)">' + esc(p.code) + '</div>' +
+          '<div class="sub">On the Square Terminal: if it’s signed in, sign out (Settings > Sign out). Then on the sign-in screen tap <b>Use a device code</b> and enter <b>' + esc(p.code) + '</b>.' + (p.pair_by ? ' The code works until ' + esc(new Date(p.pair_by).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '.' : '') +
+          ' This page checks every few seconds and shows Paired when it’s done.</div><div class="row" style="gap:8px"><button class="btn sm" data-act="sqPairCheck">Check now</button><button class="btn sm" data-act="sqPair">New code</button></div>'
+        : '<div class="sub">You need the Terminal in hand, connected to Wi-Fi. ShipDesk shows a code to type on it.</div>' + (isAdmin() ? '<button class="btn y" style="align-self:flex-start" data-act="sqPair">Get a pairing code</button>' : ''));
+  }
+  h += '<div class="sub" style="margin-top:4px">' + (sqReady() ? 'Ready: on the Counter, <b>Card</b> sends the amount to this Terminal.' : 'Until a Terminal is paired, card payments are entered by hand at the Counter.') +
+    ' Card refunds are done in the Square Dashboard, then recorded at the Counter.</div></section>';
+  body.innerHTML = h;
+  if (d.linked && !d.location_id && isOwner()) showSqLocations().catch(fail);
+  clearTimeout(renderSquare._t);
+  if (d.linked && d.pairing && !d.device) renderSquare._t = setTimeout(function () { if (S.section === 'square' && S.tab === 'settings') ACT.sqPairCheck(true).catch(function () {}); }, 4000);
+}
+async function showSqLocations() {
+  var el = $('sqLocs'); if (!el) return;
+  el.innerHTML = '<div class="sub">Loading locations…</div>';
+  var out = await sqCall('locations'); el = $('sqLocs'); if (!el) return;
+  el.innerHTML = '<div class="row" style="gap:8px"><select class="sel" id="sqLoc">' + out.locations.map(function (l) { return '<option value="' + esc(l.id) + '"' + (S.square && S.square.location_id === l.id ? ' selected' : '') + '>' + esc(l.name) + '</option>'; }).join('') +
+    '</select><button class="btn y" data-act="sqSetLoc">Use this location</button></div>';
+}
+
+
+// waits on a Terminal checkout: asks Square every 2 seconds until it's paid or canceled (up to 6 minutes)
+function sqWatch(id, onUpdate) {
+  var stop = false, n = 0;
+  var tick = async function () {
+    if (stop) return;
+    var c = null; try { c = await sqCall('checkout', { checkout_id: id }); } catch (e) { if (++n > 4) { onUpdate({ status: 'ERROR', error: e.message }); return; } }
+    if (stop) return;
+    if (c) { n = 0; onUpdate(c); if (c.status === 'COMPLETED' || c.status === 'CANCELED') return; }
+    if (Date.now() - started > 360000) return onUpdate({ status: 'TIMEOUT' });
+    setTimeout(tick, 2000);
+  };
+  var started = Date.now(); setTimeout(tick, 1500);
+  return function () { stop = true; };
 }
 
 // ---------------------------------------------------------------------------
@@ -945,6 +1032,60 @@ var ACT = {
   cancelNewDept: function () { S.addingDept = false; renderDeptNav(); },
   addDept: addDept,
   section: function (el) { S.section = el.dataset.id; renderSettings(); },
+  // Square (Settings > Square)
+  sqLink: async function () { var d = await sqCall('link'); location.href = d.url; },
+  sqUnlink: async function () {
+    if (!confirm('Unlink Square from ' + storeLabel(S.store) + '? Card payments go back to being entered by hand until it is linked again.')) return;
+    await sqCall('unlink'); toast('Square unlinked'); renderSquare();
+  },
+  sqLocations: function () { return showSqLocations(); },
+  sqSetLoc: async function () { await sqCall('set_location', { location_id: $('sqLoc').value }); toast('Location saved'); renderSquare(); },
+  sqPair: async function () { await sqCall('pair', { name: 'ShipDesk ' + storeLabel(S.store) }); renderSquare(); },
+  sqPairCheck: async function (silent) {
+    var d = await sqCall('pair_status'); S.square = d;
+    if (d.device) toast('Square Terminal paired'); else if (silent !== true) toast('Not paired yet. Enter the code on the Terminal.');
+    if (S.tab === 'settings' && S.section === 'square') renderSquare();
+  },
+  sqTest: async function () {
+    var box = $('sqTestBox'); var c = await sqCall('test');
+    var show = function (h) { var el = $('sqTestBox'); if (el) el.innerHTML = h; };
+    show('<div class="sub">Sent $1.00 to the Terminal. Pay it with a card, or cancel it on the Terminal or here. <button class="btn sm" data-act="sqTestCancel" data-id="' + esc(c.checkout_id) + '">Cancel</button></div>');
+    sqWatch(c.checkout_id, function (u) {
+      if (u.status === 'COMPLETED') show('<div class="tag g" style="padding:8px 10px">Paid with ' + esc(u.brand || 'card') + ' ' + esc(u.last_4 || '') + '. It works. Refund the $1.00 in the Square Dashboard.</div>');
+      else if (u.status === 'CANCELED') show('<div class="tag g" style="padding:8px 10px">Canceled. The Terminal received it, so it works.</div>');
+      else if (u.status === 'ERROR' || u.status === 'TIMEOUT') show('<div class="tag o" style="padding:8px 10px">' + esc(u.error || 'No answer from the Terminal.') + '</div>');
+    });
+    void box;
+  },
+  sqTestCancel: async function (el) { await sqCall('cancel', { checkout_id: el.dataset.id }); },
+  // Counter: card on the Square Terminal
+  sqCharge: async function () {
+    var M = S.modal, t = ticketTotals(), due = t.total - M.pays.reduce(function (a, p) { return a + p.amount; }, 0);
+    var c = cents($('cardAmt').value);
+    if (c === null || isNaN(c) || c <= 0) return toast('Enter the card amount', true);
+    if (c > due) return toast('That is more than what is due', true);
+    M.sq = { amount: c, msg: 'Sending to the Terminal…' }; payModal();
+    var out;
+    try { out = await sqCall('charge', { amount: c, reference: 'ShipDesk ' + storeName(S.store), note: T.lines.slice(0, 3).map(function (l) { return l.description; }).join(', ') }); }
+    catch (e) { M.sq = null; payModal(); return toast(e.message, true); }
+    M.sq.id = out.checkout_id; M.sq.msg = 'Sent to the Terminal. The customer taps, inserts or swipes there.'; if (S.modal === M) payModal();
+    M.sq.stop = sqWatch(out.checkout_id, function (u) {
+      if (S.modal !== M || !M.sq) return;
+      if (u.status === 'COMPLETED') {
+        var sq = { payment_id: u.payment_id, checkout_id: u.checkout_id, brand: u.brand }, amt = u.paid || u.amount;
+        M.sq = null; toast('Card approved' + (u.last_4 ? ' · ' + (u.brand || '') + ' ' + u.last_4 : ''));
+        addPayment('card', amt, null, u.last_4 || null, { sq: sq });
+      } else if (u.status === 'CANCELED') { M.sq = null; payModal(); toast('Canceled on the Terminal' + (u.cancel_reason ? ' (' + String(u.cancel_reason).toLowerCase().replace(/_/g, ' ') + ')' : ''), true); }
+      else if (u.status === 'ERROR' || u.status === 'TIMEOUT') { M.sq.msg = (u.error || 'No answer from the Terminal yet.') + ' Cancel it and try again, or check the Terminal.'; payModal(); }
+      else { M.sq.msg = u.status === 'IN_PROGRESS' ? 'The customer is paying on the Terminal…' : M.sq.msg; payModal(); }
+    });
+  },
+  sqCancel: async function () {
+    var M = S.modal; if (!M || !M.sq) return;
+    if (!M.sq.id) { if (M.sq.stop) M.sq.stop(); M.sq = null; return payModal(); }
+    M.sq.canceling = true; payModal();
+    try { await sqCall('cancel', { checkout_id: M.sq.id }); } catch (e) { M.sq.canceling = false; payModal(); toast(e.message, true); }
+  },
   discardSet: function () { S.setEdits = {}; renderSettings(); },
   saveSet: saveSettings
 };
@@ -1290,6 +1431,12 @@ function payModal() {
   S.modal = S.modal && S.modal.type === 'pay' ? S.modal : { type: 'pay', pays: [], step: 'pay', receipt: T.customer.email ? 'email' : 'print' };
   var M = S.modal, paid = M.pays.reduce(function (a, p) { return a + p.amount; }, 0), due = t.total - paid, refund = t.total < 0;
   if (M.step === 'receipt' || (due === 0 && M.pays.length)) { M.step = 'receipt'; return receiptStep(t); }
+  if (M.sq) {
+    modal('<h2>Card on the Square Terminal</h2><div style="font-size:34px;font-weight:700;color:var(--y)">' + $c(M.sq.amount) + '</div>' +
+      '<div class="sub">' + esc(M.sq.msg || 'Sent to the Terminal. The customer taps, inserts or swipes there.') + '</div>' +
+      '<div class="row"><button class="btn red" style="flex:1" data-act="sqCancel"' + (M.sq.canceling ? ' disabled' : '') + '>' + (M.sq.canceling ? 'Canceling…' : 'Cancel on the Terminal') + '</button></div>');
+    return;
+  }
   var nexts = [], d = Math.abs(due);
   if (!refund) { [500, 1000, 2000, 5000, 10000].forEach(function (b) { var v = Math.ceil(d / b) * b; if (v > d && nexts.indexOf(v) < 0) nexts.push(v); }); }
   modal('<h2>' + (refund ? 'Refund ' : 'Amount due ') + $c(Math.abs(due)) + '</h2>' +
@@ -1298,12 +1445,13 @@ function payModal() {
     '<div class="tender"><button data-act="cash" data-v="' + d + '">' + (refund ? 'Refund ' : 'Exact ') + $c(d) + '</button>' + nexts.slice(0, 5).map(function (v) { return '<button data-act="cash" data-v="' + v + '">' + $c(v) + '</button>'; }).join('') + '</div>' +
     (refund ? '' : '<div class="row" style="gap:8px"><span class="fld" style="flex:1"><span class="pre">$</span><input id="cashIn" inputmode="decimal" placeholder="Cash given"></span><button class="btn" data-act="cashOther">Take cash</button></div>') +
     '<div class="sub" style="margin-top:4px">Card</div>' +
+    (sqReady() && !refund ? '<button class="btn y" style="height:52px;font-size:16px" data-act="sqCharge">Card on Square Terminal · ' + $c(d) + '</button><div class="sub">To split the payment, change the amount below first. Or record a card run another way with the last 4 digits.</div>' : '') +
     '<div class="row" style="gap:8px"><span class="fld" style="flex:1"><input id="cardAmt" inputmode="decimal" value="' + (d / 100).toFixed(2) + '" aria-label="Card amount"></span><span class="fld" style="width:120px"><input id="cardRef" maxlength="4" inputmode="numeric" placeholder="Last 4" aria-label="Card last 4 digits"></span><button class="btn y" data-act="card">' + (refund ? 'Card refund' : 'Card') + '</button></div>' +
-    '<div class="sub">Run the card on the store’s Square reader, then record it here. Linking the Square Terminal comes next.</div>' +
+    (refund ? '<div class="sub">Refund card payments in the Square Dashboard, then record the refund here.</div>' : sqReady() ? '' : '<div class="sub">Run the card on the store’s Square reader, then record it here.' + (isAdmin() ? ' Pair the Square Terminal in Settings > Square to send amounts to it.' : '') + '</div>') +
     '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Back to ticket</button></div>');
 }
 
-function addPayment(method, amount, tendered, reference) {
+function addPayment(method, amount, tendered, reference, extra) {
   var t = ticketTotals(), M = S.modal, paid = M.pays.reduce(function (a, p) { return a + p.amount; }, 0), due = t.total - paid;
   if (!amount) return;
   if (due >= 0 && amount < 0 || due < 0 && amount > 0) return toast('That amount goes the wrong way', true);
@@ -1311,7 +1459,7 @@ function addPayment(method, amount, tendered, reference) {
     if (method !== 'cash' || due < 0) return toast('That is more than what is due', true);
     tendered = tendered || amount; amount = due;
   }
-  M.pays.push({ method: method, amount: amount, tendered: method === 'cash' && due > 0 ? (tendered || amount) : null, reference: reference || null });
+  M.pays.push(Object.assign({ method: method, amount: amount, tendered: method === 'cash' && due > 0 ? (tendered || amount) : null, reference: reference || null }, extra || {}));
   payModal();
 }
 
@@ -1344,6 +1492,8 @@ async function completeSale() {
   S.busy = false;
   if (r.error) { receiptStep(t); return fail(r.error); }
   var res = r.data;
+  var sqPays = M.pays.filter(function (p) { return p.sq; });
+  if (sqPays.length) sb.rpc('pos_ticket_square', { p_ticket: res.id, p_payments: sqPays.map(function (p) { return { amount: p.amount / 100, reference: p.reference, payment_id: p.sq.payment_id, checkout_id: p.sq.checkout_id, brand: p.sq.brand }; }) }).then(function () {}, function () {});
   var sale = { res: res, lines: T.lines.map(function (l) { var c = lineCalc(l); return { description: l.description, qty: l.qty, price: l.price, disc: c.disc, net: c.net, label: l.disc ? (l.disc.type === 'pct' ? l.disc.value + '% off' : '$' + Number(l.disc.value).toFixed(2) + ' off') : '', ret: l.return_reason }; }),
     pays: M.pays.slice(), customer: Object.assign({}, T.customer), exempt: T.exempt ? T.exemptReason : null, receipt: M.receipt };
   S.lastSale = sale;
@@ -1947,7 +2097,7 @@ Object.assign(ACT, {
   }
 });
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape' && $('modalRoot') && $('modalRoot').innerHTML) { if (!(S.modal && S.modal.type === 'pay' && S.modal.pays.length)) closeModal(); }
+  if (e.key === 'Escape' && $('modalRoot') && $('modalRoot').innerHTML) { if (!(S.modal && S.modal.type === 'pay' && (S.modal.pays.length || S.modal.sq))) closeModal(); }
   if (e.key === 'Enter' && e.target.id === 'pinIn') ACT.pinOk().catch(fail);
   if (e.key === 'Enter' && e.target.id === 'browseQ') { var bq = e.target.value.trim().toLowerCase(); var hits = S.prods.filter(function (p) { return (p.sku || '').toLowerCase() === bq; });
     if (!hits.length) hits = S.prods.filter(function (p) { return p.name.toLowerCase().indexOf(bq) > -1; }); if (bq && hits.length === 1) addProduct(hits[0].id); }
