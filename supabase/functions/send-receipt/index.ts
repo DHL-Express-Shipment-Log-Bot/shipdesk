@@ -355,18 +355,20 @@ ${where || d.phone ? `<div style="color:#666;font-size:13px;margin-top:16px">${e
   return { html, text, subject: `${title} · ${d.from_name || d.store_name}` };
 }
 
-export async function handle(req: Request, env: { url: string; key: string; resendKey: string }, doFetch: typeof fetch = fetch): Promise<Response> {
+export async function handle(req: Request, env: { url: string; key: string; resendKey: string; pauseMs?: number }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
-  const auth = req.headers.get('Authorization');
-  if (!auth) return json(401, { error: 'Sign in first' });
-  if (!env.resendKey) return json(500, { error: 'Email is not set up yet: add the RESEND_API_KEY secret in Supabase.' });
-  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; rental_id?: number; notice?: string };
+  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; rental_id?: number; notice?: string; secret?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
+  // the daily automatic mailbox notices come from the database schedule with the job's key instead of a signed-in user
+  const isAuto = body.kind === 'auto_notices';
+  const auth = req.headers.get('Authorization');
+  if (!auth && !isAuto) return json(401, { error: 'Sign in first' });
+  if (!env.resendKey) return json(500, { error: 'Email is not set up yet: add the RESEND_API_KEY secret in Supabase.' });
 
   const apikey = req.headers.get('apikey') || env.key;
   const rpc = (fn: string, args: unknown) => doFetch(`${env.url}/rest/v1/rpc/${fn}`, {
-    method: 'POST', headers: { apikey, Authorization: auth, 'Content-Type': 'application/json' }, body: JSON.stringify(args),
+    method: 'POST', headers: { apikey, ...(auth && !isAuto ? { Authorization: auth } : {}), 'Content-Type': 'application/json' }, body: JSON.stringify(args),
   });
   const sendMail = async (from: string, fromName: string, to: string, replyTo: string | null, m: { html: string; text: string; subject: string }, attachments: Attachment[] = []) => {
     const send = await doFetch('https://api.resend.com/emails', {
@@ -381,6 +383,9 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   const getExtras = async (store: string) => {
     let x: Extras | null = null;
     try { const r = await rpc('pos_receipt_extras', { p_store: store }); if (r.ok) x = await r.json() as Extras; } catch { x = null; }
+    return extrasFrom(x);
+  };
+  const extrasFrom = async (x: Extras | null) => {
     const block = await extrasBlock(x);
     let hasLogo = false;
     if (x && x.logo_url && /^https:\/\/\S+$/i.test(x.logo_url)) {
@@ -401,6 +406,34 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   };
   const branded = (m: { html: string; text: string; subject: string }, ex: { html: string; text: string; brand: Extras | null; hasLogo: boolean }) =>
     ({ ...addExtras(m, ex), html: brandHeader(addExtras(m, ex).html, ex.brand, ex.hasLogo) });
+
+  if (isAuto) {
+    if (!body.secret) return json(401, { error: 'Missing key' });
+    const res = await rpc('pos_mailbox_auto_take', { p_secret: body.secret });
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({})) as { message?: string };
+      return json(res.status === 404 ? 500 : 400, { error: e.message || `database error ${res.status}` });
+    }
+    const items = await res.json() as { notice_id: number; to: string; data: MbNotice; extras: Extras | null }[];
+    const cache = new Map<string, Awaited<ReturnType<typeof extrasFrom>>>();
+    let sent = 0, failed = 0;
+    for (const it of items) {
+      const d = it.data;
+      let r: { ok: boolean; error?: string };
+      if (!d.from_email || !EMAIL_RE.test(d.from_email)) r = { ok: false, error: 'This store has no sender email. Set it in Settings > Receipts.' };
+      else if (!EMAIL_RE.test(it.to)) r = { ok: false, error: 'The email on file is not valid' };
+      else {
+        if (!cache.has(d.store_id)) cache.set(d.store_id, await extrasFrom(it.extras));
+        const ex = cache.get(d.store_id)!;
+        r = await sendMail(d.from_email, d.from_name || d.store_name, it.to, d.reply_to, branded(buildMailboxNotice(d), ex), ex.attachments);
+        // Resend allows a couple of emails a second
+        await new Promise((ok) => setTimeout(ok, env.pauseMs ?? 600));
+      }
+      if (r.ok) sent++; else failed++;
+      await rpc('pos_mailbox_auto_done', { p_secret: body.secret, p_notice_id: it.notice_id, p_ok: r.ok, p_error: r.ok ? null : r.error });
+    }
+    return json(200, { ok: true, sent, failed });
+  }
 
   if (body.kind === 'mailbox_notice') {
     const b = body as { rental_id?: number; notice?: string; to?: string };

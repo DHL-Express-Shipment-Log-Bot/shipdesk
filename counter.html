@@ -205,7 +205,6 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .box small{font-size:10px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:0.9}
 #printArea{display:none}
 @media print{
-  @page{size:80mm auto;margin:3mm}
   body{background:#fff !important;color:#000 !important}
   body>*{display:none !important}
   #printArea{display:block !important;width:72mm;font:12px/1.35 'Courier New',monospace;color:#000}
@@ -214,6 +213,10 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
   #printArea hr{border:0;border-top:1px dashed #000;margin:6px 0}
   #printArea .b{font-weight:700;font-size:14px}
   #printArea .qr svg{width:30mm;height:30mm}
+  /* full-page letters (mailbox notices) */
+  #printArea.letter{width:auto;font:11pt/1.5 Arial,Helvetica,sans-serif;color:#111}
+  #printArea.letter .lp{page-break-after:always;break-after:page}
+  #printArea.letter .lp:last-child{page-break-after:auto;break-after:auto}
 }
 </style>
 </head>
@@ -222,6 +225,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 <div id="toast" class="toast hidden" role="status"></div>
 <div id="modalRoot"></div>
 <div id="printArea"></div>
+<style id="pageSize">@media print{@page{size:80mm auto;margin:3mm}}</style>
 
 <script>
 'use strict';
@@ -248,7 +252,7 @@ var SECTIONS = [
     { title: 'Terms', cols: ['Value'], rows: [
       { label: '12 month plan: free months added', help: 'Same monthly rate as 6 months, plus these months free.', inputs: [cnt('mb_free_months', 'months')] },
       { label: 'Month to month: minimum paid up front', help: 'Then billed month to month.', inputs: [cnt('mb_m2m_min_months', 'months')] },
-      { label: 'Renewal reminders', help: 'Days before the due date, by email and text. Example: 30, 14, 3', inputs: [{ k: 'mb_reminder_days', suf: 'days', type: 'text' }] }] },
+      ] },
     { title: 'Add-ons', note: 'Monthly add-ons a box can carry.', cols: ['Price per month'], rows: [
       { label: 'Additional mail name', inputs: [permo('mb_addon_name')] },
       { label: 'Additional business', inputs: [permo('mb_addon_business')] }] },
@@ -259,7 +263,12 @@ var SECTIONS = [
     { title: 'Notices', note: 'The message on emailed and printed notices. The box number, plan, due date and renewal amount are added automatically.', cols: ['Message'], rows: [
       { label: 'Renewal notice', inputs: [{ k: 'mb_notice_renewal_text', type: 'text' }] },
       { label: 'Past due notice', inputs: [{ k: 'mb_notice_past_due_text', type: 'text' }] },
-      { label: 'Cancellation notice', inputs: [{ k: 'mb_notice_cancelled_text', type: 'text' }] }] }] },
+      { label: 'Cancellation notice', inputs: [{ k: 'mb_notice_cancelled_text', type: 'text' }] }] },
+    { title: 'Automatic emails', note: 'Once a day in the morning, each box holder with an email gets each notice once per renewal period (not again if staff already emailed it). Boxes without an email are skipped. The Renewals list shows what the next run will send.', cols: ['Value'], rows: [
+      { label: 'Email notices automatically', help: 'Off until you turn it on for this store.', inputs: [{ k: 'mb_auto_notices', type: 'bool' }] },
+      { label: 'Renewal notice', help: 'Days before the paid-through date.', inputs: [cnt('mb_auto_renewal_days', 'days before')] },
+      { label: 'Past due notice', help: 'Days past due.', inputs: [cnt('mb_auto_past_due_days', 'days late')] },
+      { label: 'Close the box and email the cancellation notice', help: 'Days past due. The box is closed (it goes back to Open) even if there is no email on file.', inputs: [cnt('mb_auto_cancel_days', 'days late')] }] }] },
   { id: 'pkg', label: 'Packages', groups: [
     { title: 'Storage fees by package type', note: 'Free days, then a fee for each extra day. Fees keep building up. Only managers and owners can waive them.', cols: ['Free days', 'Fee per extra day'],
       rows: PKG_TYPES.map(function (t) { return { label: t[1], inputs: [cnt('pkg_' + t[0] + '_free_days', 'days'), money('pkg_' + t[0] + '_daily_fee')] }; }) },
@@ -480,7 +489,7 @@ function renderShell() {
     if (T.lines.length) { toast('Finish, hold or cancel the current ticket before switching stores', true); e.target.value = S.store; return; }
     if (Object.keys(S.edits).length || Object.keys(S.setEdits).length) { if (!confirm('You have unsaved changes for this store. Switch anyway and lose them?')) { e.target.value = S.store; return; } }
     S.store = e.target.value; try { localStorage.setItem('counter_store', S.store); } catch (x) {}
-    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null; PK.sel = null; PK.recv = null; PK.session = []; PK.boxes = null;
+    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null; MB.auto = null; PK.sel = null; PK.recv = null; PK.session = []; PK.boxes = null;
     $('view').innerHTML = '<div class="spin">Loading…</div>';
     try { await loadStore(); renderShell(); } catch (x) { fail(x); }
   });
@@ -801,7 +810,7 @@ async function confirmDeleteDept() {
 // ---------------------------------------------------------------------------
 function setVal(k) { if (k in S.setEdits) return S.setEdits[k]; var v = S.settings[k]; return v == null ? '' : String(v); }
 function setDirty() { return Object.keys(S.setEdits).filter(function (k) { var v = S.settings[k]; return S.setEdits[k] !== (v == null ? '' : String(v)); }); }
-function setBad(k) { var f = FIELD[k], v = setVal(k); if (f && (k === 'receipt_from_email' || k === 'receipt_reply_to') && v !== '') return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim()); if (f && /^(receipt_(perks_url|facebook|instagram|tiktok)|brand_(logo_url|logo_dark_url|logo_print_url|icon_url))$/.test(k) && v !== '') return !/^https?:\/\/\S+$/i.test(v.trim()); if (f && /^brand_(color|header)$/.test(k) && v !== '') return !/^#[0-9a-f]{6}$/i.test(v.trim()); if (!f || f.type === 'text' || v === '') return false; var n = num(v); return isNaN(n) || n < 0 || (f.type === 'int' && Math.floor(n) !== n); }
+function setBad(k) { var f = FIELD[k], v = setVal(k); if (f && f.type === 'bool') return false; if (f && (k === 'receipt_from_email' || k === 'receipt_reply_to') && v !== '') return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim()); if (f && /^(receipt_(perks_url|facebook|instagram|tiktok)|brand_(logo_url|logo_dark_url|logo_print_url|icon_url))$/.test(k) && v !== '') return !/^https?:\/\/\S+$/i.test(v.trim()); if (f && /^brand_(color|header)$/.test(k) && v !== '') return !/^#[0-9a-f]{6}$/i.test(v.trim()); if (!f || f.type === 'text' || v === '') return false; var n = num(v); return isNaN(n) || n < 0 || (f.type === 'int' && Math.floor(n) !== n); }
 function visibleSections() { return SECTIONS.filter(function (s) { return !s.owner || isOwner(); }); }
 
 function renderSettings() {
@@ -812,7 +821,7 @@ function renderSettings() {
     (isOwner() ? 'Owner view · pick the store at the top. Managers see the stores they work at. Associates can’t open Settings.' : multiStore() ? 'Manager view · pick one of your stores at the top. Associates can’t open Settings.' : 'Manager view · your store only. Associates can’t open Settings.') + '</div></div>' +
     '<div id="sbar"></div><div class="layout"><nav class="secnav" aria-label="Settings sections">' +
     secs.map(function (s) {
-      var ns = 0; s.groups.forEach(function (g) { g.rows.forEach(function (r) { r.inputs.forEach(function (f) { if (setVal(f.k) === '') ns++; }); }); });
+      var ns = 0; s.groups.forEach(function (g) { g.rows.forEach(function (r) { r.inputs.forEach(function (f) { if (f.type !== 'bool' && setVal(f.k) === '') ns++; }); }); });
       return '<button data-act="section" data-id="' + s.id + '" class="' + (s.id === S.section ? 'on' : '') + '"' + (s.id === S.section ? ' aria-current="page"' : '') + '><span>' + esc(s.label) + '</span>' + (ns ? '<span class="tag o" style="flex:none">' + ns + ' not set</span>' : '') + '</button>';
     }).join('') + '</nav><div class="content" id="setBody"></div></div>';
   renderSetBar();
@@ -826,6 +835,11 @@ function renderSettings() {
       g.rows.map(function (r) {
         return '<div class="setrow"><div class="lbl"><b>' + esc(r.label) + '</b>' + (r.help ? '<div>' + esc(r.help) + '</div>' : '') + '</div>' +
           r.inputs.map(function (f) {
+            if (f.type === 'bool') {
+              var on = setVal(f.k) === 'true';
+              return '<label class="row" style="gap:10px;cursor:pointer;width:180px" data-setrow="' + f.k + '"><input type="checkbox" data-set="' + f.k + '" aria-label="' + esc(f.label) + '"' + (on ? ' checked' : '') + (edit ? '' : ' disabled') +
+                ' style="width:22px;height:22px;accent-color:var(--y)"><b' + (on ? ' style="color:var(--y)"' : '') + '>' + (on ? 'On' : 'Off') + '</b></label>';
+            }
             var v = setVal(f.k), cls = 'fld' + ((f.k in S.setEdits && S.setEdits[f.k] !== (S.settings[f.k] == null ? '' : String(S.settings[f.k]))) ? ' edited' : '') + (v === '' ? ' empty' : '') + (setBad(f.k) ? ' bad' : '');
             return '<label class="' + cls + (f.type === 'text' && /^mb_notice_/.test(f.k) ? ' wide xwide' : f.type === 'text' && /^(receipt_|brand_|store_phone)/.test(f.k) ? ' wide' : '') + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
               '<input data-set="' + f.k + '" aria-label="' + esc(f.label) + '" value="' + esc(v) + '" placeholder="Not set"' + (f.type === 'text' ? '' : ' inputmode="decimal"') + (edit ? '' : ' disabled') + '>' +
@@ -851,7 +865,8 @@ async function saveSettings() {
   var next = Object.assign({}, S.settings);
   d.forEach(function (k) {
     var f = FIELD[k], v = S.setEdits[k].trim();
-    if (v === '') delete next[k];
+    if (f.type === 'bool') next[k] = v === 'true';
+    else if (v === '') delete next[k];
     else next[k] = f.type === 'text' ? v : Number(v.replace(/[$,%\s]/g, ''));
   });
   S.busy = true; renderSetBar();
@@ -946,6 +961,7 @@ document.addEventListener('input', function (e) {
     if (box) { box.classList.toggle('edited', t.value.trim() !== saved); box.classList.toggle('empty', t.value.trim() === ''); box.classList.toggle('bad', n !== null && (isNaN(n) || n < 0)); }
     renderBar();
   } else if (t.dataset && t.dataset.set) {
+    if (t.type === 'checkbox') { S.setEdits[t.dataset.set] = t.checked ? 'true' : 'false'; var lab = t.parentNode.querySelector('b'); if (lab) { lab.textContent = t.checked ? 'On' : 'Off'; lab.style.color = t.checked ? 'var(--y)' : ''; } renderSetBar(); return; }
     S.setEdits[t.dataset.set] = t.value;
     var lb = t.closest('[data-setrow]'), k = t.dataset.set, sv = S.settings[k] == null ? '' : String(S.settings[k]);
     if (lb) { lb.classList.toggle('edited', t.value !== sv); lb.classList.toggle('empty', t.value === ''); lb.classList.toggle('bad', setBad(k)); }
@@ -1374,7 +1390,14 @@ function storeHeader() {
   var pl = brandSet('brand_logo_print_url');
   return (pl ? '<div class="c"><img src="' + esc(pl) + '" alt="' + esc(s.name || '') + '" style="width:48mm;height:auto"></div>' : '<div class="c b">' + esc(s.name || '') + '</div>') + (s.address ? '<div class="c">' + esc(s.address) + '</div>' : '') + (s.location ? '<div class="c">' + esc(s.location) + '</div>' : '');
 }
-function printHtml(html) { $('printArea').innerHTML = html; try { window.print(); } catch (e) {} }
+// receipts go to the 80 mm receipt printer; letter: true prints full 8.5 x 11 pages (pick the office printer in the print window)
+function printHtml(html, letter) {
+  var pa = $('printArea'), ps = $('pageSize'), slip = '@media print{@page{size:80mm auto;margin:3mm}}';
+  pa.className = letter ? 'letter' : ''; pa.innerHTML = html;
+  if (ps) ps.textContent = letter ? '@media print{@page{size:letter;margin:0.6in}}' : slip;
+  try { window.print(); } catch (e) {}
+  if (letter) setTimeout(function () { if (ps) ps.textContent = slip; pa.className = ''; }, 1000);
+}
 function printReceipt(sale) {
   var r = sale.res, when = new Date(r.completed_at || Date.now());
   var h = storeHeader() + '<hr><div class="r"><span>Ticket ' + esc(r.number) + '</span><span>' + esc(when.toLocaleString([], { month: 'numeric', day: 'numeric', year: '2-digit', hour: 'numeric', minute: '2-digit' })) + '</span></div>' +
@@ -2004,7 +2027,7 @@ function drawMbMain() {
   if (MB.view === 'list') {
     var rows = MB.boxes.filter(function (b) { return b.status === 'renew' || b.status === 'late'; }).sort(function (a, b) { return a.paid_through < b.paid_through ? -1 : 1; });
     var withEmail = rows.filter(function (b) { return b.email; }).length;
-    el.innerHTML = rows.length ? '<div class="row" style="gap:8px;margin-bottom:10px"><button class="btn" data-act="mbNoticeAll" data-c="email"' + (withEmail ? '' : ' disabled') + '>Email notices to all ' + withEmail + ' with email</button><button class="btn" data-act="mbNoticeAll" data-c="print">Print all ' + rows.length + ' notices</button></div>' +
+    el.innerHTML = '<div id="mbAuto"></div>' + (rows.length ? '<div class="row" style="gap:8px;margin-bottom:10px"><button class="btn" data-act="mbNoticeAll" data-c="email"' + (withEmail ? '' : ' disabled') + '>Email notices to all ' + withEmail + ' with email</button><button class="btn" data-act="mbNoticeAll" data-c="print">Print all ' + rows.length + ' notices</button></div>' +
       '<div class="tablebox"><table class="t"><thead><tr><th scope="col" style="width:7%">Box</th><th scope="col" style="width:19%">Holder</th><th scope="col" style="width:13%">Phone</th><th scope="col" style="width:17%">Email</th><th scope="col" style="width:13%">Paid through</th><th scope="col" style="width:12%">Plan</th><th scope="col" style="width:19%">Notice</th></tr></thead><tbody>' +
       rows.map(function (b) {
         return '<tr><th scope="row"><button class="linkbtn" data-act="mbPick" data-id="' + b.id + '"><span class="pname">' + b.number + '</span></button></th><td>' + esc(holderName(b)) + '</td><td>' + esc(b.phone || '') + '</td><td>' + esc(b.email || '') + '</td>' +
@@ -2012,7 +2035,8 @@ function drawMbMain() {
           '<td>' + esc(levelName(b.service_level)) + '<div class="psub">' + esc(termName(b.term, 12 + setN('mb_free_months', 2))) + '</div></td>' +
           '<td><div class="psub" style="margin:0 0 4px">' + esc(lastNoticeText(b.last_notice)) + '</div><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn sm" data-act="mbNotice" data-r="' + b.rental_id + '" data-n="' + mbNoticeFor(b) + '" data-c="email"' + (b.email ? '' : ' disabled title="No email on file"') + '>Email</button><button class="btn sm" data-act="mbNotice" data-r="' + b.rental_id + '" data-n="' + mbNoticeFor(b) + '" data-c="print">Print</button></div></td></tr>';
       }).join('') + '</tbody></table></div><div class="sub">Renewing boxes get a renewal notice and past-due boxes get a past-due notice. The wording is set in Settings > Mailboxes.</div>'
-      : '<div class="empty">No boxes renewing in the next 30 days or past due.</div>';
+      : '<div class="empty">No boxes renewing in the next 30 days or past due.</div>');
+    drawMbAuto(); loadMbAuto().catch(fail);
     return;
   }
   var list = mbVisible();
@@ -2021,6 +2045,34 @@ function drawMbMain() {
     return '<button class="box" data-act="mbPick" data-id="' + b.id + '" style="background:' + st[1] + ';color:' + st[2] + ';border-color:' + (MB.sel === b.id ? '#fff' : st[3]) + '" aria-label="Box ' + b.number + ', ' + st[0] + (b.rental_id ? ', ' + esc(holderName(b)) : '') + '">' +
       '<b>' + b.number + '</b><small>' + esc(b.rental_id ? (b.last_name || b.business_name || b.first_name || '') : (b.status === 'out' ? 'Out' : (b.size || 'Open'))) + '</small></button>';
   }).join('') + '</div>' : '<div class="empty">No boxes match.</div>';
+}
+
+// what the next automatic run will do at this store (Settings > Mailboxes > Automatic emails)
+async function loadMbAuto() {
+  var st = S.store, p = null;
+  try { p = await run(sb.rpc('pos_mailbox_auto_preview', { p_store: st })); } catch (e) { p = { missing: true }; }
+  if (S.store !== st) return;
+  MB.auto = p; drawMbAuto();
+}
+function drawMbAuto() {
+  var el = $('mbAuto'), p = MB.auto; if (!el) return;
+  if (!p) { el.innerHTML = ''; return; }
+  if (p.missing) { el.innerHTML = '<div class="sub" style="margin-bottom:10px">Automatic emails need 17_counter_mailbox_auto_notices.sql run in Supabase.</div>'; return; }
+  var due = p.due || [], by = function (k) { return due.filter(function (x) { return x.notice === k; }); };
+  var ren = by('renewal'), late = by('past_due'), can = by('cancelled');
+  var mailable = function (l) { return l.filter(function (x) { return x.email; }); };
+  var who = function (x) { return 'box ' + x.number + ' (' + (x.name || x.business_name || '') + ')'; };
+  var parts = [];
+  if (mailable(ren).length) parts.push(mailable(ren).length + ' renewal');
+  if (mailable(late).length) parts.push(mailable(late).length + ' past due');
+  var skipped = ren.length + late.length - mailable(ren).length - mailable(late).length;
+  el.innerHTML = '<div class="card" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;border-color:' + (p.on ? 'rgba(var(--y-rgb),0.5)' : 'var(--line)') + '">' +
+    '<div class="row" style="gap:8px"><b>Automatic emails are ' + (p.on ? 'on' : 'off') + '</b>' + (p.last_run ? '<span class="sub">last sent ' + esc(new Date(p.last_run).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</span>' : '') +
+    (isAdmin() ? '<button class="btn sm" style="margin-left:auto" data-act="mbAutoSettings">Settings</button>' : '') + '</div>' +
+    '<div class="sub">' + (p.on ? 'The next morning run will ' : 'If it were on, the next morning run would ') +
+    (parts.length || can.length ? [parts.length ? 'email ' + parts.join(' and ') + (parts.length && (mailable(ren).length + mailable(late).length) === 1 ? ' notice' : ' notices') : '', can.length ? 'close ' + can.length + (can.length === 1 ? ' box' : ' boxes') + ' and email the cancellation notice' : ''].filter(Boolean).join(', and ') + '.' : 'send nothing. No box is due for a notice.') +
+    (skipped ? ' ' + skipped + ' due ' + (skipped === 1 ? 'box has' : 'boxes have') + ' no email and ' + (skipped === 1 ? 'is' : 'are') + ' skipped.' : '') + '</div>' +
+    (can.length ? '<div class="sub" style="color:var(--pink)">Closing: ' + esc(can.map(who).join(', ')) + '</div>' : '') + '</div>';
 }
 
 async function selectBox(id) { MB.sel = id; MB.mode = null; MB.hist = []; MB.pickups = []; if (!MB.closed || MB.closed.box !== id) MB.closed = null; drawMbMain(); drawMbPanel(); var bx = boxById(id); if (bx && bx.customer_id) listPickups(bx.customer_id).then(function (l) { if (MB.sel === id) { MB.pickups = l; drawMbPanel(); } }).catch(function () {}); try { MB.hist = await run(sb.rpc('pos_mailbox_history', { p_mailbox: id })) || []; drawMbPanel(); } catch (e) { fail(e); } }
@@ -2055,10 +2107,10 @@ async function mbSendNotices(list, channel) {
     var slips = [];
     for (var i = 0; i < list.length; i++) {
       var d = await run(sb.rpc('pos_mailbox_notice_data', { p_rental: list[i].rental_id, p_notice: list[i].notice }));
-      slips.push(noticeSlip(d));
+      slips.push(noticeLetter(d));
       await run(sb.rpc('pos_mark_mailbox_notice', { p_rental: list[i].rental_id, p_notice: list[i].notice, p_channel: 'print', p_to: null, p_ok: true, p_error: null }));
     }
-    printHtml(slips.join('<div style="page-break-after:always"></div>'));
+    printHtml(slips.join(''), true);
     toast('Printing ' + list.length + (list.length === 1 ? ' notice' : ' notices'));
   } else {
     var ok = 0, errs = [];
@@ -2074,18 +2126,37 @@ async function mbSendNotices(list, channel) {
   }
   await loadBoard(); drawMbMain(); drawMbPanel();
 }
-function noticeSlip(d) {
-  var title = d.notice === 'renewal' ? 'RENEWAL NOTICE' : d.notice === 'past_due' ? 'PAST DUE NOTICE' : 'MAILBOX CLOSED', q = d.quote || {};
-  var c = d.customer || {}, who = custName(c);
-  var row = function (k, v) { return '<div class="r"><span>' + esc(k) + '</span><span>' + esc(v) + '</span></div>'; };
-  var h = storeHeader() + '<hr><div class="c b">' + title + '</div><hr>' + row('Mailbox', String(d.box)) + '<div>' + esc(who) + '</div>' +
-    (d.names && d.names.length ? '<div>' + esc(d.names.map(function (n) { return n.name; }).join(', ')) + '</div>' : '');
+function noticeLetter(d) {
+  var st = S.stores.find(function (x) { return x.id === d.store_id; }) || {};
+  var q = d.quote || {}, c = d.customer || {}, first = (c.first_name || c.business_name || '').trim();
+  var title = d.notice === 'renewal' ? 'Mailbox renewal notice' : d.notice === 'past_due' ? 'Past due notice' : 'Mailbox closed';
+  var logo = brandSet('brand_logo_url') || brandSet('brand_logo_print_url');
+  var cell = 'padding:7pt 0;border-bottom:1px solid #ddd';
+  var row = function (k, v, strong) { return '<tr><td style="' + cell + ';color:#444' + (strong ? ';font-weight:700;color:#111;font-size:13pt' : '') + '">' + esc(k) + '</td><td style="' + cell + ';text-align:right' + (strong ? ';font-weight:700;font-size:13pt' : '') + '">' + esc(v) + '</td></tr>'; };
+  var rows = row('Mailbox', String(d.box)) + row('Box holder', custName(c) + (c.business_name && custPerson(c) ? ' · ' + c.business_name : ''));
+  if (d.names && d.names.length) rows += row('Also on this box', d.names.map(function (n) { return n.name; }).join(', '));
   if (d.notice !== 'cancelled') {
-    h += row('Plan', levelName(d.service_level) + ' · ' + (d.term === 'm2m' ? 'Monthly' : d.term + ' mo')) + row(d.notice === 'past_due' ? 'Was due' : 'Renews', fmtD(nextDayISO(String(d.paid_through).slice(0, 10))));
-    if (q.amount != null) { h += row('Renewal (' + q.months + ' mo)', $c(Math.round(q.amount * 100))); if (Number(q.late_fee) > 0) h += row('Late fee', $c(Math.round(q.late_fee * 100))) + '<div class="r b"><span>TOTAL DUE</span><span>' + $c(Math.round(q.total * 100)) + '</span></div>'; }
-  } else h += row('Closed', fmtD(d.closed_on));
-  return h + '<hr><div>' + esc(d.text) + '</div>' + (d.phone ? '<div class="c" style="margin-top:6px">' + esc(d.phone) + '</div>' : '') + '<div class="c" style="margin-top:6px">' + esc(new Date().toLocaleDateString()) + '</div>';
+    rows += row('Plan', levelName(d.service_level) + ' · ' + (d.term === 'm2m' ? 'month to month' : d.term + ' months'));
+    rows += row(d.notice === 'past_due' ? 'Was due' : 'Renews on', fmtD(nextDayISO(String(d.paid_through).slice(0, 10))));
+    if (q.amount != null) {
+      rows += row('Renewal (' + q.months + (q.months === 1 ? ' month' : ' months') + ')', $c(Math.round(q.amount * 100)));
+      if (Number(q.late_fee) > 0) rows += row('Late fee', $c(Math.round(q.late_fee * 100)));
+      rows += row('Total due', $c(Math.round(Number(q.total) * 100)), true);
+    }
+  } else rows += row('Closed on', fmtD(d.closed_on || d.today));
+  var contact = [d.phone ? 'call us at ' + d.phone : '', d.from_email ? 'email ' + d.from_email : ''].filter(Boolean).join(' or ');
+  return '<div class="lp">' +
+    '<table style="width:100%;border-collapse:collapse"><tr><td style="vertical-align:top">' + (logo ? '<img src="' + esc(logo) + '" alt="' + esc(st.name || '') + '" style="max-width:2.6in;max-height:0.9in">' : '<div style="font-size:18pt;font-weight:700">' + esc(d.store_name || st.name || '') + '</div>') + '</td>' +
+    '<td style="vertical-align:top;text-align:right;font-size:10pt;color:#444">' + [esc(d.store_name || st.name || ''), esc(d.address || ''), esc(d.location || ''), esc(d.phone || ''), esc(d.from_email || '')].filter(Boolean).join('<br>') + '</td></tr></table>' +
+    '<div style="margin-top:0.5in">' + esc(fmtD(d.today)) + '</div>' +
+    '<div style="margin-top:0.25in">' + esc(custName(c)) + (c.business_name && custPerson(c) ? '<br>' + esc(c.business_name) : '') + '<br>Mailbox ' + esc(d.box) + '</div>' +
+    '<div style="margin-top:0.4in;font-size:18pt;font-weight:700">' + esc(title) + '</div>' +
+    '<p style="margin:12pt 0 0">' + (first ? 'Hi ' + esc(first) + ',' : 'Hello,') + '</p><p style="margin:8pt 0 0">' + esc(d.text) + '</p>' +
+    '<table style="width:100%;border-collapse:collapse;margin-top:16pt">' + rows + '</table>' +
+    (contact ? '<p style="margin-top:20pt">Questions? Please ' + esc(contact) + '.</p>' : '') +
+    '<p style="margin-top:14pt">Thank you,<br>' + esc(d.store_name || st.name || '') + '</p></div>';
 }
+
 function drawMbPanel() {
   var el = $('mbPanel'); if (!el) return;
   if (MB.mode === 'add') {
@@ -2258,6 +2329,7 @@ function fwdOk() {
 Object.assign(ACT, {
   mbFilter: function (el) { MB.filter = el.dataset.f; MB.view = 'grid'; drawMailboxes(); },
   mbView: function () { MB.view = MB.view === 'list' ? 'grid' : 'list'; drawMailboxes(); },
+  mbAutoSettings: function () { S.tab = 'settings'; S.section = 'mail'; try { localStorage.setItem('counter_tab', 'settings'); } catch (e) {} renderShell(); },
   mbPick: function (el) { if (MB.view === 'list') { MB.view = 'grid'; MB.filter = 'all'; drawMailboxes(); } return selectBox(Number(el.dataset.id)); },
   mbAddBoxes: function () { MB.mode = 'add'; MB.sel = null; drawMbMain(); drawMbPanel(); if ($('abFrom')) $('abFrom').focus(); },
   mbAddOk: async function () {
