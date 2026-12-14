@@ -288,9 +288,14 @@ export function buildPackageEmail(d: Notice) {
   const items = d.packages.map((k) => `<tr><td style="padding:8px 0;border-top:1px solid #eee"><b>${esc(k.carrier)}</b> · ${esc(PKG_TYPES[k.pkg_type] || 'Package')}` +
     `${k.tracking ? `<div style="color:#666;font-size:12px">Tracking ${esc(tail(k.tracking))}</div>` : ''}</td><td style="padding:8px 0;border-top:1px solid #eee;text-align:right;color:#666;font-size:13px">Arrived ${esc(day(k.received_at))}</td></tr>`).join('');
   const f = d.packages[0].fee;
+  // storage depends on the package size: quote one rate only when every package has the same one
+  const same = d.packages.every((k) => Number(k.fee.free_days) === Number(f.free_days) && Number(k.fee.daily_fee) === Number(f.daily_fee));
+  const minFree = Math.min(...d.packages.map((k) => Number(k.fee.free_days) || 0));
+  const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
+  const storage = same ? `free for ${days(Number(f.free_days))}, then ${money(f.daily_fee)} per day` : `free for ${days(minFree)} or more, then a daily storage fee by package size`;
   const feeNote = d.packages.some((k) => k.plan === 'hold' && (Number(k.fee.per_package) || Number(k.fee.daily_fee)))
-    ? `Package holding is ${Number(f.per_package) ? money(f.per_package) + ' per package' : 'free'}${Number(f.daily_fee) ? `, free for ${f.free_days} day${f.free_days === 1 ? '' : 's'}, then ${money(f.daily_fee)} per day` : ''}.`
-    : d.packages.some((k) => Number(k.fee.daily_fee)) ? `Please pick up within ${f.free_days} day${f.free_days === 1 ? '' : 's'} to avoid a storage fee of ${money(f.daily_fee)} per day.` : '';
+    ? `Package holding is ${Number(f.per_package) ? money(f.per_package) + ' per package' : 'free'}${d.packages.some((k) => Number(k.fee.daily_fee)) ? ', ' + storage : ''}.`
+    : d.packages.some((k) => Number(k.fee.daily_fee)) ? (same ? `Please pick up within ${days(Number(f.free_days))} to avoid a storage fee of ${money(f.daily_fee)} per day.` : `Please pick up within ${days(minFree)} to avoid storage fees, which depend on the package size.`) : '';
   const where = [d.address, d.location].filter(Boolean).join(', ');
   const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:24px 0"><tr><td align="center">
@@ -360,7 +365,7 @@ ${where || d.phone ? `<div style="color:#666;font-size:13px;margin-top:16px">${e
 export async function handle(req: Request, env: { url: string; key: string; resendKey: string; pauseMs?: number }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
-  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; rental_id?: number; notice?: string; secret?: string };
+  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
   // the daily automatic mailbox notices come from the database schedule with the job's key instead of a signed-in user
   const isAuto = body.kind === 'auto_notices';
@@ -458,6 +463,31 @@ export async function handle(req: Request, env: { url: string; key: string; rese
       `<div style="max-width:816px;margin:0 auto;padding:20px 0"><p style="margin:0 16px 16px;font-size:15px">${first ? 'Hi ' + esc(first) + ', h' : 'H'}ere is a copy of your signed Mailbox Service Agreement for box ${esc(a.box)}. Please keep it for your records.</p>${terms}</div></body></html>`;
     const text = `${first ? 'Hi ' + first + ', h' : 'H'}ere is a copy of your signed Mailbox Service Agreement for box ${a.box}. Please keep it for your records. Open this email in a browser or email app that shows pictures to see the full agreement.`;
     const r = await sendMail(a.from_email, a.from_name || a.store_name, to, a.reply_to, { html, text, subject: `Your mailbox agreement · Box ${a.box} · ${a.from_name || a.store_name}` },
+      [{ filename: 'customer-signature.png', content: b64(a.customer_signature), content_id: 'sig-customer' }, { filename: 'associate-signature.png', content: b64(a.associate_signature), content_id: 'sig-associate' }]);
+    return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
+  }
+
+  if (body.kind === 'hold_agreement') {
+    const res = await rpc('pos_hold_agreement_data', { p_customer: Number(body.customer_id) });
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({})) as { message?: string; code?: string };
+      const m = e.message || `database error ${res.status}`;
+      if (e.code === 'PGRST202' || /Could not find the function/i.test(m)) return json(500, { error: 'The Package Hold database update is missing. Run 23_counter_package_hold.sql in Supabase.' });
+      return json(400, { error: m });
+    }
+    const a = await res.json() as { hold_number: number; terms_html: string; customer_signature: string; associate_signature: string; store_id: string; store_name: string;
+      from_email: string | null; from_name: string | null; reply_to: string | null; customer: { first_name: string | null; business_name: string | null; email: string | null } };
+    const to = String(body.to || a.customer.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(to)) return json(400, { error: 'This customer has no email on file' });
+    if (!a.from_email || !EMAIL_RE.test(a.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
+    const b64 = (u: string) => String(u || '').replace(/^data:image\/png;base64,/, '');
+    const first = (a.customer.first_name || a.customer.business_name || '').trim();
+    const hn = 'H-' + a.hold_number;
+    const terms = a.terms_html.split('{{customer_signature}}').join('cid:sig-customer').split('{{associate_signature}}').join('cid:sig-associate');
+    const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111">` +
+      `<div style="max-width:816px;margin:0 auto;padding:20px 0"><p style="margin:0 16px 16px;font-size:15px">${first ? 'Hi ' + esc(first) + ', h' : 'H'}ere is a copy of your signed Package Hold Service Agreement (hold ${esc(hn)}). Please keep it for your records.</p>${terms}</div></body></html>`;
+    const text = `${first ? 'Hi ' + first + ', h' : 'H'}ere is a copy of your signed Package Hold Service Agreement (hold ${hn}). Please keep it for your records. Open this email in a browser or email app that shows pictures to see the full agreement.`;
+    const r = await sendMail(a.from_email, a.from_name || a.store_name, to, a.reply_to, { html, text, subject: `Your Package Hold agreement · ${hn} · ${a.from_name || a.store_name}` },
       [{ filename: 'customer-signature.png', content: b64(a.customer_signature), content_id: 'sig-customer' }, { filename: 'associate-signature.png', content: b64(a.associate_signature), content_id: 'sig-associate' }]);
     return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
   }

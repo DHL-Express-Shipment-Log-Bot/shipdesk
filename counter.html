@@ -314,11 +314,11 @@ var SECTIONS = [
     { title: 'Receiving fee', note: 'Charged once when the package is checked in, on top of the storage fees.', cols: ['Amount'], rows: [
       { label: 'Crate / pallet', help: 'For example $35. Crates and pallets need manager approval on Corporate boxes.', inputs: [money('pkg_crate_receive_fee')] }] },
     { title: 'Staff alert', cols: ['Value'], rows: [{ label: 'Alert staff when a package has been held', inputs: [cnt('pkg_alert_days', 'days')] }] },
-    { title: 'Package hold agreement', note: 'For customers without a box who have non-USPS packages delivered to the store.', cols: ['Amount'], rows: [
-      { label: 'Setup fee', inputs: [money('hold_setup_fee')] },
-      { label: 'Charge per package', inputs: [money('hold_per_package')] },
-      { label: 'Free holding period', inputs: [cnt('hold_free_days', 'days')] },
-      { label: 'Daily fee after that', inputs: [money('hold_daily_fee')] }] }] },
+    { title: 'Package Hold agreement', note: 'For customers without a box who have non-USPS packages held at the store. Storage uses the same free days and daily fees by package type as mailboxes (above). These fill in the signed agreement.', cols: ['Value'], rows: [
+      { label: 'Setup fee', help: 'One time, paid at the Counter when the agreement is signed.', inputs: [money('hold_setup_fee')] },
+      { label: 'Service fee per package', help: 'Added to each package, on top of storage.', inputs: [money('hold_per_package')] },
+      { label: 'Unclaimed packages returned after', inputs: [cnt('hold_return_days', 'days')] },
+      { label: 'Liability limit per package', inputs: [money('hold_liability_cap')] }] }] },
   { id: 'ship', label: 'Shipping and sales', groups: [
     { title: 'USPS labels from Stamps.com', cols: ['Value'], rows: [
       { label: 'Markup on Stamps.com cost', help: 'Added at the counter when the label cost is entered.', inputs: [{ k: 'usps_markup_pct', suf: '%', type: 'num' }] }] },
@@ -1366,7 +1366,7 @@ function ctrPkCheck() {
     if (CTRPK.cid !== cid || S.store !== st) return;
     delete PK.pick[cid];
     var ow = pkOwed(cid);
-    CTRPK.info = { n: ow.mine.length, total: ow.total };
+    CTRPK.info = { n: ow.mine.length, total: ow.total, needAgr: ow.needAgr };
     renderTicket();
   }).catch(function () {});
 }
@@ -1375,7 +1375,7 @@ function ctrPkHtml() {
   var onTicket = T.lines.some(function (l) { return l.pkAction && l.pkAction.customer_id === cid; });
   return '<div class="row" style="gap:8px;margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(var(--y-rgb),0.12)"><span style="flex:1;min-width:0;font-size:13px"><b>' + i.n + (i.n === 1 ? ' package' : ' packages') + ' on the shelf</b>' +
     (i.total ? ' · ' + $c(i.total) + ' in storage fees' + (onTicket ? ' (on this ticket)' : '') : ' · no fees') + '</span>' +
-    (i.total && !onTicket ? '<button class="btn sm y" data-act="ctrPkFees">Add ' + $c(i.total) + ' fees</button>' : '') +
+    (i.needAgr && !onTicket ? '<button class="btn sm y" data-act="ctrPkFees">Sign Package Hold agreement</button>' : i.total && !onTicket ? '<button class="btn sm y" data-act="ctrPkFees">Add ' + $c(i.total) + ' fees</button>' : '') +
     '<button class="btn sm" data-act="ctrPkOpen">Packages</button></div>';
 }
 
@@ -1563,17 +1563,24 @@ async function completeSale() {
   var sale = { res: res, lines: T.lines.map(function (l) { var c = lineCalc(l); return { description: l.description, qty: l.qty, price: l.price, disc: c.disc, net: c.net, label: l.disc ? (l.disc.type === 'pct' ? l.disc.value + '% off' : '$' + Number(l.disc.value).toFixed(2) + ' off') : '', ret: l.return_reason }; }),
     pays: M.pays.slice(), customer: Object.assign({}, T.customer), exempt: T.exempt ? T.exemptReason : null, receipt: M.receipt };
   S.lastSale = sale;
-  var paidFees = T.lines.some(function (l) { return l.pkAction && l.pkAction.type === 'fees'; });
+  var paidFees = T.lines.some(function (l) { return l.pkAction && (l.pkAction.type === 'fees' || l.pkAction.type === 'hold_open'); });
+  var holdOpened = (T.lines.find(function (l) { return l.pkAction && l.pkAction.type === 'hold_open'; }) || {}).pkAction;
   T = newTicket(); S.modal = null;
   if (sale.receipt === 'print' || sale.receipt === 'both') printReceipt(sale);
   var change = Math.round(Number(res.change) * 100);
   modal('<h2>Sale complete · ticket ' + esc(res.number) + '</h2>' + (change ? '<div style="font-size:34px;font-weight:700;color:var(--y)">Change ' + $c(change) + '</div>' : '') +
     '<div class="kv"><span>Total</span><b>' + $c(Math.round(Number(res.total) * 100)) + '</b></div>' +
     (paidFees && PK.afterPay ? '<div class="card" style="display:flex;flex-direction:column;gap:8px;background:var(--field)"><b>Package fees paid</b><div class="sub">Going back to release the packages…</div><button class="btn y" data-act="goRelease">Release packages now</button></div>' : '') +
+    (holdOpened ? '<div class="card" id="holdDone" style="display:flex;flex-direction:column;gap:4px;background:var(--field)"><b>Package Hold set up</b><div class="sub">Getting the hold number…</div></div>' : '') +
     '<div id="emailStatus"></div>' +
     '<div class="row"><button class="btn" style="flex:1" data-act="reprint">Print receipt</button><button class="btn" style="flex:1" data-act="emailAgain">Email receipt</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="newSale">New sale</button></div>');
   renderTicket();
   if (sale.receipt === 'email' || sale.receipt === 'both') emailReceipt(res.id, sale.customer.email).catch(fail);
+  if (holdOpened) PK.holds = null;
+  if (holdOpened) sb.rpc('pos_hold_info', { p_customer: holdOpened.customer_id }).then(function (r) {
+    var el = $('holdDone'); if (!el || !r.data) return;
+    el.innerHTML = '<b>Package Hold ' + esc(holdNo(r.data.hold_number)) + ' set up</b><div class="sub">' + esc(sale.customer.name || '') + '’s packages are now received under ' + esc(holdNo(r.data.hold_number)) + '. The signed agreement is saved on their customer page.</div>';
+  });
   if (paidFees && PK.afterPay) { S.releaseFromSale = { number: res.number, change: change }; setTimeout(function () { if (S.modal === null && $('modalRoot').innerHTML && PK.afterPay) ACT.goRelease(); }, 900); }
 }
 
@@ -1902,14 +1909,16 @@ function renderCusPanel() {
     (!CUS.isNew ? '<section class="card"><h2 style="margin-bottom:8px">Recent sales</h2>' + (CUS.sales.length ? CUS.sales.map(function (t) {
       return '<div class="kv"><span>Ticket ' + esc(t.number) + ' · ' + esc(new Date(t.completed_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + '</span><b>' + $c(Math.round(Number(t.total) * 100)) + '</b></div>'; }).join('')
       : '<div class="sub">No sales yet.</div>') + (CUS.sel && CUS.sel.sales ? '<div class="kv"><span>All time · ' + CUS.sel.sales + ' sales</span><b>' + $c(Math.round(Number(CUS.sel.spent) * 100)) + '</b></div>' : '') + '</section>' +
-      '<section class="card"><h2 style="margin-bottom:4px">Authorized to pick up packages</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(CUS.pickups, 'cuPu') + '</section>' : '');
+      '<section class="card"><h2 style="margin-bottom:4px">Authorized to pick up packages</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(CUS.pickups, 'cuPu') + '</section>' + (CUS.hold || '') : '');
 }
 async function cusPick(id) {
-  CUS.sel = CUS.list.find(function (c) { return c.id === id; }) || null; CUS.isNew = false; CUS.confirmDel = false; CUS.sales = []; CUS.pickups = [];
+  CUS.sel = CUS.list.find(function (c) { return c.id === id; }) || null; CUS.isNew = false; CUS.confirmDel = false; CUS.sales = []; CUS.pickups = []; CUS.hold = '';
   renderCusTable(); renderCusPanel();
   if (CUS.sel) {
-    var res = await Promise.all([run(sb.from('pos_tickets').select('number,completed_at,total').eq('customer_id', id).order('completed_at', { ascending: false }).limit(10)), listPickups(id).catch(function () { return []; })]);
-    CUS.sales = res[0] || []; CUS.pickups = res[1] || []; renderCusPanel();
+    var res = await Promise.all([run(sb.from('pos_tickets').select('number,completed_at,total').eq('customer_id', id).order('completed_at', { ascending: false }).limit(10)), listPickups(id).catch(function () { return []; }),
+      holdCard(id).catch(function () { return ''; })]);
+    if (!CUS.sel || CUS.sel.id !== id) return;
+    CUS.sales = res[0] || []; CUS.pickups = res[1] || []; CUS.hold = res[2] || ''; renderCusPanel();
   }
 }
 // ---------------------------------------------------------------------------
@@ -2839,6 +2848,178 @@ function mbAgreementCard(b) {
     : '<div class="sub">No agreement on file.</div><button class="btn sm y" style="align-self:flex-start" data-act="mbAgrSign">Sign agreement now</button>') + '</section>';
 }
 
+// ---------------------------------------------------------------------------
+// Package Hold Service Agreement: for customers without a mailbox who have packages (not USPS) held at the store.
+// Signed on screen like the mailbox agreement; the setup fee goes on the Counter ticket and, when it is paid,
+// the customer gets the next hold number (H-101, H-102 ...) and the agreement is saved with it.
+// ---------------------------------------------------------------------------
+var HOLD_VERSION = '2026-12';
+function holdNo(n) { return n ? 'H-' + n : ''; }
+async function holdData(cid) {
+  var st = agrStore(), set = S.settings || {}, d = {};
+  d.entity = String(set.mb_legal_name || '').trim() || st.name || '';
+  d.brand = st.pos_only ? (st.name || '') : 'DHL Express Service Point';
+  var full = String(st.address || '').trim(), cut = full.indexOf(',');
+  if (cut > 0) { d.a1 = full.slice(0, cut).trim(); d.city = full.slice(cut + 1).trim(); } else { d.a1 = full; d.city = st.location || ''; }
+  d.logo = agrLogo(); d.today = MB.today || pkToday();
+  var rows = await run(sb.from('pos_customers').select('*').eq('id', cid).limit(1)); d.cust = (rows && rows[0]) || { id: cid };
+  d.info = await run(sb.rpc('pos_hold_info', { p_customer: cid }));
+  d.pickups = await listPickups(cid).catch(function () { return []; });
+  d.setup = setC('hold_setup_fee') || 0; d.per = setC('hold_per_package') || 0;
+  d.returnDays = setN('hold_return_days', 30); d.cap = setC('hold_liability_cap') || 10000;
+  d.storage = PKG_TYPES.map(function (t) {
+    var free = setN('pkg_' + t[0] + '_free_days', 0), daily = setC('pkg_' + t[0] + '_daily_fee') || 0, rec = setC('pkg_' + t[0] + '_receive_fee') || 0;
+    return [t[1], t[2], free + (free === 1 ? ' day' : ' days'), (rec ? agrMoney(rec) + ' receiving fee + ' : '') + agrMoney(daily) + ' per day'];
+  });
+  return d;
+}
+function pkToday() { var t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
+// f: { pickups: [{name, phone}], notify: ['call','text','email'], sigC, sigA, agent, date, holdNo }
+function holdAgreementHtml(d, f) {
+  f = f || {}; var e = esc, ENT = e(d.entity), c = d.cust, cname = custName(c);
+  var fill = function (v, ph) { return v ? '<span class="a-f">' + e(v) + '</span>' : '<span class="a-f a-e">' + e(ph) + '</span>'; };
+  var hn = f.holdNo || '{{hold_number}}', box = function (on) { return on ? '☒' : '☐'; }, nt = f.notify || [];
+  var pu = (f.pickups || []).filter(function (p) { return p && p.name; });
+  var sigImg = function (src, alt) { return src ? '<img src="' + e(src) + '" alt="' + alt + '">' : ''; };
+  var n = 0, N = function () { return ++n; };
+  return '<div class="agr">' + AGR_CSS +
+    '<div class="a-ph"><div class="a-l"><img src="' + e(d.logo) + '" alt="' + e(d.brand) + '"><div><b>' + e(d.brand) + '</b><small>' + ENT.toUpperCase() + '</small></div></div></div><div class="a-st"></div><div class="a-st2"></div>' +
+    '<div class="a-pb"><h2>Package Hold Service Agreement</h2>' +
+    '<p class="a-lead">This Agreement authorizes ' + ENT + ', operating at ' + e([d.a1, d.city].filter(Boolean).join(', ')) + ' (“Company”), to receive and hold packages on behalf of ' + fill(cname, '[Customer name]') + ' (“Customer”).</p>' +
+    '<div class="a-sum"><div class="a-hl"><span class="k">HOLD NUMBER</span><strong>' + e(hn) + '</strong></div><div class="a-hl"><span class="k">CUSTOMER</span><strong>' + e(cname) + '</strong></div>' +
+     '<div><span class="k">PHONE</span><strong>' + e(c.phone || '—') + '</strong></div><div><span class="k">EMAIL</span><strong>' + e(c.email || '—') + '</strong></div>' +
+     '<div><span class="k">SETUP FEE</span><strong>' + agrMoney(d.setup) + '</strong></div><div><span class="k">PER PACKAGE</span><strong>' + agrMoney(d.per) + '</strong></div>' +
+     '<div><span class="k">START</span><strong>' + e(agrLong(f.date || d.today)) + '</strong></div><div><span class="k">UNCLAIMED AFTER</span><strong>' + d.returnDays + ' days</strong></div></div>' +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Scope of Service:</b> Company will accept and hold packages shipped to Customer from all common and private carriers, including FedEx, UPS, DHL, Amazon and other couriers.</p>' +
+     '<div class="a-addr">USPS IS NOT COVERED BY THIS AGREEMENT. USPS mail and packages cannot be received or held under this Agreement. To receive USPS mail or packages, a notarized USPS Form 1583 (Commercial Mail Receiving Agent application) must be completed and the Customer’s mailbox set up under Company’s CMRA authorization.</div></div>' +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Customer Information:</b> ' + e(cname) + (c.business_name && custPerson(c) ? ' (' + e(c.business_name) + ')' : '') + ' · ' + e(c.phone || 'no phone') + ' · ' + e(c.email || 'no email') + '. Packages are held under hold number <b>' + e(hn) + '</b>.</p>' +
+     '<p style="margin-top:4px"><i>Authorized pickup person(s): the following individuals may also pick up packages on Customer’s behalf and must present valid photo ID matching the name listed:</i> ' +
+     (pu.length ? pu.map(function (p) { return '<b>' + e(p.name) + '</b>' + (p.phone ? ' (' + e(p.phone) + ')' : ''); }).join(', ') : 'None listed.') + '</p>' +
+     '<p style="margin-top:4px"><i>Preferred notification when a package arrives:</i> ' + box(nt.indexOf('call') > -1) + ' Phone call &nbsp; ' + box(nt.indexOf('text') > -1) + ' Text message &nbsp; ' + box(nt.indexOf('email') > -1) + ' Email</p></div>' +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Terms of Service:</b></p>' +
+     '<p>a. Customer authorizes Company to sign for and accept delivery of packages on Customer’s behalf.</p>' +
+     '<p>b. Packages are held at no additional cost for the free period for their size shown in Section 4. After that, the daily storage fee for their size applies.</p>' +
+     '<p>c. Customer, or an authorized pickup person listed in Section 2, must present valid photo ID to pick up packages.</p>' +
+     '<p>d. Company is not responsible for loss or damage caused by the carrier before delivery, or for perishable, restricted, hazardous or improperly addressed items.</p>' +
+     '<p>e. Packages unclaimed after ' + fill(String(d.returnDays), '[days]') + ' days may be returned to sender at Customer’s expense.</p>' +
+     '<p>f. Authorized pickup: an individual listed in Section 2 may pick up packages on Customer’s behalf upon presenting valid photo ID matching the name provided. Company may decline pickup to anyone not listed and not accompanied by Customer.</p>' +
+     '<p>g. Notification: Company will notify Customer using the method selected in Section 2 when a package arrives. Customer is responsible for keeping contact information current; Company is not liable for delays or missed notifications caused by outdated contact information.</p>' +
+     '<p>h. Limitation of liability: Company’s liability for any package lost, damaged or misdelivered while in Company’s possession is limited to the declared value stated by the shipping carrier at the time of drop-off, not to exceed ' + fill(agrMoney(d.cap), '[$]') + '. Company is not liable for incidental, consequential or special damages of any kind.</p></div>' +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Fees:</b> Setup fee ' + agrMoney(d.setup) + ' (one time). Service fee ' + agrMoney(d.per) + ' per package. Storage fees by package size after the free hold period:</p>' +
+     '<table class="a-t"><thead><tr><th>Package</th><th>Size</th><th>Free hold</th><th>Then</th></tr></thead><tbody>' +
+     d.storage.map(function (r) { return '<tr><td>' + e(r[0]) + '</td><td>' + e(r[1]) + '</td><td>' + e(r[2]) + '</td><td>' + e(r[3]) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Acknowledgement:</b> By signing below, Customer agrees to the terms of this Agreement.</p></div>' +
+    '<div class="a-sigs"><div><div class="a-ln">' + sigImg(f.sigC, 'Customer signature') + '</div><b>' + e(cname) + '</b><small>CUSTOMER · ' + e(agrLong(f.date || d.today)) + '</small></div>' +
+     '<div><div class="a-ln">' + sigImg(f.sigA, 'Company representative signature') + '</div><b>' + e(f.agent || '') + '</b><small>' + ENT.toUpperCase() + ' · ' + e(agrLong(f.date || d.today)) + '</small></div></div></div>' +
+    '<div class="a-pf"><span>' + ENT.toUpperCase() + ' · PACKAGE HOLD SERVICE AGREEMENT</span><span>HOLD ' + e(hn) + '</span></div></div>';
+}
+// src: { mode: 'open' (setup fee to the Counter) | 'pickup' (first pickup, then fees) | 'later' (sign one now), cid }
+async function holdAgreementModal(src) {
+  var d = await holdData(src.cid);
+  var me = ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() || S.user.email;
+  var A = { type: 'hagr', src: src, d: d, me: me, sigC: null, sigA: null, notify: d.cust.email ? ['email'] : [],
+    pickups: d.pickups.map(function (p) { return { name: p.name, phone: p.phone || '' }; }).concat([{ name: '', phone: '' }, { name: '', phone: '' }]).slice(0, Math.max(4, d.pickups.length + 1)) };
+  S.modal = A;
+  var hn = holdNo(d.info.hold_number);
+  modal('<div class="row" style="justify-content:space-between"><h2>Package Hold agreement' + (hn ? ' · ' + esc(hn) : '') + '</h2><span class="sub">' + esc(custName(d.cust)) + (hn ? '' : ' · hold number given when the setup is paid') + '</span></div>' +
+    '<div class="agrwrap"><div class="agrform">' +
+    (d.info.box ? '<div class="tag o" style="padding:8px 10px">This customer has box ' + esc(d.info.box) + '. Box holders do not need a Package Hold.</div>' : '') +
+    '<div class="sub">' + esc([d.cust.phone, d.cust.email].filter(Boolean).join(' · ') || 'No phone or email on file') + '. Fix contact details on the Customers menu.</div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Authorized pickup people (photo ID required)</span>' +
+    A.pickups.map(function (p, i) { return '<div class="row" style="gap:6px;flex-wrap:nowrap"><span class="fld" style="flex:2;height:40px"><input data-hapu="' + i + '" data-k="name" placeholder="Name" value="' + esc(p.name) + '"></span><span class="fld" style="flex:1;height:40px"><input data-hapu="' + i + '" data-k="phone" type="tel" placeholder="Phone (optional)" value="' + esc(p.phone) + '"></span></div>'; }).join('') + '</div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Preferred notification</span><div class="row" style="gap:16px">' +
+    [['call', 'Phone call'], ['text', 'Text message'], ['email', 'Email']].map(function (o) { return '<label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" data-hanote="' + o[0] + '"' + (A.notify.indexOf(o[0]) > -1 ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>' + o[1] + '</span></label>'; }).join('') +
+    '</div><span class="sub" style="font-weight:400">ShipDesk emails automatically. Calls and texts are made by staff.</span></div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Customer signature</span><div class="agpad"><canvas id="haSigC" aria-label="Customer signature pad"></canvas></div><button class="btn sm" style="align-self:flex-start" data-act="haClear" data-k="sigC">Clear</button></div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Company representative · ' + esc(me) + '</span><div class="agpad"><canvas id="haSigA" aria-label="Associate signature pad"></canvas></div><button class="btn sm" style="align-self:flex-start" data-act="haClear" data-k="sigA">Clear</button></div>' +
+    '<div class="sub" id="haNeed"></div>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn" style="flex:1" data-act="haPrint">Print agreement</button>' +
+    '<button class="btn y" style="flex:2" data-act="haDone">' + (src.mode === 'later' ? 'Save agreement' : src.mode === 'pickup' ? 'Done — to the Counter' : 'Done — add setup to ticket') + '</button></div>' +
+    '</div><div class="agrprev" id="haPrev"></div></div>', 'wide');
+  document.querySelectorAll('[data-hapu]').forEach(function (el) { el.addEventListener('input', function () { A.pickups[Number(el.dataset.hapu)][el.dataset.k] = el.value; haRender(); }); });
+  document.querySelectorAll('[data-hanote]').forEach(function (el) { el.addEventListener('change', function () { A.notify = [].slice.call(document.querySelectorAll('[data-hanote]')).filter(function (x) { return x.checked; }).map(function (x) { return x.dataset.hanote; }); haRender(); }); });
+  haPad('haSigC', 'sigC'); haPad('haSigA', 'sigA');
+  haRender();
+}
+function haForm(A) { return { pickups: A.pickups.filter(function (p) { return p.name.trim(); }).map(function (p) { return { name: p.name.trim(), phone: p.phone.trim() }; }), notify: A.notify.slice(), sigC: A.sigC, sigA: A.sigA, agent: A.me, date: A.d.today, holdNo: holdNo(A.d.info.hold_number) }; }
+function haMissing(A) { var m = []; if (!A.notify.length) m.push('a notification method'); if (!A.sigC) m.push('customer signature'); if (!A.sigA) m.push('your signature'); return m; }
+function haRender() {
+  var A = S.modal; if (!A || A.type !== 'hagr') return;
+  if ($('haPrev')) $('haPrev').innerHTML = holdAgreementHtml(A.d, haForm(A));
+  var miss = haMissing(A);
+  if ($('haNeed')) $('haNeed').innerHTML = miss.length ? 'Still needed: ' + esc(miss.join(', ')) + '.' : '<span style="color:var(--green)">Ready to print and save.</span>';
+  document.querySelectorAll('[data-act=haPrint],[data-act=haDone]').forEach(function (b) { b.disabled = !!miss.length; });
+}
+function haPad(id, key) {
+  var cv = $(id); if (!cv) return; var ctx = cv.getContext && cv.getContext('2d'); if (!ctx) return;
+  var ratio = window.devicePixelRatio || 1, w = cv.clientWidth || 420, h = cv.clientHeight || 120;
+  cv.width = w * ratio; cv.height = h * ratio; ctx.scale(ratio, ratio); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
+  var down = false, last = null, ink = false;
+  var pos = function (e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('pointerdown', function (e) { down = true; last = pos(e); try { cv.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
+  cv.addEventListener('pointermove', function (e) { if (!down) return; var p = pos(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; ink = true; });
+  var up = function () { if (down && ink) { var A = S.modal; if (A && A.type === 'hagr') { try { A[key] = cv.toDataURL('image/png'); } catch (x) {} haRender(); } } down = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointerleave', up); cv.addEventListener('pointercancel', up);
+  cv._clear = function () { ctx.clearRect(0, 0, cv.width, cv.height); ink = false; };
+}
+function holdAgreementPayload(A) {
+  var f = haForm(A);
+  return { version: HOLD_VERSION, terms_html: holdAgreementHtml(A.d, Object.assign({}, f, { sigC: '{{customer_signature}}', sigA: '{{associate_signature}}', holdNo: f.holdNo || '{{hold_number}}' })),
+    notify: f.notify, pickups: f.pickups, customer_sig: A.sigC, associate_sig: A.sigA, associate_name: A.me, signed_at: new Date().toISOString() };
+}
+// setup fee (and any package fees at first pickup) on the Counter ticket; the hold is set up when it is paid
+function holdToTicket(cid, cust, agreement, setup) {
+  if (T.customer.id && T.customer.id !== cid) { toast('The ticket on the Counter has a different customer. Finish or hold it first.', true); return false; }
+  if (T.lines.some(function (l) { return l.pkAction && l.pkAction.type === 'hold_open' && l.pkAction.customer_id === cid; })) { toast('The Package Hold setup is already on the ticket', true); return false; }
+  if (!T.customer.id) setTicketCustomer(cust);
+  T.mode = 'sale';
+  T.lines.push({ key: ++_lineKey, product_id: null, department_id: pkDept(), description: 'Package Hold setup · ' + custName(cust), qty: 1, price: setup, disc: null, mbGroup: 'hold' + cid,
+    pkAction: { type: 'hold_open', customer_id: cid, agreement: agreement } });
+  return true;
+}
+async function holdCard(cid) {
+  var i = await run(sb.rpc('pos_hold_info', { p_customer: cid }));
+  if (i.box) return '<section class="card"><h2 style="margin-bottom:4px">Package Hold</h2><div class="sub">Has box ' + esc(i.box) + ', so packages are held under the mailbox.</div></section>';
+  if (!i.hold_number) return '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>Package Hold</h2><div class="sub">For customers without a mailbox who have packages from FedEx, UPS, DHL, Amazon and other couriers held here. Not USPS.</div>' +
+    '<button class="btn y" style="align-self:flex-start" data-act="holdSetup">Set up Package Hold' + (setC('hold_setup_fee') ? ' · ' + $c(setC('hold_setup_fee')) : '') + '</button></section>';
+  var a = i.agreement;
+  return '<section class="card" style="display:flex;flex-direction:column;gap:8px"><div class="row" style="justify-content:space-between"><h2>Package Hold</h2><span class="tag y" style="font-size:15px;padding:6px 10px">' + esc(holdNo(i.hold_number)) + '</span></div>' +
+    '<div class="sub">Since ' + esc(fmtD(i.hold_since)) + (a ? ' · agreement signed ' + esc(new Date(a.signed_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + (a.associate_name ? ' by ' + esc(a.associate_name) : '') : '') + '</div>' +
+    (a ? '<div class="row" style="gap:8px"><button class="btn sm" data-act="holdPrint">Reprint</button>' + (CUS.sel && CUS.sel.email ? '<button class="btn sm" data-act="holdEmail">Email a copy</button>' : '') + '</div>'
+      : '<div class="sub">No agreement on file.</div><button class="btn sm y" style="align-self:flex-start" data-act="holdSign">Sign agreement now</button>') + '</section>';
+}
+Object.assign(ACT, {
+  holdSetup: function () { if (!CUS.sel) return; return holdAgreementModal({ mode: 'open', cid: CUS.sel.id }); },
+  holdSign: function () { if (!CUS.sel) return; return holdAgreementModal({ mode: 'later', cid: CUS.sel.id }); },
+  haClear: function (el) { var A = S.modal, k = el.dataset.k, cv = $(k === 'sigC' ? 'haSigC' : 'haSigA'); if (cv && cv._clear) cv._clear(); A[k] = null; haRender(); },
+  haPrint: function () { var A = S.modal; if (!A || haMissing(A).length) return; agPrintHtml(holdAgreementHtml(A.d, haForm(A))); },
+  haDone: async function () {
+    var A = S.modal; if (!A || A.type !== 'hagr' || haMissing(A).length) return;
+    var g = holdAgreementPayload(A), cid = A.src.cid;
+    if (A.src.mode === 'later') {
+      var r = await run(sb.rpc('pos_save_hold_agreement', { p_customer: cid, g: g }));
+      closeModal(); toast('Agreement saved for ' + holdNo(r.hold_number)); if (CUS.sel && CUS.sel.id === cid) return cusPick(cid); return;
+    }
+    if (A.src.mode === 'pickup') { closeModal(); return pkCharge(g); }
+    if (!holdToTicket(cid, A.d.cust, g, A.d.setup)) return;
+    closeModal(); toast('Package Hold setup added to the ticket. The hold number is given when it is paid.');
+    S.tab = 'counter'; try { localStorage.setItem('counter_tab', 'counter'); } catch (e) {} renderShell();
+  },
+  holdPrint: async function () {
+    var rows = await run(sb.from('pos_hold_agreements').select('terms_html,customer_signature,associate_signature').eq('customer_id', CUS.sel.id).order('signed_at', { ascending: false }).limit(1));
+    if (!rows || !rows[0]) return toast('No agreement on file for this customer', true);
+    agPrintHtml(agrFill(rows[0].terms_html, rows[0].customer_signature, rows[0].associate_signature));
+  },
+  holdEmail: async function () {
+    var r; try { r = await sb.functions.invoke('send-receipt', { body: { kind: 'hold_agreement', customer_id: CUS.sel.id } }); } catch (e) { r = { error: e }; }
+    var msg = null;
+    if (r.error) { msg = r.error.message || 'Email not sent'; try { if (r.error.context && r.error.context.json) { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } } catch (x) {} }
+    else if (r.data && r.data.error) msg = r.data.error;
+    if (msg) return toast('Email not sent: ' + msg, true);
+    toast('Agreement emailed to ' + ((r.data && r.data.to) || CUS.sel.email));
+  }
+});
+
 function forwardModal() {
   var b = boxById(MB.sel); if (!b) return;
   if (T.customer.id && T.customer.id !== b.customer_id) return toast('The ticket has a different customer. Finish or hold it first.', true);
@@ -2973,7 +3154,10 @@ function pkOwed(cid) {
   var mine = pkHeld().filter(function (k) { return k.customer_id === cid; }), ids = pkPicked(cid), chosen = mine.filter(function (k) { return ids.indexOf(k.id) > -1; });
   var fees = chosen.reduce(function (a, k) { return a + pkFee(k); }, 0);
   var setup = (mine[0] && !mine[0].hold_agreement_on && chosen.some(function (k) { return k.plan === 'hold'; }) && Number((PK.data || {}).setup_fee) > 0) ? Math.round(Number(PK.data.setup_fee) * 100) : 0;
-  return { mine: mine, chosen: chosen, fees: fees, setup: setup, total: fees + setup };
+  // a customer without a box needs a signed Package Hold agreement before their first release
+  var needAgr = !!(mine[0] && !mine[0].hold_number && !mine[0].box && chosen.some(function (k) { return k.plan === 'hold'; }));
+  if (needAgr) setup = setC('hold_setup_fee') || 0;
+  return { mine: mine, chosen: chosen, fees: fees, setup: setup, total: fees + setup, needAgr: needAgr };
 }
 function pkCust(k) { return { id: k.customer_id, first_name: k.first_name, last_name: k.last_name, business_name: k.business_name, email: k.email, phone: k.phone }; }
 function pkTail(t) { return t ? (t.length > 10 ? '…' + t.slice(-8) : t) : 'No tracking'; }
@@ -3000,12 +3184,12 @@ function code128Svg(text) {
 function addDaysISO(iso, n) { var d = new Date(String(iso).slice(0, 10) + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 // what goes on a package label (shared by the Zebra image and the print-window version)
 function pkLabelInfo(k) {
-  var c = pkCust(k), big = k.box ? String(k.box) : (c.last_name || c.business_name || c.first_name || 'HOLD').toUpperCase();
+  var c = pkCust(k), big = k.box ? String(k.box) : k.hold_number ? holdNo(k.hold_number) : (c.last_name || c.business_name || c.first_name || 'HOLD').toUpperCase();
   var recv = k.received_on || String(k.received_at || '').slice(0, 10);
   var f = k.fee || {}, free = Number(f.free_days || 0), daily = Number(f.daily_fee || 0), per = Number(f.per_package || 0);
   var st = (S.stores || []).find(function (x) { return x.id === S.store; }) || {};
-  return { kind: k.box ? 'BOX' : 'HOLD', big: big, num: /^\d+$/.test(big), name: k.for_name || custName(c),
-    sub: k.for_name ? 'Box holder: ' + custName(c) : !k.box ? 'Package hold agreement · no mailbox' : '',
+  return { kind: k.box ? 'BOX' : 'HOLD', big: big, num: /^(H-)?\d+$/.test(big), name: k.for_name || custName(c),
+    sub: k.for_name ? 'Box holder: ' + custName(c) : k.box ? '' : k.hold_number ? 'Package Hold · no mailbox' : 'No hold agreement yet · signs at pickup',
     recv: fmtD(recv), start: daily > 0 && recv ? fmtD(addDaysISO(recv, free + 1)) : '',
     rate: (daily > 0 ? (free ? free + ' free ' + (free === 1 ? 'day' : 'days') + ', then ' : 'From the first day: ') + $c(Math.round(daily * 100)) + ' per day' : '') + (per > 0 ? (daily > 0 ? ' · ' : '') + $c(Math.round(per * 100)) + ' receiving fee' : ''),
     tracking: k.tracking || '', foot: [k.carrier, pkgTypeName(k.pkg_type), k.shelf].filter(Boolean).join(' · '), place: st.location || storeName(S.store) };
@@ -3237,7 +3421,7 @@ function drawPkMain() {
       var notified = g.every(function (x) { return x.notified_at; }), err = g.some(function (x) { return x.notify_error; });
       var isOpen = !!PK.open[k.customer_id];
       return '<tr data-act="pkRow" data-id="' + k.customer_id + '" aria-expanded="' + isOpen + '" class="' + (PK.sel === k.customer_id ? 'sel' : '') + '"><th scope="row"><span class="pkcaret" aria-hidden="true">' + (isOpen ? '▾' : '▸') + '</span><button class="linkbtn" data-act="pkRow" data-id="' + k.customer_id + '"><span class="pname">' + esc(custName(c)) + '</span></button>' +
-        '<div class="psub">' + esc([k.box ? 'Box ' + k.box : 'Hold agreement', k.phone].filter(Boolean).join(' · ')) + '</div></th>' +
+        '<div class="psub">' + esc([k.box ? 'Box ' + k.box : k.hold_number ? 'Hold ' + holdNo(k.hold_number) : 'No hold agreement yet', k.phone].filter(Boolean).join(' · ')) + '</div></th>' +
         '<td><b>' + g.length + '</b></td><td>' + esc(shelves.join(', ')) + '</td>' +
         '<td' + (oldest >= alert ? ' style="color:var(--pink);font-weight:700"' : '') + '>' + (oldest === 0 ? 'Today' : oldest + (oldest === 1 ? ' day' : ' days')) + '</td>' +
         '<td class="r"><b' + (fee ? '' : ' style="color:var(--dim)"') + '>' + (fee ? $c(fee) : 'None') + '</b></td>' +
@@ -3302,7 +3486,7 @@ function drawPkPanel() {
   var c = pkCust(mine[0]), alert = (PK.data && PK.data.alert_days) || 30;
   var ow = pkOwed(PK.sel), picked = pkPicked(PK.sel);
   el.innerHTML = '<section class="card" style="display:flex;flex-direction:column;gap:12px"><div class="row" style="gap:10px;flex-wrap:nowrap"><span class="avatar">' + esc(initials(c)) + '</span>' +
-    '<div style="flex:1;min-width:0"><b style="font-size:17px">' + esc(custName(c)) + '</b><div class="psub">' + esc([mine[0].box ? 'Box ' + mine[0].box : 'Hold agreement', c.phone, c.email].filter(Boolean).join(' · ')) + '</div></div></div>' +
+    '<div style="flex:1;min-width:0"><b style="font-size:17px">' + esc(custName(c)) + '</b><div class="psub">' + esc([mine[0].box ? 'Box ' + mine[0].box : mine[0].hold_number ? 'Hold ' + holdNo(mine[0].hold_number) : 'No hold agreement yet', c.phone, c.email].filter(Boolean).join(' · ')) + '</div></div></div>' +
     mine.map(function (k) {
       var f = pkFee(k), on = picked.indexOf(k.id) > -1;
       return '<div style="padding:10px 12px;border-radius:12px;background:var(--field);border:1px solid ' + (k.fee.days >= alert ? 'rgba(215,23,54,0.5)' : on ? 'rgba(var(--y-rgb),0.45)' : 'rgba(255,255,255,0.1)') + ';display:flex;flex-direction:column;gap:6px' + (on ? '' : ';opacity:0.6') + '">' +
@@ -3336,7 +3520,7 @@ function drawReceive() {
   var who;
   if (R.cust) {
     who = '<div class="row" style="gap:10px;flex-wrap:nowrap;padding:10px;border-radius:12px;background:var(--field)"><span class="avatar">' + esc(initials(R.cust)) + '</span><div style="flex:1;min-width:0"><b>' + esc(custName(R.cust)) + '</b>' +
-      '<div class="psub">' + esc([R.cust.box ? 'Box ' + R.cust.box : 'No box · hold agreement fees', R.cust.email || 'no email'].filter(Boolean).join(' · ')) + '</div></div><button class="btn sm" data-act="rcChange">Change</button></div>' +
+      '<div class="psub">' + esc([R.cust.box ? 'Box ' + R.cust.box : R.cust.hold ? 'Package Hold ' + holdNo(R.cust.hold) : 'No box or hold yet · signs the Package Hold agreement at pickup', R.cust.email || 'no email'].filter(Boolean).join(' · ')) + '</div></div><button class="btn sm" data-act="rcChange">Change</button></div>' +
       ((R.cust.names || []).length ? '<div class="sub" style="margin-top:4px">Name on the package</div><div class="chips">' +
         [{ id: '', name: custName(R.cust) + ' (box holder)' }].concat(R.cust.names).map(function (n) {
           return '<button class="chip' + (String(R.nameId || '') === String(n.id) ? ' on' : '') + '" data-act="rcFor" data-v="' + n.id + '">' + esc(n.name) + '</button>';
@@ -3404,13 +3588,19 @@ function rcResultsHtml() {
   return R.results.map(function (r, i) {
     return '<button class="cres" data-act="rcPick" data-i="' + i + '"><span class="avatar">' + esc(initials(r)) + '</span><span style="flex:1;min-width:0"><b>' + esc(custName(r)) + '</b>' +
       '<span class="psub" style="display:block">' + esc([r.box ? 'Box ' + r.box : '', r.phone, r.email].filter(Boolean).join(' · ') || 'No phone or email') + '</span></span>' +
-      (r.pre_name ? '<span class="tag y">For ' + esc(r.pre_name) + '</span>' : r.source === 'shipdesk' ? '<span class="tag">From ShipDesk visits</span>' : r.box ? '<span class="tag y">Box ' + r.box + '</span>' : '') + '</button>';
+      (r.pre_name ? '<span class="tag y">For ' + esc(r.pre_name) + '</span>' : r.source === 'shipdesk' ? '<span class="tag">From ShipDesk visits</span>' : r.box ? '<span class="tag y">Box ' + r.box + '</span>' : r.hold ? '<span class="tag y">Hold ' + esc(holdNo(r.hold)) + '</span>' : '<span class="tag">No box or hold</span>') + '</button>';
   }).join('');
 }
 // customers and box holders matching a name, business, phone, email or box number
 async function findRecipients(q) {
   if (!PK.boxes) { var b = await run(sb.rpc('pos_mailbox_board', { p_store: S.store })); PK.boxes = (b.boxes || []).filter(function (x) { return x.rental_id; }); }
+  if (!PK.holds) PK.holds = await run(sb.rpc('pos_hold_accounts', { p_store: S.store })).catch(function () { return []; }) || [];
   var out = [], seen = {};
+  // hold number: H-101, H101, h 101 (or just the number)
+  var hq = q.trim().replace(/^h\s*-?\s*/i, '');
+  if (/^\d{1,5}$/.test(hq)) PK.holds.filter(function (x) { return String(x.hold_number) === hq; }).forEach(function (x) {
+    seen[x.customer_id] = 1; out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: null, hold: x.hold_number, names: [] });
+  });
   var n = q.trim().replace(/^(box|#)\s*/i, '');
   if (/^\d{1,5}$/.test(n)) PK.boxes.filter(function (x) { return String(x.number) === n; }).forEach(function (x) {
     seen[x.customer_id] = 1; out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: x.number, names: x.names || [] });
@@ -3427,10 +3617,12 @@ async function findRecipients(q) {
       if (r.source === 'customer' && seen[Number(r.id)]) return;
       if (r.source === 'customer') seen[Number(r.id)] = 1;
       var bx = r.source === 'customer' ? PK.boxes.find(function (x) { return x.customer_id === Number(r.id); }) : null;
-      out.push(Object.assign({}, r, { id: r.source === 'customer' ? Number(r.id) : r.id, box: bx ? bx.number : null, names: bx ? (bx.names || []) : [] }));
+      var hd = r.source === 'customer' && !bx ? PK.holds.find(function (x) { return x.customer_id === Number(r.id); }) : null;
+      out.push(Object.assign({}, r, { id: r.source === 'customer' ? Number(r.id) : r.id, box: bx ? bx.number : null, hold: hd ? hd.hold_number : null, names: bx ? (bx.names || []) : [] }));
     });
   }
-  return out;
+  // box holders and hold accounts first (stable), so the right one of two same-name customers is easy to pick
+  return out.map(function (r, i) { return [r, i]; }).sort(function (a, b) { return ((b[0].box || b[0].hold) ? 1 : 0) - ((a[0].box || a[0].hold) ? 1 : 0) || a[1] - b[1]; }).map(function (x) { return x[0]; });
 }
 async function rcSearch(q) {
   var R = PK.recv; if (!R || R.q !== q) return;
@@ -3482,16 +3674,18 @@ async function rcFinish() {
 function feesModal() {
   var ow = pkOwed(PK.sel), c = pkCust(ow.mine[0]);
   S.modal = { type: 'pkfees', cust: PK.sel };
-  modal('<h2>' + $c(ow.total) + ' in storage fees</h2>' +
-    '<div class="sub">' + esc(custName(c)) + ' owes storage on ' + (ow.chosen.filter(function (k) { return pkFee(k) > 0; }).length === 1 ? 'this package' : 'these packages') + '. Do you want to proceed?</div>' +
+  if (ow.needAgr) S.modal.needAgr = true;
+  modal('<h2>' + (ow.needAgr ? 'Package Hold agreement needed' : $c(ow.total) + ' in storage fees') + '</h2>' +
+    (ow.needAgr ? '<div class="sub">' + esc(custName(c)) + ' has no mailbox and no Package Hold yet. They sign the Package Hold agreement first' + (ow.total ? ', then pay ' + $c(ow.total) + ' at the Counter' : '') + '. After that, you come right back here to release the packages.</div>' : '') +
+    '<div class="sub"' + (ow.needAgr ? ' style="display:none"' : '') + '>' + esc(custName(c)) + ' owes storage on ' + (ow.chosen.filter(function (k) { return pkFee(k) > 0; }).length === 1 ? 'this package' : 'these packages') + '. Do you want to proceed?</div>' +
     '<div>' + ow.chosen.filter(function (k) { return pkFee(k) > 0; }).map(function (k) {
       return '<div class="kv"><span><b>' + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + '</b><span class="psub" style="display:block">' + esc(pkTail(k.tracking)) + ' · ' + k.fee.days + (k.fee.days === 1 ? ' day' : ' days') +
         (k.fee.extra_days ? ', ' + k.fee.extra_days + ' past the free days' : '') + (Number(k.fee.per_package) ? ' · includes ' + $c(Math.round(Number(k.fee.per_package) * 100)) + ' receiving fee' : '') + '</span></span><b>' + $c(pkFee(k)) + '</b></div>';
-    }).join('') + (ow.setup ? '<div class="kv"><span>Hold agreement setup (first time)</span><b>' + $c(ow.setup) + '</b></div>' : '') +
+    }).join('') + (ow.setup ? '<div class="kv"><span>Package Hold setup (one time)</span><b>' + $c(ow.setup) + '</b></div>' : '') +
     '<div class="kv" style="font-size:17px"><b>Total</b><b style="color:var(--y)">' + $c(ow.total) + '</b></div></div>' +
     '<div class="sub">The Counter opens with ' + esc(custName(c)) + ' and the fees on the ticket. Once it’s paid, you come right back here to release the packages.</div>' +
-    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="pkFeesGo">Proceed to Counter</button></div>' +
-    '<button class="linkbtn" style="color:var(--dim);font-size:13px;align-self:center" data-act="pkWaive">Waive fees and release' + (role() === 'associate' ? ' (manager PIN)' : '') + '</button>');
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="pkFeesGo">' + (ow.needAgr ? 'Sign agreement' : 'Proceed to Counter') + '</button></div>' +
+    (ow.needAgr ? '' : '<button class="linkbtn" style="color:var(--dim);font-size:13px;align-self:center" data-act="pkWaive">Waive fees and release' + (role() === 'associate' ? ' (manager PIN)' : '') + '</button>'));
 }
 
 // ---------- release ----------
@@ -3583,13 +3777,16 @@ async function releaseOk() {
 }
 
 // put the checked packages' fees on the Counter ticket; when it is paid the fees are marked paid and the packages can be released
-function pkCharge() {
-  var cid = PK.sel, ow = pkOwed(cid); if (!ow.total) return;
+function pkCharge(agreement) {
+  var cid = PK.sel, ow = pkOwed(cid);
+  if (ow.needAgr && !agreement) return holdAgreementModal({ mode: 'pickup', cid: cid });
+  if (!ow.total && !agreement) return;
   var c = pkCust(ow.mine[0]), ids = ow.chosen.map(function (k) { return k.id; });
   if (T.customer.id && T.customer.id !== cid) return toast('The ticket on the Counter has a different customer. Finish or hold it first.', true);
-  if (T.lines.some(function (l) { return l.pkAction && l.pkAction.package_ids.some(function (id) { return ids.indexOf(id) > -1; }); })) return toast('These package fees are already on the ticket', true);
+  if (T.lines.some(function (l) { return l.pkAction && l.pkAction.package_ids && l.pkAction.package_ids.some(function (id) { return ids.indexOf(id) > -1; }); })) return toast('These package fees are already on the ticket', true);
   if (!T.customer.id) setTicketCustomer(c);
-  var action = { type: 'fees', package_ids: ow.chosen.filter(function (k) { return pkFee(k) > 0; }).map(function (k) { return k.id; }), customer_id: cid, setup_fee: !!ow.setup };
+  if (agreement && !holdToTicket(cid, c, agreement, ow.setup)) return;
+  var action = { type: 'fees', package_ids: ow.chosen.filter(function (k) { return pkFee(k) > 0; }).map(function (k) { return k.id; }), customer_id: cid, setup_fee: !!(ow.setup && !agreement) };
   if (!action.package_ids.length) action.package_ids = ids;
   var g = 'pk' + (++_lineKey), dept = pkDept(), first = true;
   T.mode = 'sale';
@@ -3599,9 +3796,9 @@ function pkCharge() {
       qty: 1, price: f, disc: null, mbGroup: g, pkAction: first ? action : undefined });
     first = false;
   });
-  if (ow.setup) T.lines.push({ key: ++_lineKey, product_id: null, department_id: dept, description: 'Package hold agreement setup', qty: 1, price: ow.setup, disc: null, mbGroup: g, pkAction: first ? action : undefined });
+  if (ow.setup && !agreement) T.lines.push({ key: ++_lineKey, product_id: null, department_id: dept, description: 'Package hold agreement setup', qty: 1, price: ow.setup, disc: null, mbGroup: g, pkAction: first ? action : undefined });
   PK.afterPay = { cust: cid, ids: ids };
-  toast('Fees added to the ticket. After it’s paid, release the packages.');
+  toast(agreement ? 'Package Hold setup' + (ow.fees ? ' and fees' : '') + ' added to the ticket. After it’s paid, release the packages.' : 'Fees added to the ticket. After it’s paid, release the packages.');
   S.tab = 'counter'; try { localStorage.setItem('counter_tab', 'counter'); } catch (e) {} renderShell();
 }
 
@@ -3630,7 +3827,7 @@ Object.assign(ACT, {
   pkShelf: function (el) { PK.shelf = el.dataset.v; drawPackages(); },
   pkPick: function (el) { return pkPick(Number(el.dataset.id)); },
   pkRow: function (el) { var id = Number(el.dataset.id); PK.open[id] = !PK.open[id]; return pkPick(id); },
-  pkReceive: function () { PK.view = 'shelf'; PK.sel = null; PK.recv = newRecv(); PK.boxes = null; drawPackages(); pkPanelIntoView(); },
+  pkReceive: function () { PK.view = 'shelf'; PK.sel = null; PK.recv = newRecv(); PK.boxes = null; PK.holds = null; drawPackages(); pkPanelIntoView(); },
   pkRecvFor: function (el) {
     var r = (PK.lookup || [])[Number(el.dataset.i)]; if (!r) return;
     PK.view = 'shelf'; PK.sel = null; PK.recv = newRecv(); PK.q = '';
@@ -3645,7 +3842,7 @@ Object.assign(ACT, {
   rcPick: function (el) {
     var R = PK.recv, r = R.results[Number(el.dataset.i)]; if (!r) return;
     if (r.source === 'shipdesk') { R.newCust = true; R.prefill = { rcFirst: r.first_name, rcLast: r.last_name, rcPhone: r.phone, rcEmail: r.email }; return drawReceive(); }
-    R.cust = { id: Number(r.id), first_name: r.first_name, last_name: r.last_name, business_name: r.business_name, email: r.email, phone: r.phone, box: r.box, names: r.names || [] };
+    R.cust = { id: Number(r.id), first_name: r.first_name, last_name: r.last_name, business_name: r.business_name, email: r.email, phone: r.phone, box: r.box, hold: r.hold || null, names: r.names || [] };
     R.nameId = r.pre_name_id || null; R.label = null; drawReceive();
   },
   rcFor: function (el) { PK.recv.nameId = el.dataset.v ? Number(el.dataset.v) : null; drawReceive(); },
@@ -3663,7 +3860,7 @@ Object.assign(ACT, {
   },
   rcSave: rcSave,
   rcFinish: rcFinish,
-  pkRelease: function () { S.modal = null; var ow = pkOwed(PK.sel); if (ow.total && ow.chosen.length) return feesModal(); releaseModal(false); },
+  pkRelease: function () { S.modal = null; var ow = pkOwed(PK.sel); if (ow.chosen.length && (ow.total || ow.needAgr)) return feesModal(); releaseModal(false); },
   pkFeesGo: function () { closeModal(); pkCharge(); },
   pkWaive: function () { S.modal = null; releaseModal(true); },
   pkCharge: pkCharge,
