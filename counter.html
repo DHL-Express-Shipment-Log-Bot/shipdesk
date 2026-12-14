@@ -2980,39 +2980,174 @@ function pkTail(t) { return t ? (t.length > 10 ? '…' + t.slice(-8) : t) : 'No 
 // ---------- 4x6 package labels ----------
 // Code 128 barcode (set C for even runs of digits, set B otherwise) as an SVG, so scanning the label finds the package
 var C128 = ['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112'];
-function code128Svg(text) {
-  text = String(text || ''); if (!text) return '';
+// bar and space widths (in modules) for a Code 128 barcode: set C for even runs of digits, set B otherwise
+function code128Modules(text) {
+  text = String(text || ''); if (!text) return [];
   var codes = [], digits = /^\d+$/.test(text) && text.length % 2 === 0 && text.length >= 4;
   if (digits) { codes.push(105); for (var i = 0; i < text.length; i += 2) codes.push(Number(text.substr(i, 2))); }
   else { codes.push(104); for (var j = 0; j < text.length; j++) { var c = text.charCodeAt(j); if (c < 32 || c > 126) c = 63; codes.push(c - 32); } }
   var sum = codes[0]; for (var k = 1; k < codes.length; k++) sum += codes[k] * k;
   codes.push(sum % 103); codes.push(106);
+  var out = []; codes.forEach(function (cd) { C128[cd].split('').forEach(function (w) { out.push(Number(w)); }); });
+  return out;
+}
+function code128Svg(text) {
+  var mods = code128Modules(text); if (!mods.length) return '';
   var x = 10, bars = '';
-  codes.forEach(function (cd) { var pat = C128[cd]; for (var m = 0; m < pat.length; m++) { var w = Number(pat[m]); if (m % 2 === 0) bars += '<rect x="' + x + '" y="0" width="' + w + '" height="40"/>'; x += w; } });
+  mods.forEach(function (w, i) { if (i % 2 === 0) bars += '<rect x="' + x + '" y="0" width="' + w + '" height="40"/>'; x += w; });
   return '<svg viewBox="0 0 ' + (x + 10) + ' 40" preserveAspectRatio="none" shape-rendering="crispEdges" fill="#000" xmlns="http://www.w3.org/2000/svg">' + bars + '</svg>';
 }
 function addDaysISO(iso, n) { var d = new Date(String(iso).slice(0, 10) + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-function pkLabelHtml(k) {
+// what goes on a package label (shared by the Zebra image and the print-window version)
+function pkLabelInfo(k) {
   var c = pkCust(k), big = k.box ? String(k.box) : (c.last_name || c.business_name || c.first_name || 'HOLD').toUpperCase();
-  var num = /^\d+$/.test(big), n = big.length;
-  var topPt = num ? Math.min(124, Math.floor(470 / n)) : Math.min(92, Math.floor(400 / n));
-  var bandPt = num ? Math.min(104, Math.floor(400 / n)) : Math.min(72, Math.floor(330 / n));
-  var name = k.for_name || custName(c), recv = k.received_on || String(k.received_at || '').slice(0, 10);
+  var recv = k.received_on || String(k.received_at || '').slice(0, 10);
   var f = k.fee || {}, free = Number(f.free_days || 0), daily = Number(f.daily_fee || 0), per = Number(f.per_package || 0);
-  var start = recv ? addDaysISO(recv, free + 1) : '';
-  var st = S.stores.find(function (x) { return x.id === S.store; }) || {};
-  return '<div class="pl"><div class="pl-top"><div class="pl-k">' + (k.box ? 'BOX' : 'HOLD') + '</div><div class="pl-n" style="font-size:' + topPt + 'pt">' + esc(big) + '</div><div class="pl-fold">fold here ▲ top of box</div></div>' +
-    '<div class="pl-face"><div class="pl-band"><span>' + (k.box ? 'BOX' : 'HOLD') + '</span><b style="font-size:' + bandPt + 'pt">' + esc(big) + '</b></div>' +
-    '<div><div class="pl-name">' + esc(name) + '</div>' + (k.for_name ? '<div class="pl-sub">Box holder: ' + esc(custName(c)) + '</div>' : !k.box ? '<div class="pl-sub">Package hold agreement · no mailbox</div>' : '') + '</div>' +
-    '<div class="pl-dates"><div><small>RECEIVED</small><b>' + esc(fmtD(recv)) + '</b></div>' +
-    (daily > 0 ? '<div class="pl-fee"><small>FEES START</small><b>' + esc(fmtD(start)) + '</b></div>' : '<div><small>STORAGE</small><b>No daily fee</b></div>') + '</div>' +
-    '<div class="pl-sub">' + (daily > 0 ? (free ? free + ' free ' + (free === 1 ? 'day' : 'days') + ', then ' : 'From the first day: ') + $c(Math.round(daily * 100)) + ' per day' : '') + (per > 0 ? (daily > 0 ? ' · ' : '') + $c(Math.round(per * 100)) + ' receiving fee' : '') + '</div>' +
-    (k.tracking ? '<div class="pl-bc">' + code128Svg(k.tracking) + '</div><div class="pl-trk">' + esc(k.tracking) + '</div>' : '<div class="pl-trk">No tracking number</div>') +
-    '<div class="pl-foot"><span>' + esc([k.carrier, pkgTypeName(k.pkg_type), k.shelf].filter(Boolean).join(' · ')) + '</span><span>' + esc(st.location || storeName(S.store)) + '</span></div></div></div>';
+  var st = (S.stores || []).find(function (x) { return x.id === S.store; }) || {};
+  return { kind: k.box ? 'BOX' : 'HOLD', big: big, num: /^\d+$/.test(big), name: k.for_name || custName(c),
+    sub: k.for_name ? 'Box holder: ' + custName(c) : !k.box ? 'Package hold agreement · no mailbox' : '',
+    recv: fmtD(recv), start: daily > 0 && recv ? fmtD(addDaysISO(recv, free + 1)) : '',
+    rate: (daily > 0 ? (free ? free + ' free ' + (free === 1 ? 'day' : 'days') + ', then ' : 'From the first day: ') + $c(Math.round(daily * 100)) + ' per day' : '') + (per > 0 ? (daily > 0 ? ' · ' : '') + $c(Math.round(per * 100)) + ' receiving fee' : ''),
+    tracking: k.tracking || '', foot: [k.carrier, pkgTypeName(k.pkg_type), k.shelf].filter(Boolean).join(' · '), place: st.location || storeName(S.store) };
 }
-function pkPrintLabels(ids) {
+function pkLabelHtml(k) {
+  var I = pkLabelInfo(k), n = I.big.length;
+  var topPt = I.num ? Math.min(124, Math.floor(470 / n)) : Math.min(92, Math.floor(400 / n));
+  var bandPt = I.num ? Math.min(104, Math.floor(400 / n)) : Math.min(72, Math.floor(330 / n));
+  return '<div class="pl"><div class="pl-top"><div class="pl-k">' + I.kind + '</div><div class="pl-n" style="font-size:' + topPt + 'pt">' + esc(I.big) + '</div><div class="pl-fold">fold here ▲ top of box</div></div>' +
+    '<div class="pl-face"><div class="pl-band"><span>' + I.kind + '</span><b style="font-size:' + bandPt + 'pt">' + esc(I.big) + '</b></div>' +
+    '<div><div class="pl-name">' + esc(I.name) + '</div>' + (I.sub ? '<div class="pl-sub">' + esc(I.sub) + '</div>' : '') + '</div>' +
+    '<div class="pl-dates"><div><small>RECEIVED</small><b>' + esc(I.recv) + '</b></div>' +
+    (I.start ? '<div class="pl-fee"><small>FEES START</small><b>' + esc(I.start) + '</b></div>' : '<div><small>STORAGE</small><b>No daily fee</b></div>') + '</div>' +
+    '<div class="pl-sub">' + esc(I.rate) + '</div>' +
+    (I.tracking ? '<div class="pl-bc">' + code128Svg(I.tracking) + '</div><div class="pl-trk">' + esc(I.tracking) + '</div>' : '<div class="pl-trk">No tracking number</div>') +
+    '<div class="pl-foot"><span>' + esc(I.foot) + '</span><span>' + esc(I.place) + '</span></div></div></div>';
+}
+
+// the same label drawn dot for dot for a 203 dpi Zebra (4 x 6 in = 812 x 1218 dots)
+var LBL_W = 812, LBL_H = 1218;
+function pkLabelCanvas(k) {
+  var cv = document.createElement('canvas'); cv.width = LBL_W; cv.height = LBL_H;
+  var c = cv.getContext && cv.getContext('2d'); if (!c || !c.measureText) return null;
+  var I = pkLabelInfo(k), F = 'Arial, Helvetica, sans-serif', M = 24, IW = LBL_W - 2 * M;
+  var font = function (w, px, fam) { c.font = w + ' ' + px + 'px ' + (fam || F); };
+  var fit = function (text, w, maxW, maxPx, fam) { var px = maxPx; font(w, px, fam); var tw = c.measureText(text).width; if (tw > maxW) { px = Math.floor(px * maxW / tw); font(w, px, fam); } return px; };
+  var spaced = function (text, x, y, gap) { var tw = 0, i; for (i = 0; i < text.length; i++) tw += c.measureText(text[i]).width + (i ? gap : 0); var cx = x - tw / 2; c.textAlign = 'left'; for (i = 0; i < text.length; i++) { c.fillText(text[i], cx, y); cx += c.measureText(text[i]).width + gap; } c.textAlign = 'center'; };
+  var rrect = function (x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.quadraticCurveTo(x + w, y, x + w, y + r); c.lineTo(x + w, y + h - r); c.quadraticCurveTo(x + w, y + h, x + w - r, y + h); c.lineTo(x + r, y + h); c.quadraticCurveTo(x, y + h, x, y + h - r); c.lineTo(x, y + r); c.quadraticCurveTo(x, y, x + r, y); c.closePath(); };
+  c.fillStyle = '#fff'; c.fillRect(0, 0, LBL_W, LBL_H); c.fillStyle = '#000'; c.textBaseline = 'alphabetic'; c.textAlign = 'center';
+  // top 2 inches: folds over the top of the box
+  font('bold', 34); spaced(I.kind, LBL_W / 2, 64, 9);
+  var px = fit(I.big, '900', LBL_W - 40, I.num ? 380 : 250);
+  c.fillText(I.big, LBL_W / 2, 238 + px * 0.36);
+  for (var x = 0; x < LBL_W; x += 26) c.fillRect(x, 402, 15, 4);
+  font('normal', 18); c.textAlign = 'right'; c.fillText('fold here ▲ top of box', LBL_W - 10, 394); c.textAlign = 'center';
+  // face: box number in a black band
+  rrect(M, 426, IW, 246, 10); c.fill();
+  c.fillStyle = '#fff'; c.save(); c.translate(M + 44, 549); c.rotate(-Math.PI / 2); font('bold', 32); spaced(I.kind, 0, 11, 7); c.restore();
+  px = fit(I.big, '900', IW - 120, I.num ? 232 : 170); c.fillText(I.big, M + 88 + (IW - 88) / 2, 549 + px * 0.36);
+  c.fillStyle = '#000'; c.textAlign = 'left';
+  // name, dates, rate
+  fit(I.name, 'bold', IW, 60); c.fillText(I.name, M, 744);
+  if (I.sub) { fit(I.sub, 'normal', IW, 28); c.fillText(I.sub, M, 782); }
+  var bw = (IW - 20) / 2, by = 806, bh = 92;
+  c.lineWidth = 4; rrect(M + 2, by + 2, bw - 4, bh - 4, 6); c.stroke();
+  font('bold', 20); spaced('RECEIVED', M + 14 + c.measureText('RECEIVED').width / 2 + 7, by + 30, 2); c.textAlign = 'left';
+  fit(I.recv, 'bold', bw - 28, 40); c.fillText(I.recv, M + 14, by + 76);
+  var rx = M + bw + 20;
+  if (I.start) {
+    rrect(rx, by, bw, bh, 6); c.fill(); c.fillStyle = '#fff';
+    font('bold', 20); spaced('FEES START', rx + 14 + c.measureText('FEES START').width / 2 + 9, by + 30, 2); c.textAlign = 'left';
+    fit(I.start, 'bold', bw - 28, 40); c.fillText(I.start, rx + 14, by + 76); c.fillStyle = '#000';
+  } else {
+    rrect(rx + 2, by + 2, bw - 4, bh - 4, 6); c.stroke();
+    font('bold', 20); spaced('STORAGE', rx + 14 + c.measureText('STORAGE').width / 2 + 6, by + 30, 2); c.textAlign = 'left';
+    fit('No daily fee', 'bold', bw - 28, 40); c.fillText('No daily fee', rx + 14, by + 76);
+  }
+  if (I.rate) { fit(I.rate, 'normal', IW, 26); c.fillText(I.rate, M, 934); }
+  // barcode of the tracking number, in whole dots so it scans
+  c.textAlign = 'center';
+  var mods = code128Modules(I.tracking), total = mods.reduce(function (a, b) { return a + b; }, 0);
+  if (total) {
+    var mw = Math.max(1, Math.min(4, Math.floor(IW / (total + 20)))), bx = Math.round((LBL_W - total * mw) / 2);
+    mods.forEach(function (w, i) { if (i % 2 === 0) c.fillRect(bx, 956, w * mw, 104); bx += w * mw; });
+    fit(I.tracking, 'bold', IW, 30, '"Courier New", Courier, monospace'); c.fillText(I.tracking, LBL_W / 2, 1098);
+  } else { font('bold', 30); c.fillText('No tracking number', LBL_W / 2, 1020); }
+  // footer
+  c.fillRect(M, 1138, IW, 2); c.textAlign = 'left'; fit(I.foot, 'normal', IW * 0.66, 22); c.fillText(I.foot, M, 1176);
+  c.textAlign = 'right'; fit(I.place, 'normal', IW * 0.32, 22); c.fillText(I.place, LBL_W - M, 1176);
+  return cv;
+}
+// canvas -> ZPL graphic (^GFA) with ZPL's own ASCII compression
+function zplCount(n) { var s = ''; if (n >= 20) { s += String.fromCharCode(102 + Math.floor(n / 20)); n %= 20; } if (n) s += String.fromCharCode(70 + n); return s; }
+function zplRow(hex) {
+  var tail = '', m = hex.match(/0+$/);
+  if (m) { hex = hex.slice(0, -m[0].length); tail = ','; } else if ((m = hex.match(/F+$/)) && m[0].length > 1) { hex = hex.slice(0, -m[0].length); tail = '!'; }
+  var out = '', i = 0;
+  while (i < hex.length) { var j = i; while (j < hex.length && hex[j] === hex[i] && j - i < 400) j++; var n = j - i; out += (n > 1 ? zplCount(n) : '') + hex[i]; i = j; }
+  return out + tail;
+}
+function canvasZpl(cv) {
+  var w = cv.width, h = cv.height, d = cv.getContext('2d').getImageData(0, 0, w, h).data, bpr = Math.ceil(w / 8), rows = [], prev = null;
+  for (var y = 0; y < h; y++) {
+    var hex = '';
+    for (var b = 0; b < bpr; b++) {
+      var v = 0;
+      for (var bit = 0; bit < 8; bit++) { var x = b * 8 + bit; if (x < w) { var p = (y * w + x) * 4; if (d[p] * 0.3 + d[p + 1] * 0.59 + d[p + 2] * 0.11 < 128) v |= 128 >> bit; } }
+      hex += (v < 16 ? '0' : '') + v.toString(16).toUpperCase();
+    }
+    rows.push(hex === prev ? ':' : zplRow(hex)); prev = hex;
+  }
+  return '^XA^PW' + w + '^LL' + h + '^LH0,0^FO0,0^GFA,' + (bpr * h) + ',' + (bpr * h) + ',' + bpr + ',' + rows.join('') + '^FS^PQ1^XZ';
+}
+
+// Zebra Browser Print: a free Zebra app on the store computer that takes print jobs from web pages (no print window)
+var ZB = { state: null, base: null, device: null, finding: null };
+function zbFind(force) {
+  if (ZB.finding && !force) return ZB.finding;
+  if (typeof fetch !== 'function') { ZB.state = 'none'; return Promise.resolve(ZB); }
+  ZB.state = null;
+  ZB.finding = (async function () {
+    var bases = ['https://localhost:9101/', 'http://localhost:9100/'];
+    for (var i = 0; i < bases.length; i++) {
+      try {
+        var ctl = typeof AbortController === 'function' ? new AbortController() : null, t = ctl ? setTimeout(function () { ctl.abort(); }, 2500) : null;
+        var r = await fetch(bases[i] + 'default?type=printer', ctl ? { signal: ctl.signal } : {}); if (t) clearTimeout(t);
+        if (!r.ok) continue;
+        var txt = (await r.text()).trim();
+        ZB.base = bases[i];
+        if (!txt) { ZB.state = 'noprinter'; ZB.device = null; return ZB; }
+        ZB.device = JSON.parse(txt); ZB.state = 'ok'; return ZB;
+      } catch (e) { /* not running here, try the next address */ }
+    }
+    ZB.state = 'none'; ZB.device = null; return ZB;
+  })();
+  return ZB.finding;
+}
+async function zbWrite(data) {
+  var r = await fetch(ZB.base + 'write', { method: 'POST', body: JSON.stringify({ device: ZB.device, data: data }) });
+  if (!r.ok) throw new Error('The Zebra did not take the label (' + r.status + ')');
+}
+function zbStatusText() {
+  if (ZB.state === 'ok') return 'Labels print straight to <b>' + esc(ZB.device.name || 'the Zebra') + '</b> through Zebra Browser Print.';
+  if (ZB.state === 'noprinter') return 'Zebra Browser Print is running but has no default printer. Pick one in its Settings.';
+  if (ZB.state === 'none') return 'Labels open Chrome’s print window. Install Zebra Browser Print to print without it.';
+  return 'Looking for Zebra Browser Print…';
+}
+function zbShowStatus() { var el = $('zbStatus'); if (el) el.innerHTML = zbStatusText(); }
+async function pkPrintLabels(ids) {
   var list = pkHeld().filter(function (k) { return ids.indexOf(k.id) > -1; });
   if (!list.length) return toast('That package is not on the shelf', true);
+  return printLabelList(list);
+}
+async function printLabelList(list) {
+  var zb = await zbFind(); zbShowStatus();
+  if (zb.state === 'ok') {
+    try {
+      for (var i = 0; i < list.length; i++) { var cv = pkLabelCanvas(list[i]); if (!cv) throw new Error('This browser cannot draw the label'); await zbWrite(canvasZpl(cv)); }
+      toast((list.length === 1 ? 'Label' : list.length + ' labels') + ' sent to ' + (zb.device.name || 'the Zebra'));
+      return;
+    } catch (e) { ZB.finding = null; toast('Zebra Browser Print: ' + (e.message || 'not reachable') + '. Using the print window.', true); }
+  }
   printHtml(list.map(pkLabelHtml).join(''), 'label');
 }
 function pkAutoLabel() { try { return localStorage.getItem('counter_pk_label') !== '0'; } catch (e) { return true; } }
@@ -3226,6 +3361,7 @@ function drawReceive() {
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">For</span>' + who + '</div>' +
     '<label class="lb"><span>Notes (optional)</span><span class="fld"><input id="rcNotes" placeholder="For example: damaged box, needs signature" value="' + esc(R.notes || '') + '"></span></label>' +
     '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="rcLabel"' + (pkAutoLabel() ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Print a 4x6 label when I save</span></label>' +
+    '<div class="sub" style="margin-top:-6px"><span id="zbStatus">' + zbStatusText() + '</span> <button class="linkbtn" style="color:var(--y)" data-act="zbCheck">Check again</button> · <button class="linkbtn" style="color:var(--y)" data-act="zbTest">Test label</button></div>' +
     '<button class="btn y" style="height:50px;font-size:16px" data-act="rcSave"' + (R.cust ? '' : ' disabled') + '>Save package</button></section>' +
     (PK.session.length ? '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>Received just now (' + PK.session.length + ')</h2>' +
       sessionGroups().map(function (g) {
@@ -3244,6 +3380,7 @@ function drawReceive() {
   };
   tr.addEventListener('input', function () { R.track = tr.value; autoCarrier(); });
   $('rcNotes').addEventListener('input', function (e) { R.notes = e.target.value; });
+  if (!ZB.state) zbFind().then(zbShowStatus);
   $('rcLabel').addEventListener('change', function (e) { try { localStorage.setItem('counter_pk_label', e.target.checked ? '1' : '0'); } catch (x) {} });
   var q = $('rcQ');
   if (q) q.addEventListener('input', function (e) { R.q = e.target.value; clearTimeout(drawReceive._t); drawReceive._t = setTimeout(function () { rcSearch(R.q).catch(fail); }, 200); });
@@ -3313,7 +3450,7 @@ async function rcSave() {
   toast('Saved · ' + row.shelf + ' · ' + custName(R.cust));
   PK.recv = newRecv(R); PK.notice = null;
   await loadPackages(); drawPkMain(); drawReceive();
-  if (pkAutoLabel()) pkPrintLabels([row.id]);
+  if (pkAutoLabel()) pkPrintLabels([row.id]).catch(fail);
 }
 
 async function sendPackageNotice(ids, to) {
@@ -3548,7 +3685,13 @@ Object.assign(ACT, {
   sigClear: function () { var M = S.modal; M.ink = false; M.sig = null; releaseModal(); },
   rlOk: releaseOk,
   pkSig: function (el) { return showSignature(Number(el.dataset.id)); },
-  pkLabel: function (el) { pkPrintLabels([Number(el.dataset.id)]); },
+  pkLabel: function (el) { return pkPrintLabels([Number(el.dataset.id)]); },
+  zbCheck: async function () { ZB.state = null; zbShowStatus(); await zbFind(true); zbShowStatus(); },
+  zbTest: function () {
+    var t = new Date(), iso = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+    return printLabelList([{ box: 123, first_name: 'Test', last_name: 'Label', for_name: null, tracking: '1Z999AA10123456784', carrier: 'UPS', pkg_type: 'medium', shelf: 'Shelf 1',
+      received_on: iso, fee: { free_days: 7, daily_fee: 2, per_package: 0 } }]);
+  },
   pkNotify: async function () {
     var by = {}, sentTo = [], errs = [];
     pkHeld().filter(function (k) { return k.customer_id === PK.sel; }).forEach(function (k) { (by[k.name_id || 0] = by[k.name_id || 0] || []).push(k.id); });
