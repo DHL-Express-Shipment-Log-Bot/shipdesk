@@ -106,6 +106,8 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .drawer .card.edit{border-color:var(--y);display:flex;flex-direction:column;gap:12px}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .grid3{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px}
+.rcnow{box-shadow:0 0 0 2px var(--y);background:rgba(255,204,0,0.07);border-radius:12px;padding:8px;margin:-8px}
+.rckeep{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:12px;background:rgba(255,204,0,0.16);border:1px solid var(--y)}
 .danger{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:12px;background:rgba(215,23,54,0.14);border:1px solid rgba(215,23,54,0.4)}
 .danger b{color:#ffb3bf}
 .slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -1637,8 +1639,12 @@ function printHtml(html, letter) {
   var label = letter === 'label';
   pa.className = label ? 'label' : letter ? 'letter' : ''; pa.innerHTML = html;
   if (ps) ps.textContent = label ? '@media print{@page{size:4in 6in;margin:0}}' : letter ? '@media print{@page{size:letter;margin:0.6in}}' : slip;
-  try { window.print(); } catch (e) {}
-  if (letter) setTimeout(function () { if (ps) ps.textContent = slip; pa.className = ''; }, 1000);
+  var go = function () { try { window.print(); } catch (e) {} if (letter) setTimeout(function () { if (ps) ps.textContent = slip; pa.className = ''; }, 1000); };
+  // pictures (mailbox slips, the review QR) must finish loading first, or the page prints blank
+  var imgs = Array.prototype.slice.call(pa.querySelectorAll('img')).filter(function (im) { return !(im.complete && im.naturalWidth); });
+  if (!imgs.length) { go(); return Promise.resolve(); }
+  var loaded = Promise.all(imgs.map(function (im) { return new Promise(function (ok) { im.addEventListener('load', ok); im.addEventListener('error', ok); if (im.decode) im.decode().then(ok, ok); }); }));
+  return Promise.race([loaded, new Promise(function (ok) { setTimeout(ok, 3000); })]).then(function () { return new Promise(function (ok) { setTimeout(ok, 60); }); }).then(go);
 }
 function printReceipt(sale) {
   var r = sale.res, when = new Date(r.completed_at || Date.now());
@@ -3148,7 +3154,7 @@ Object.assign(ACT, {
 // ---------------------------------------------------------------------------
 // Packages: receive from delivery drivers, hold on a shelf, release with a signature
 // ---------------------------------------------------------------------------
-var PK = { open: {}, pick: {}, data: null, view: 'shelf', q: '', shelf: 'all', sel: null, recv: null, session: [], log: [], logQ: '', pickups: [], boxes: null, notice: null };
+var PK = { open: {}, pick: {}, data: null, view: 'shelf', q: '', shelf: 'all', sel: null, recv: null, session: [], log: [], logQ: '', pickups: [], boxes: null, notice: null, emailed: {} };
 var CARRIERS = ['Amazon', 'DHL', 'FedEx', 'UPS', 'USPS', 'OnTrac', 'Other'];
 // which carrier a scanned tracking number belongs to (null when it can't tell)
 function detectCarrier(raw) {
@@ -3364,7 +3370,7 @@ async function printToZebra(draws, html, what) {
       return;
     } catch (e) { ZB.finding = null; toast('Zebra Browser Print: ' + (e.message || 'not reachable') + '. Using the print window.', true); }
   }
-  printHtml(html(), 'label');
+  return printHtml(html(), 'label');
 }
 
 // ---------- mailbox slip: a 4x6 card for the box, listing everything waiting on the shelf for it ----------
@@ -3598,9 +3604,11 @@ function drawPkPanel() {
             '<div class="row" style="gap:6px;justify-content:flex-end"><button class="btn sm" data-act="pkTypeCancel">Cancel</button><button class="btn sm y" data-act="pkTypeOk" data-id="' + k.id + '"' + (!PK.retypeTo || PK.retypeTo === (k.pkg_type === 'pak' ? 'padded' : k.pkg_type) ? ' disabled' : '') + '>Save</button></div></div>'
           : PK.move === k.id
           ? '<div class="row" style="gap:6px"><select class="sel" id="pkMoveTo" style="flex:1">' + pkShelves().map(function (s) { return '<option' + (s.name === k.shelf ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select><button class="btn sm" data-act="pkMoveCancel">Cancel</button><button class="btn sm y" data-act="pkMoveOk" data-id="' + k.id + '">Move</button></div>'
+          : PK.del === k.id
+          ? '<div class="danger" style="padding:10px"><b>Delete this package?</b><span class="sub">For a package scanned by mistake. It comes off the shelf and out of the history, and its tracking number can be scanned in again.</span><span class="fld"><input id="pkDelWhy" placeholder="Reason (optional), for example: scanned twice, wrong store"></span><div class="row" style="gap:6px"><button class="btn sm" data-act="pkDelCancel">Keep</button><button class="btn sm redf" data-act="pkDelOk" data-id="' + k.id + '">Delete package</button></div></div>'
           : PK.ret === k.id
           ? '<div class="danger" style="padding:10px"><b>Return to sender?</b><span class="fld"><input id="pkRetWhy" placeholder="Reason, for example: refused, wrong address"></span><div class="row" style="gap:6px"><button class="btn sm" data-act="pkRetCancel">Keep</button><button class="btn sm redf" data-act="pkRetOk" data-id="' + k.id + '">Return to sender</button></div></div>'
-          : '<div class="row" style="gap:6px"><button class="btn sm" data-act="pkLabel" data-id="' + k.id + '">Print label</button><button class="btn sm" data-act="pkMove" data-id="' + k.id + '">Move shelf</button><button class="btn sm" data-act="pkType" data-id="' + k.id + '">Change type</button><button class="btn sm" data-act="pkRet" data-id="' + k.id + '">Return to sender</button></div>') +
+          : '<div class="row" style="gap:6px"><button class="btn sm" data-act="pkLabel" data-id="' + k.id + '">Print label</button><button class="btn sm" data-act="pkMove" data-id="' + k.id + '">Move shelf</button><button class="btn sm" data-act="pkType" data-id="' + k.id + '">Change type</button><button class="btn sm" data-act="pkRet" data-id="' + k.id + '">Return to sender</button><button class="btn sm" data-act="pkDel" data-id="' + k.id + '">Delete package</button></div>') +
         '</div>';
     }).join('') +
     '<div class="kv"><span>Picking up</span><b>' + picked.length + ' of ' + mine.length + '</b></div>' +
@@ -3616,7 +3624,49 @@ function drawPkPanel() {
 }
 
 // ---------- receive ----------
-function newRecv(keep) { return { carrier: keep ? keep.carrier : 'Amazon', type: keep ? keep.type : 'small', shelf: keep ? keep.shelf : ((pkShelves()[0] || {}).name || ''), cust: null, results: [], newCust: false, q: '' }; }
+function newRecv(keep) {
+  var R = { carrier: keep ? keep.carrier : 'Amazon', type: keep ? keep.type : 'small', shelf: keep ? keep.shelf : ((pkShelves()[0] || {}).name || ''), cust: null, results: [], newCust: false, q: '', keep: false };
+  // "Keep this customer for the next package": the next one goes to the same person until it's unchecked
+  if (keep && keep.keep && keep.cust) { R.keep = true; R.cust = keep.cust; R.nameId = keep.nameId || null; R.label = keep.label || null; }
+  return R;
+}
+// receiving moves down one step at a time: tracking > type > shelf > who > notes > save
+var RC_STEPS = ['track', 'type', 'shelf', 'who', 'notes', 'save'];
+function rcGo(step) {
+  var R = PK.recv; if (!R) return;
+  if (step === 'who' && R.cust) step = 'notes';
+  R.step = step;
+  document.querySelectorAll('#pkPanel [data-step]').forEach(function (x) { x.classList.toggle('rcnow', x.dataset.step === step); });
+  var sec = document.querySelector('#pkPanel [data-step="' + step + '"]');
+  if (sec && sec.scrollIntoView) { try { sec.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { sec.scrollIntoView(); } }
+  var f = step === 'track' ? $('rcTrack') : step === 'who' ? ($('rcQ') || $('rcFirst')) : step === 'notes' ? $('rcNotes') : step === 'save' ? document.querySelector('#pkPanel [data-act=rcSave]') : sec && sec.querySelector('.chip.on');
+  if (f && f.focus) { try { f.focus({ preventScroll: true }); } catch (e) { f.focus(); } }
+}
+function rcNext(from) { var i = RC_STEPS.indexOf(from); rcGo(RC_STEPS[Math.min(i + 1, RC_STEPS.length - 1)]); }
+// a tracking number already on the shelf (or scanned in this batch) can't be scanned in again
+async function rcCheckTrack(track) {
+  var t = String(track || '').replace(/\s/g, '').toUpperCase(); if (!t) return true;
+  var found = null;
+  try { var r = await sb.rpc('pos_find_tracking', { p_store: S.store, p_tracking: t }); if (!r.error) found = r.data; } catch (e) {}
+  if (!found) { var k = pkHeld().find(function (x) { return String(x.tracking || '').toUpperCase() === t; }); if (k) found = Object.assign({ status: 'held' }, k); }
+  if (!found) return true;
+  if (found.status !== 'held' && PK.recv && PK.recv.againOk === t) return true;
+  dupModal(t, found); return false;
+}
+function dupModal(t, k) {
+  var held = k.status === 'held', who = custName(k) || 'a customer';
+  var when = function (d) { return d ? new Date(d).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+  S.modal = { type: 'pkdup', track: t, id: k.id, cust: k.customer_id };
+  modal('<h2>' + (held ? 'Already scanned in' : 'This package was here before') + '</h2>' +
+    '<div class="sub">Tracking <b>' + esc(t) + '</b> ' + (held ? 'is already on the shelf. It can’t be scanned in twice.' : k.status === 'returned' ? 'was returned to sender.' : 'was picked up.') + '</div>' +
+    '<div style="padding:12px;border-radius:12px;background:var(--field)"><div class="kv"><span>For</span><b>' + esc(who) + (k.box ? ' · box ' + esc(k.box) : k.hold_number ? ' · hold ' + esc(holdNo(k.hold_number)) : '') + '</b></div>' +
+      (held ? '<div class="kv"><span>Shelf</span><b>' + esc(k.shelf || '') + '</b></div>' : '') +
+      '<div class="kv"><span>Scanned in</span><b>' + esc(when(k.received_at)) + (k.received_by_name ? ' by ' + esc(k.received_by_name) : '') + '</b></div>' +
+      (!held && k.released_at ? '<div class="kv"><span>' + (k.status === 'returned' ? 'Returned' : 'Picked up') + '</span><b>' + esc(when(k.released_at)) + (k.picked_up_by ? ' by ' + esc(k.picked_up_by) : '') + '</b></div>' : '') + '</div>' +
+    (held ? '<div class="sub">Scanned it by mistake the first time? Open the package and use Delete package, then scan it again.</div>' : '') +
+    '<div class="row" style="gap:8px;justify-content:flex-end">' + (held ? '<button class="btn" data-act="dupOpen">Open the package</button>' : '<button class="btn" data-act="dupAgain">It came back: scan it in again</button>') +
+    '<button class="btn y" data-act="dupNext">Scan the next one</button></div>');
+}
 function drawReceive() {
   var R = PK.recv, el = $('pkPanel');
   var chips = function (act, items, cur) { return '<div class="chips">' + items.map(function (x) { var v = Array.isArray(x) ? x[0] : x, l = Array.isArray(x) ? x[1] : x; return '<button class="chip' + (v === cur ? ' on' : '') + '" data-act="' + act + '" data-v="' + esc(v) + '">' + esc(l) + '</button>'; }).join('') + '</div>'; };
@@ -3641,26 +3691,33 @@ function drawReceive() {
       '<div id="rcRes">' + rcResultsHtml() + '</div><button class="btn" style="border-style:dashed" data-act="rcNew">+ Not a customer yet: add from the label</button>';
   }
   el.innerHTML = '<section class="card edit" style="display:flex;flex-direction:column;gap:12px;border-color:var(--y)"><div class="row" style="justify-content:space-between"><h2>Receive a package</h2><button class="btn sm" data-act="rcClose">Done</button></div>' +
-    '<label class="lb"><span>Tracking number</span><span class="fld" style="height:50px"><input id="rcTrack" placeholder="Scan the barcode" autocomplete="off" value="' + esc(R.track || '') + '"></span><span class="sub" id="rcDetect" style="font-weight:400"></span></label>' +
+    (R.keep && R.cust ? '<div class="rckeep"><span>Next package goes to <b>' + esc(rcForName(R)) + '</b>' + (R.cust.box ? ' · box ' + esc(R.cust.box) : '') + '</span><button class="btn sm" data-act="rcKeepOff">Clear customer</button></div>' : '') +
+    '<label class="lb" data-step="track"><span>Tracking number</span><span class="fld" style="height:50px"><input id="rcTrack" placeholder="Scan the barcode" autocomplete="off" value="' + esc(R.track || '') + '"></span><span class="sub" id="rcDetect" style="font-weight:400"></span></label>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Carrier</span>' + chips('rcCarrier', CARRIERS, R.carrier) + '</div>' +
-    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Package type</span>' + '<div class="chips">' + PKG_TYPES.map(function (t) { return '<button class="chip' + (t[0] === R.type ? ' on' : '') + '" data-act="rcType" data-v="' + t[0] + '" title="' + esc(t[2]) + '">' + esc(({ padded: 'Padded / Pak', small: 'Small ≤10"', medium: 'Medium 11–16"', large: 'Large 17–24"', other: 'Other >24"' })[t[0]] || t[1]) + '</button>'; }).join('') + '</div>' + '</div>' +
-    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Shelf</span>' + chips('rcShelf', pkShelves().map(function (s) { return s.name; }), R.shelf) + '</div>' +
-    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">For</span>' + who + '</div>' +
-    '<label class="lb"><span>Notes (optional)</span><span class="fld"><input id="rcNotes" placeholder="For example: damaged box, needs signature" value="' + esc(R.notes || '') + '"></span></label>' +
+    '<div class="lb" data-step="type"><span style="font-size:12px;font-weight:600;color:var(--mute)">Package type</span>' + '<div class="chips">' + PKG_TYPES.map(function (t) { return '<button class="chip' + (t[0] === R.type ? ' on' : '') + '" data-act="rcType" data-v="' + t[0] + '" title="' + esc(t[2]) + '">' + esc(({ padded: 'Padded / Pak', small: 'Small ≤10"', medium: 'Medium 11–16"', large: 'Large 17–24"', other: 'Other >24"' })[t[0]] || t[1]) + '</button>'; }).join('') + '</div>' + '</div>' +
+    '<div class="lb" data-step="shelf"><span style="font-size:12px;font-weight:600;color:var(--mute)">Shelf</span>' + chips('rcShelf', pkShelves().map(function (s) { return s.name; }), R.shelf) + '</div>' +
+    '<div class="lb" data-step="who"><span style="font-size:12px;font-weight:600;color:var(--mute)">For</span>' + who +
+      (R.cust ? '<label class="row" style="gap:10px;cursor:pointer;margin-top:4px"><input type="checkbox" id="rcKeep"' + (R.keep ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Keep this customer for the next package</span></label>' : '') + '</div>' +
+    '<label class="lb" data-step="notes"><span>Notes (optional)</span><span class="fld"><input id="rcNotes" placeholder="For example: damaged box, needs signature" value="' + esc(R.notes || '') + '"></span></label>' +
     '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="rcLabel"' + (pkAutoLabel() ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Print a 4x6 label when I save</span></label>' +
     '<label class="row" style="gap:10px;cursor:pointer;margin-top:-4px"><input type="checkbox" id="rcSlip"' + (pkSlipAuto() ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Print mailbox slips when I finish</span></label>' +
     '<div class="sub" style="margin-top:-6px"><span id="zbStatus">' + zbStatusText() + '</span> <button class="linkbtn" style="color:var(--y)" data-act="zbCheck">Check again</button> · <button class="linkbtn" style="color:var(--y)" data-act="zbTest">Test label</button></div>' +
-    '<button class="btn y" style="height:50px;font-size:16px" data-act="rcSave"' + (R.cust ? '' : ' disabled') + '>Save package</button></section>' +
+    '<div data-step="save"><button class="btn y" style="height:50px;font-size:16px;width:100%" data-act="rcSave"' + (R.cust ? '' : ' disabled') + '>Save package</button></div></section>' +
     (PK.session.length ? '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>Received just now (' + PK.session.length + ')</h2>' +
       sessionGroups().map(function (g) {
         var c = g.cust, st = PK.notice && PK.notice[g.key];
+        if (st && st.ok && g.items.some(function (k) { return !PK.emailed[k.id]; })) st = null;
         return '<div class="kv"><span><b>' + esc(g.forName ? g.forName.name : custName(c)) + '</b>' + (g.forName ? '<span class="sub"> · box ' + esc(c.box || '') + ', ' + esc(custName(c)) + '</span>' : '') + '<span class="psub" style="display:block">' + g.items.map(function (k) { return esc(k.carrier) + ' ' + esc(pkTail(k.tracking)) + ' · ' + esc(k.shelf); }).join('<br>') + '</span></span>' +
           '<span>' + (st ? (st.ok ? '<span class="tag g">Emailed</span>' : '<span class="tag o" title="' + esc(st.error) + '">Not sent</span>') : g.email ? '<span class="tag" title="' + esc(g.email) + '">Will email</span>' : '<span class="tag">No email</span>') + '</span></div>';
       }).join('') +
       (PK.notice && PK.notice._errors ? '<div class="sub low">' + esc(PK.notice._errors) + '</div>' : '') +
       '<button class="btn y" data-act="rcFinish">' + (sessionGroups().some(function (g) { return g.email; }) ? 'Finish and email customers' : 'Finish') + '</button></section>' : '');
   var tr = $('rcTrack');
-  tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); R.track = tr.value; autoCarrier(); var q = $('rcQ'); if (q) q.focus(); else if (R.cust) ACT.rcSave().catch(fail); } });
+  tr.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return; e.preventDefault(); R.track = tr.value; autoCarrier();
+    if (!tr.value.trim()) return rcGo('type');
+    rcCheckTrack(tr.value).then(function (ok) { if (ok) rcGo('type'); }).catch(fail);
+  });
   var autoCarrier = function () {
     var c = detectCarrier(tr.value), hint = $('rcDetect');
     if (c && c !== R.carrier) { R.carrier = c; document.querySelectorAll('[data-act=rcCarrier]').forEach(function (b) { b.classList.toggle('on', b.dataset.v === c); }); }
@@ -3668,13 +3725,16 @@ function drawReceive() {
   };
   tr.addEventListener('input', function () { R.track = tr.value; autoCarrier(); });
   $('rcNotes').addEventListener('input', function (e) { R.notes = e.target.value; });
+  $('rcNotes').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); rcGo('save'); } });
+  if ($('rcKeep')) $('rcKeep').addEventListener('change', function (e) { if (e.target.checked) { R.keep = true; drawReceive(); } else ACT.rcKeepOff(); });
   if (!ZB.state) zbFind().then(zbShowStatus);
   $('rcSlip').addEventListener('change', function (e) { try { localStorage.setItem('counter_pk_slip', e.target.checked ? '1' : '0'); } catch (x) {} });
   $('rcLabel').addEventListener('change', function (e) { try { localStorage.setItem('counter_pk_label', e.target.checked ? '1' : '0'); } catch (x) {} });
   var q = $('rcQ');
   if (q) q.addEventListener('input', function (e) { R.q = e.target.value; clearTimeout(drawReceive._t); drawReceive._t = setTimeout(function () { rcSearch(R.q).catch(fail); }, 200); });
-  if (!R.track && !R.cust) tr.focus(); else if (q && !R.q) q.focus();
+  if (R.step) rcGo(R.step); else if (!R.track && !R.cust) tr.focus(); else if (q && !R.q) q.focus();
 }
+function rcForName(R) { var n = R.nameId && (R.cust.names || []).find(function (x) { return x.id === R.nameId; }); return n ? n.name : custName(R.cust); }
 function sessionGroups() {
   var by = {}, out = [];
   // one pickup email per person: the box holder, or each extra name on the box that packages came in for
@@ -3742,31 +3802,36 @@ async function rcSave() {
   R.track = ($('rcTrack').value || '').trim(); R.notes = ($('rcNotes').value || '').trim();
   if (!R.shelf) return toast('Pick a shelf', true);
   if (!R.track && !confirm('Save without a tracking number?')) return;
+  if (R.track && !(await rcCheckTrack(R.track))) return;
   var row = await run(sb.rpc('pos_receive_package', { p: { store_id: S.store, customer_id: R.cust.id, name_id: R.nameId || null, recipient_name: R.label || null, tracking: R.track, carrier: R.carrier, pkg_type: R.type, shelf: R.shelf, notes: R.notes } }));
   PK.session.push({ id: row.id, tracking: row.tracking, carrier: row.carrier, shelf: row.shelf, cust: R.cust, forName: R.nameId ? (R.cust.names || []).find(function (n) { return n.id === R.nameId; }) : null });
   toast('Saved · ' + row.shelf + ' · ' + custName(R.cust));
-  PK.recv = newRecv(R); PK.notice = null;
+  PK.recv = newRecv(R); PK.recv.step = 'track';
   await loadPackages(); drawPkMain(); drawReceive();
   if (pkAutoLabel()) pkPrintLabels([row.id]).catch(fail);
 }
 
-async function sendPackageNotice(ids, to) {
-  var r; try { r = await sb.functions.invoke('send-receipt', { body: { kind: 'package', package_ids: ids, to: to || undefined } }); } catch (e) { r = { error: e }; }
+async function sendPackageNotice(ids, to, again) {
+  var r; try { r = await sb.functions.invoke('send-receipt', { body: { kind: 'package', package_ids: ids, to: to || undefined, again: again || undefined } }); } catch (e) { r = { error: e }; }
   if (r.error) {
     var msg = r.error.message || 'Email not sent';
     try { if (r.error.context && r.error.context.json) { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } } catch (x) {}
     if (r.error.name === 'FunctionsFetchError' || /Failed to send a request/i.test(msg)) msg = 'Couldn’t reach the send-receipt function in Supabase.';
     return { ok: false, error: msg };
   }
-  return r.data && r.data.error ? { ok: false, error: r.data.error } : { ok: true, to: r.data && r.data.to };
+  return r.data && r.data.error ? { ok: false, error: r.data.error } : { ok: true, to: r.data && r.data.to, skipped: !!(r.data && r.data.skipped) };
 }
 async function rcFinish() {
-  var groups = sessionGroups(), errs = [];
+  var groups = sessionGroups(), errs = [], sentN = 0;
   PK.notice = PK.notice || {};
   for (var i = 0; i < groups.length; i++) {
-    var g = groups[i]; if (!g.email || (PK.notice[g.key] && PK.notice[g.key].ok)) continue;
-    var res = await sendPackageNotice(g.items.map(function (k) { return k.id; }));
-    PK.notice[g.key] = res; if (!res.ok) errs.push((g.forName ? g.forName.name : custName(g.cust)) + ': ' + res.error);
+    // only packages not emailed yet (the server skips any that were, too)
+    var g = groups[i], ids = g.items.map(function (k) { return k.id; }).filter(function (id) { return !PK.emailed[id]; });
+    if (!g.email || !ids.length) continue;
+    var res = await sendPackageNotice(ids);
+    PK.notice[g.key] = res;
+    if (res.ok) { ids.forEach(function (id) { PK.emailed[id] = true; }); if (!res.skipped) sentN++; }
+    else errs.push((g.forName ? g.forName.name : custName(g.cust)) + ': ' + res.error);
   }
   if (pkSlipAuto() && !PK.slipsDone) {
     var ids = PK.session.map(function (k) { return k.id; });
@@ -3775,10 +3840,9 @@ async function rcFinish() {
     PK.slipsDone = true;
     if (boxes.length) await pkPrintSlips(boxes, ids).catch(fail);
   }
-  if (errs.length) { PK.notice._errors = errs.join(' · '); drawReceive(); return toast('Some pickup emails were not sent', true); }
-  var sentN = groups.filter(function (g) { return g.email; }).length;
+  if (errs.length) { PK.notice._errors = errs.join(' · '); drawReceive(); return toast('Some pickup emails were not sent. Fix the problem and tap Finish again: only those are sent.', true); }
   toast(sentN ? 'Pickup email sent to ' + sentN + (sentN === 1 ? ' customer' : ' customers') : 'Packages saved');
-  PK.session = []; PK.notice = null; PK.recv = null; PK.slipsDone = false;
+  PK.session = []; PK.notice = null; PK.recv = null; PK.slipsDone = false; PK.emailed = {};
   await loadPackages(); drawPackages();
 }
 
@@ -3980,18 +4044,22 @@ Object.assign(ACT, {
     else PK.recv.cust = { id: Number(r.id), first_name: r.first_name, last_name: r.last_name, business_name: r.business_name, email: r.email, phone: r.phone, box: r.box };
     drawPackages(); pkPanelIntoView(); if ($('rcTrack')) $('rcTrack').focus();
   },
-  rcClose: function () { if (PK.session.length && !confirm('Close without emailing the customers about these packages?')) return; PK.recv = null; PK.session = []; PK.notice = null; drawPackages(); },
-  rcCarrier: function (el) { PK.recv.carrier = el.dataset.v; drawReceive(); },
-  rcType: function (el) { PK.recv.type = el.dataset.v; drawReceive(); },
-  rcShelf: function (el) { PK.recv.shelf = el.dataset.v; drawReceive(); },
+  rcClose: function () { if (PK.session.some(function (k) { return !PK.emailed[k.id]; }) && !confirm('Close without emailing the customers about these packages?')) return; PK.recv = null; PK.session = []; PK.notice = null; PK.emailed = {}; drawPackages(); },
+  rcCarrier: function (el) { PK.recv.carrier = el.dataset.v; PK.recv.step = 'type'; drawReceive(); },
+  rcType: function (el) { PK.recv.type = el.dataset.v; PK.recv.step = 'shelf'; drawReceive(); },
+  rcShelf: function (el) { PK.recv.shelf = el.dataset.v; PK.recv.step = PK.recv.cust ? 'notes' : 'who'; drawReceive(); },
+  rcKeepOff: function () { var R = PK.recv; R.keep = false; R.cust = null; R.nameId = null; R.label = null; R.q = ''; R.results = []; R.step = 'who'; drawReceive(); },
+  dupNext: function () { closeModal(); var R = PK.recv; if (!R) return; R.track = ''; R.step = 'track'; drawReceive(); },
+  dupAgain: function () { var t = S.modal.track; closeModal(); var R = PK.recv; if (!R) return; R.againOk = t; R.track = t; R.step = 'type'; drawReceive(); },
+  dupOpen: function () { var cid = S.modal.cust; closeModal(); PK.recv = null; PK.view = 'shelf'; PK.sel = cid; drawPackages(); },
   rcPick: function (el) {
     var R = PK.recv, r = R.results[Number(el.dataset.i)]; if (!r) return;
     if (r.source === 'shipdesk') { R.newCust = true; R.prefill = { rcFirst: r.first_name, rcLast: r.last_name, rcPhone: r.phone, rcEmail: r.email }; return drawReceive(); }
     R.cust = { id: Number(r.id), first_name: r.first_name, last_name: r.last_name, business_name: r.business_name, email: r.email, phone: r.phone, box: r.box, hold: r.hold || null, names: r.names || [] };
-    R.nameId = r.pre_name_id || null; R.label = null; drawReceive();
+    R.nameId = r.pre_name_id || null; R.label = null; R.step = 'notes'; drawReceive();
   },
-  rcFor: function (el) { PK.recv.nameId = el.dataset.v ? Number(el.dataset.v) : null; drawReceive(); },
-  rcChange: function () { var R = PK.recv; R.cust = null; R.nameId = null; R.q = ''; R.results = []; drawReceive(); },
+  rcFor: function (el) { PK.recv.nameId = el.dataset.v ? Number(el.dataset.v) : null; PK.recv.step = 'notes'; drawReceive(); },
+  rcChange: function () { var R = PK.recv; R.cust = null; R.keep = false; R.nameId = null; R.q = ''; R.results = []; R.step = 'who'; drawReceive(); },
   rcNew: function () { var R = PK.recv, q = (R.q || '').trim(), parts = q.split(/\s+/); R.newCust = true; R.prefill = /@/.test(q) ? { rcEmail: q } : /\d{3}/.test(q) ? { rcPhone: q } : { rcFirst: parts.shift() || '', rcLast: parts.join(' ') }; drawReceive(); if ($('rcFirst')) $('rcFirst').focus(); },
   rcNewCancel: function () { PK.recv.newCust = false; drawReceive(); },
   rcNewOk: async function () {
@@ -4001,7 +4069,7 @@ Object.assign(ACT, {
     if (rec.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rec.email)) return toast('That email doesn’t look right', true);
     var row = await upsertCustomer(null, rec);
     var R = PK.recv; R.newCust = false; R.cust = Object.assign({}, row, { box: null }); R.label = [rec.first_name, rec.last_name].filter(Boolean).join(' ') || rec.business_name;
-    toast('Customer added'); drawReceive();
+    R.step = 'notes'; toast('Customer added'); drawReceive();
   },
   rcSave: rcSave,
   rcFinish: rcFinish,
@@ -4039,12 +4107,12 @@ Object.assign(ACT, {
   pkNotify: async function () {
     var by = {}, sentTo = [], errs = [];
     pkHeld().filter(function (k) { return k.customer_id === PK.sel; }).forEach(function (k) { (by[k.name_id || 0] = by[k.name_id || 0] || []).push(k.id); });
-    for (var key in by) { var r = await sendPackageNotice(by[key]); if (r.ok) sentTo.push(r.to); else errs.push(r.error); }
+    for (var key in by) { var r = await sendPackageNotice(by[key], null, true); if (r.ok) sentTo.push(r.to); else errs.push(r.error); }
     if (errs.length) toast('Email not sent: ' + errs.join(' · '), true); else toast('Pickup email sent to ' + sentTo.join(', '));
     await loadPackages(); drawPkMain(); drawPkPanel();
   },
-  pkMove: function (el) { PK.move = Number(el.dataset.id); PK.ret = null; PK.retype = null; drawPkPanel(); },
-  pkType: function (el) { PK.retype = Number(el.dataset.id); PK.retypeTo = null; PK.move = null; PK.ret = null; drawPkPanel(); },
+  pkMove: function (el) { PK.move = Number(el.dataset.id); PK.ret = null; PK.del = null; PK.retype = null; drawPkPanel(); },
+  pkType: function (el) { PK.retype = Number(el.dataset.id); PK.retypeTo = null; PK.move = null; PK.ret = null; PK.del = null; drawPkPanel(); },
   pkTypePick: function (el) { PK.retypeTo = el.dataset.v; drawPkPanel(); },
   pkTypeCancel: function () { PK.retype = null; PK.retypeTo = null; drawPkPanel(); },
   pkTypeOk: async function (el) {
@@ -4057,7 +4125,15 @@ Object.assign(ACT, {
   },
   pkMoveCancel: function () { PK.move = null; drawPkPanel(); },
   pkMoveOk: async function (el) { await run(sb.rpc('pos_update_package', { p_id: Number(el.dataset.id), p: { shelf: $('pkMoveTo').value } })); PK.move = null; toast('Moved to ' + $('pkMoveTo').value); await loadPackages(); drawPackages(); },
-  pkRet: function (el) { PK.ret = Number(el.dataset.id); PK.move = null; PK.retype = null; drawPkPanel(); if ($('pkRetWhy')) $('pkRetWhy').focus(); },
+  pkDel: function (el) { PK.del = Number(el.dataset.id); PK.ret = null; PK.move = null; PK.retype = null; drawPkPanel(); if ($('pkDelWhy')) $('pkDelWhy').focus(); },
+  pkDelCancel: function () { PK.del = null; drawPkPanel(); },
+  pkDelOk: async function (el) {
+    var id = Number(el.dataset.id);
+    await run(sb.rpc('pos_delete_package', { p_id: id, p_reason: ($('pkDelWhy').value || '').trim() || null }));
+    PK.del = null; PK.session = PK.session.filter(function (k) { return k.id !== id; });
+    toast('Package deleted. Its tracking number can be scanned again.'); await loadPackages(); drawPackages();
+  },
+  pkRet: function (el) { PK.ret = Number(el.dataset.id); PK.del = null; PK.move = null; PK.retype = null; drawPkPanel(); if ($('pkRetWhy')) $('pkRetWhy').focus(); },
   pkRetCancel: function () { PK.ret = null; drawPkPanel(); },
   pkRetOk: async function (el) {
     var why = $('pkRetWhy').value.trim(); if (!why) return toast('Enter a reason', true);

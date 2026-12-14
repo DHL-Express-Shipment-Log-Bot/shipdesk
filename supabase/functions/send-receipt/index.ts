@@ -375,7 +375,7 @@ ${where || d.phone ? `<div style="color:#666;font-size:13px;margin-top:16px">${e
 export async function handle(req: Request, env: { url: string; key: string; resendKey: string; pauseMs?: number }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
-  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
+  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; again?: boolean; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
   // the daily automatic mailbox notices come from the database schedule with the job's key instead of a signed-in user
   const isAuto = body.kind === 'auto_notices';
@@ -388,11 +388,15 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     method: 'POST', headers: { apikey, ...(auth && !isAuto ? { Authorization: auth } : {}), 'Content-Type': 'application/json' }, body: JSON.stringify(args),
   });
   const sendMail = async (from: string, fromName: string, to: string, replyTo: string | null, m: { html: string; text: string; subject: string }, attachments: Attachment[] = []) => {
-    const send = await doFetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${env.resendKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: `${fromName.replace(/[<>"]/g, '')} <${from}>`, to: [to], reply_to: replyTo || from, subject: m.subject, html: m.html, text: m.text, ...(attachments.length ? { attachments } : {}) }),
-    });
+    const payload = JSON.stringify({ from: `${fromName.replace(/[<>"]/g, '')} <${from}>`, to: [to], reply_to: replyTo || from, subject: m.subject, html: m.html, text: m.text, ...(attachments.length ? { attachments } : {}) });
+    let send: Response = new Response(null, { status: 599 });
+    // Resend allows only a few emails per second: when several go out back to back (Finish with many customers), wait and try again
+    for (let i = 0; i < 4; i++) {
+      send = await doFetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.resendKey}`, 'Content-Type': 'application/json' }, body: payload });
+      if (send.status !== 429) break;
+      const wait = Math.min(5, Number(send.headers.get('retry-after')) || 1) * (env.pauseMs ?? 1000) / 1000;
+      await new Promise((ok) => setTimeout(ok, wait));
+    }
     const out = await send.json().catch(() => ({}));
     return send.ok ? { ok: true as const, id: out.id as string } : { ok: false as const, error: String((out && (out.message || out.error)) || `Resend error ${send.status}`) };
   };
@@ -523,8 +527,17 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   }
 
   if (body.kind === 'package') {
-    const ids = (body.package_ids || []).map(Number).filter(Boolean);
+    let ids = (body.package_ids || []).map(Number).filter(Boolean);
     if (!ids.length) return json(400, { error: 'Missing packages' });
+    // a package is emailed once; only "Email ready for pickup again" (again: true) sends it a second time
+    if (!body.again) {
+      const nr = await rpc('pos_packages_notified', { p_ids: ids });
+      if (nr.ok) {
+        const done = ((await nr.json().catch(() => [])) || []).map(Number);
+        ids = ids.filter((i) => !done.includes(i));
+        if (!ids.length) return json(200, { ok: true, skipped: true });
+      }
+    }
     const res = await rpc('pos_package_notice_data', { p_ids: ids });
     if (!res.ok) {
       const e = await res.json().catch(() => ({})) as { message?: string; code?: string };
