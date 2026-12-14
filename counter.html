@@ -2531,8 +2531,9 @@ var AGR_PLANS = {
   business: { best: '1 business or sole proprietor', pk: 'Up to 40', names: '1 business + 4 people', biz: 'Yes', notary: '2 free per month', fax: '10 free pages / month', print: '10% off', ship: '10% off', cards: '100 cards (12-month plans only)', ra: true },
   corporate: { best: 'Several businesses or high volume', pk: 'Unlimited (fair use)', names: 'Up to 3 businesses + 10 people', biz: 'Yes', notary: 'Unlimited (fair use)', fax: '50 free pages / month', print: '15% off', ship: '15% off', cards: '250 cards (12-month plans only)', ra: true }
 };
-var AGR_ID_TYPES = ["Driver's license", 'State ID', 'Passport', 'Military ID', 'Other government photo ID'];
-var AGR_ADDR_TYPES = ['Lease or mortgage', 'Utility bill', 'Vehicle registration', 'Home or vehicle insurance policy', 'Voter registration card'];
+var AGR_ID_TYPES = ['U.S. State/Territory/Tribal Driver’s or Nondriver’s ID Card', 'Uniformed Service ID', 'Passport', 'Certificate of Naturalization', 'U.S. Access Card',
+  'Matricula Consular', 'U.S. Permanent Resident Card', 'U.S. University Card', 'NEXUS Card'];
+var AGR_ADDR_TYPES = ['U.S. State/Territory/Tribal Driver’s or Nondriver’s ID Card', 'Current Lease', 'Home or Vehicle Insurance Policy', 'Mortgage or Deed of Trust', 'Vehicle Registration Card', 'Voter Card'];
 var AGR_CSS = '<style>' +
   '.agr{background:#fff;color:#1a1a1a;font:12.5px/1.5 Archivo,Arial,Helvetica,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
   '.agr *{box-sizing:border-box}' +
@@ -2578,7 +2579,8 @@ async function agrData(src) {
   var st = agrStore(), set = S.settings || {}, d = { src: src };
   d.entity = String(set.mb_legal_name || '').trim() || st.name || '';
   d.brand = st.pos_only ? (st.name || '') : 'DHL Express Service Point';
-  d.a1 = st.address || ''; d.city = st.location || '';
+  var full = String(st.address || '').trim(), cut = full.indexOf(',');
+  if (cut > 0) { d.a1 = full.slice(0, cut).trim(); d.city = full.slice(cut + 1).trim(); } else { d.a1 = full; d.city = st.location || ''; }
   d.logo = agrLogo();
   if (src.mode === 'open') {
     var M = src.M, pc = planCalc(M.level, M.term, M.names, M.biz, true);
@@ -2615,7 +2617,7 @@ function agreementHtml(d, f) {
   f = f || {};
   var P = AGR_PLANS[d.level] || AGR_PLANS.personal, plan = levelName(d.level), e = esc;
   var fill = function (v, ph) { return v ? '<span class="a-f">' + e(v) + '</span>' : '<span class="a-f a-e">' + e(ph) + '</span>'; };
-  var pmb = 'PMB ' + d.box, BOX = fill(String(d.box), '[Mailbox #]'), ENT = e(d.entity);
+  var pmb = String(d.box), BOX = fill(String(d.box), '[Mailbox #]'), ENT = e(d.entity);
   var cname = custName(d.cust);
   var termTxt = d.term === '12' ? '12-month' : d.term === '6' ? '6-month' : 'month-to-month';
   var monthly = d.extraNames * d.addonName + d.extraBiz * d.addonBiz;
@@ -2633,9 +2635,9 @@ function agreementHtml(d, f) {
   var sigImg = function (src, alt) { return src ? '<img src="' + e(src) + '" alt="' + alt + '">' : ''; };
   return '<div class="agr">' + AGR_CSS +
     '<div class="a-ph"><div class="a-l"><img src="' + e(d.logo) + '" alt="' + e(d.brand) + '"><div><b>' + e(d.brand) + '</b><small>' + ENT.toUpperCase() + '</small></div></div>' +
-    '<div class="a-a">' + e(d.a1) + '<br>' + e(d.city) + '</div></div><div class="a-st"></div><div class="a-st2"></div>' +
+    '</div><div class="a-st"></div><div class="a-st2"></div>' +
     '<div class="a-pb"><h2>Mailbox Service Agreement</h2>' +
-    '<p class="a-lead">This Agreement is between ' + fill(cname, '[Customer legal name]') + ', referred to as “Customer”, and ' + ENT + ', operating at ' + e(d.a1) + ', ' + e(d.city) + ', referred to as “Mail Service”. Both parties agree to the following terms.</p>' +
+    '<p class="a-lead">This Agreement is between ' + fill(cname, '[Customer legal name]') + ', referred to as “Customer”, and ' + ENT + ', operating at ' + e([d.a1, d.city].filter(Boolean).join(', ')) + ', referred to as “Mail Service”. Both parties agree to the following terms.</p>' +
     '<div class="a-sum">' +
      '<div class="a-hl"><span class="k">MAILBOX</span><strong>' + e(pmb) + '</strong></div>' +
      '<div class="a-hl"><span class="k">PLAN</span><strong>' + e(plan) + '</strong></div>' +
@@ -2658,7 +2660,7 @@ function agreementHtml(d, f) {
     sec('Delivery by USPS', 'Customer releases the USPS and its representatives from any liability or responsibility for mail delivered to Mail Service by USPS personnel. All collection, distribution, handling, forwarding or other related services are separate, non-related transactions between Customer and Mail Service.') +
     sec('Delivery by Mail Service', 'Once Mail Service has placed Customer\'s mail in ' + BOX + ', the mail is deemed delivered, and Mail Service is not responsible for loss, theft or damage. Mail Service emails Customer for every package received. Packages too large for the mailbox are held at the counter and may require a signature on pickup. Mail Service is not responsible for the failure of the USPS or other carriers to deliver on time or undamaged.') +
     sec('Authorized Collector', 'Customer is the Authorized Collector of mail as defined by the USPS. If Customer appoints another person to collect mail or shipments, Customer must provide that person\'s name and identification to Mail Service and update PS Form 1583. Mail Service may treat possession of a key as evidence of authority to collect mail.') +
-    sec('Identification', 'Per USPS regulation, Customer\'s photo and address identification must be current. Customer provided a ' + e(String(f.idType || '').toLowerCase() || '[photo ID]') + ' (PS Form 1583, Section 8e) and a ' + e(String(f.addrType || '').toLowerCase() || '[proof of address]') + ' (Section 9g). Customer must provide updated photo identification if it expires during the term and must notify Mail Service of any change in permanent address. Photo ID expires on: ' + fill(f.idExp ? agrLong(f.idExp) : '', '[Expiration date]') + '.') +
+    sec('Identification', 'Per USPS regulation, Customer\'s photo and address identification must be current. Customer provided photo identification (PS Form 1583, Section 8e): ' + e(f.idType || '[photo ID]') + ', and proof of address (Section 9g): ' + e(f.addrType || '[proof of address]') + '. Customer must provide updated photo identification if it expires during the term and must notify Mail Service of any change in permanent address. Photo ID expires on: ' + fill(f.idExp ? agrLong(f.idExp) : '', '[Expiration date]') + '.') +
     sec('Mail Forwarding', 'Mail forwarding is available as a separate service while this Agreement is active and paid: ' + e(fwd) + ' on the ' + e(plan) + ' plan. USPS regulation requires a new PS Form 1583 each time Customer\'s official forwarding address changes. Mail delivered to Mail Service by the USPS is considered delivered, and any later physical or electronic forwarding is a separate, non-related transaction.') +
     sec('Compliance', 'Customer will use services in accordance with Mail Service rules and USPS regulations, and local, state and federal law. Requests for updated identification or other required information will be made in writing and delivered to ' + BOX + '. Failure to promptly supply requested information may result in cancellation of service without notice, refund or mail forwarding.') +
     sec('Confidentiality', 'Information provided by Customer is kept confidential and will not knowingly be disclosed without Customer\'s prior consent, except for law enforcement or postal operation purposes, in which case Mail Service will cooperate fully. Law enforcement includes all city, county, state or federal agencies or their representatives acting in an official capacity.') +
@@ -2680,7 +2682,7 @@ function agreementHtml(d, f) {
      '<tr><td>Late fee</td><td>' + (d.late ? agrMoney(d.late) + ' when renewed after expiration' : 'None') + '</td></tr>' +
      '</tbody></table></div>' +
     '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Addressing:</b> Customer\'s mailing address must conform to USPS DMM regulation. Customer shall use only the designation “PMB” or “#” with the mailbox number. No other designation is valid, including suite, apt, dept or other physical designators. The USPS may refuse to deliver mail without the “PMB” or “#” designation. Customer is responsible for notifying correspondents of the correct address format:</p>' +
-     '<div class="a-addr">' + fill(cname, '[Customer name]') + '<br>' + e(d.a1) + ' ' + e(pmb) + '<br>' + e(d.city) + '</div></div>' +
+     '<div class="a-addr">' + fill(cname, '[Customer name]') + '<br>' + e(d.a1) + ' #' + e(pmb) + '<br>' + e(d.city) + '</div></div>' +
     sec('End of Term', 'At the end of the term or on cancellation, Customer agrees not to submit a Change of Address Order with the USPS. Customer is solely responsible for notifying correspondents of a new address before cancelling. Mail Service does not forward mail for customers without an active, paid Mailbox Service Agreement. This constitutes a “Do Not Forward” agreement per DMM 508.1.8.3.b.') +
     sec('Failure to Pay', 'Failure to pay rent in advance will result in termination of mail services. Customer understands that per USPS regulation, Mail Service must continue to accept mail for Customer for 180 days after termination, and will not release this mail to Customer without payment in full for services rendered. Mail Service will handle such mail in accordance with USPS DMM regulations.') +
     sec('Termination With Cause', 'Repeated failure to follow USPS or Mail Service requirements will result in termination of services. Suspicious activity will be reported to the U.S. Postal Inspection Service (USPIS), and mail will be handled according to USPIS instructions during any investigation.') +
@@ -2695,12 +2697,11 @@ function agreementHtml(d, f) {
      '<tr><td>Registered Agent</td><td>' + (P.ra ? (ra ? 'Included as add-on' : 'Available as add-on') : 'Not available') + '</td></tr>' +
      '</tbody></table></div>' +
     sec('Duration', 'The term of this Agreement is the initial period paid for by Customer and any renewal period paid for by Customer. Renewal for additional terms is at Mail Service\'s sole discretion. The terms of this Agreement extend to every individual or entity registered to ' + BOX + '.') +
-    '<div class="a-sec"><p><b>Customer contact:</b> ' + fill(d.cust.phone, '[Phone]') + ' · ' + fill(d.cust.email, '[Email]') + ' · Permanent address: ' + fill(d.home, '[Home address]') + '</p></div>' +
     '<div class="a-sigs">' +
      '<div><div class="a-ln">' + sigImg(f.sigC, 'Customer signature') + '</div><b>' + e(cname) + '</b><small>CUSTOMER · ' + e(agrLong(f.date || d.start)) + '</small></div>' +
      '<div><div class="a-ln">' + sigImg(f.sigA, 'Agent signature') + '</div><b>' + e(f.agent || '') + '</b><small>' + ENT.toUpperCase() + ' · AGENT</small></div>' +
     '</div></div>' +
-    '<div class="a-pf"><span>' + ENT.toUpperCase() + ' · MAILBOX SERVICE AGREEMENT</span><span>' + e(pmb) + '</span></div></div>';
+    '<div class="a-pf"><span>' + ENT.toUpperCase() + ' · MAILBOX SERVICE AGREEMENT</span><span>MAILBOX ' + e(pmb) + '</span></div></div>';
 }
 function agrFill(html, sigC, sigA) { return String(html).split('{{customer_signature}}').join(sigC || '').split('{{associate_signature}}').join(sigA || ''); }
 
@@ -2722,7 +2723,6 @@ async function agreementModal(src) {
     '<label class="lb"><span>Keys issued</span><span class="fld"><input id="agKeys" type="number" min="1" value="' + A.keys + '"></span></label></div>' +
     (P.ra ? '<label class="row" style="gap:10px;cursor:pointer;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="agRa"' + (A.ra ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Registered Agent add-on</span></label>' : '') +
     '<label class="row" style="gap:10px;cursor:pointer;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="agAuto"' + (A.auto ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span style="flex:1;min-width:0"><b>Card saved for auto-renewal</b> (required: no auto-renewal, no box)</span></label>' +
-    (!d.home ? '<div class="tag o" style="padding:8px 10px">No home address on file. Add it to the customer (Edit) so it shows on the agreement.</div>' : '') +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Customer signature</span><div class="agpad"><canvas id="agSigC" aria-label="Customer signature pad"></canvas></div><button class="btn sm" style="align-self:flex-start" data-act="agClear" data-k="sigC">Clear</button></div>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Associate signature · ' + esc(me) + '</span><div class="agpad"><canvas id="agSigA" aria-label="Associate signature pad"></canvas></div><button class="btn sm" style="align-self:flex-start" data-act="agClear" data-k="sigA">Clear</button></div>' +
     '<div class="sub" id="agNeed"></div>' +
