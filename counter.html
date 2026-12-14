@@ -3334,15 +3334,85 @@ async function pkPrintLabels(ids) {
   return printLabelList(list);
 }
 async function printLabelList(list) {
+  return printToZebra(list.map(function (k) { return function () { return pkLabelCanvas(k); }; }), function () { return list.map(pkLabelHtml).join(''); }, list.length === 1 ? 'Label' : list.length + ' labels');
+}
+// draws: functions that each return a 4x6 canvas; html: the print-window version if Browser Print isn't there
+async function printToZebra(draws, html, what) {
   var zb = await zbFind(); zbShowStatus();
   if (zb.state === 'ok') {
     try {
-      for (var i = 0; i < list.length; i++) { var cv = pkLabelCanvas(list[i]); if (!cv) throw new Error('This browser cannot draw the label'); await zbWrite(canvasZpl(cv)); }
-      toast((list.length === 1 ? 'Label' : list.length + ' labels') + ' sent to ' + (zb.device.name || 'the Zebra'));
+      for (var i = 0; i < draws.length; i++) { var cv = draws[i](); if (!cv) throw new Error('This browser cannot draw the label'); await zbWrite(canvasZpl(cv)); }
+      toast(what + ' sent to ' + (zb.device.name || 'the Zebra'));
       return;
     } catch (e) { ZB.finding = null; toast('Zebra Browser Print: ' + (e.message || 'not reachable') + '. Using the print window.', true); }
   }
-  printHtml(list.map(pkLabelHtml).join(''), 'label');
+  printHtml(html(), 'label');
+}
+
+// ---------- mailbox slip: a 4x6 card for the box, listing everything waiting on the shelf for it ----------
+function pkSlipAuto() { try { return localStorage.getItem('counter_pk_slip') !== '0'; } catch (e) { return true; } }
+function pkArrived(k) { try { return new Date(k.received_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return fmtD(k.received_on); } }
+// cards for one box: rows split so each card fits (7 or so per card)
+function pkSlipCards(box, newIds) {
+  var list = pkHeld().filter(function (k) { return k.box === box; }).sort(function (a, b) { return String(a.received_at).localeCompare(String(b.received_at)); });
+  if (!list.length) return [];
+  var holder = pkCust(list[0]), cards = [[]], room = 676, used = 0;
+  list.forEach(function (k) { var h = k.for_name ? 118 : 88; if (used + h > room && cards[cards.length - 1].length) { cards.push([]); used = 0; } cards[cards.length - 1].push(k); used += h; });
+  var st = (S.stores || []).find(function (x) { return x.id === S.store; }) || {};
+  return cards.map(function (rows, i) { return { box: box, holder: holder, rows: rows, total: list.length, page: i + 1, pages: cards.length, newIds: newIds || [], store: st.name || storeName(S.store) }; });
+}
+function pkSlipCanvas(C) {
+  var cv = document.createElement('canvas'); cv.width = LBL_W; cv.height = LBL_H;
+  var c = cv.getContext && cv.getContext('2d'); if (!c || !c.measureText) return null;
+  var F = 'Arial, Helvetica, sans-serif', MONO = '"Courier New", Courier, monospace', M = 28, R = LBL_W - M;
+  var font = function (w, px, fam) { c.font = w + ' ' + px + 'px ' + (fam || F); };
+  var fit = function (text, w, maxW, maxPx, fam) { var px = maxPx; font(w, px, fam); var tw = c.measureText(text).width; if (tw > maxW) { px = Math.floor(px * maxW / tw); font(w, px, fam); } return px; };
+  var rr = function (x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  c.fillStyle = '#fff'; c.fillRect(0, 0, LBL_W, LBL_H); c.fillStyle = '#000'; c.textBaseline = 'alphabetic';
+  // header
+  c.textAlign = 'left'; font('bold', 32); c.fillText('PACKAGE NOTICE', M, 56);
+  c.textAlign = 'right'; fit(C.store, 'normal', 360, 20); c.fillText(C.store, R, 54); c.fillRect(M, 68, R - M, 6);
+  // box number with BOX on its side, and the package count
+  c.save(); c.translate(M + 14, 205); c.rotate(-Math.PI / 2); c.textAlign = 'center'; font('bold', 24); c.fillText('B O X', 0, 8); c.restore();
+  c.textAlign = 'left'; var px = fit(String(C.box), '900', R - M - 230, 210); c.fillText(String(C.box), M + 44, 205 + px * 0.36);
+  c.lineWidth = 6; rr(R - 156, 108, 156, 170, 10); c.stroke();
+  c.textAlign = 'center'; fit(String(C.total), '900', 130, 84); c.fillText(String(C.total), R - 78, 212);
+  font('bold', 21); c.fillText(C.total === 1 ? 'PACKAGE' : 'PACKAGES', R - 78, 256);
+  if (C.pages > 1) { font('bold', 20); c.fillText('CARD ' + C.page + ' OF ' + C.pages, R - 78, 308); }
+  // name
+  c.textAlign = 'left'; var h = C.holder, nm = custName(h);
+  fit(nm, 'bold', R - M, 52); c.fillText(nm, M, 384);
+  if (h.business_name && custPerson(h)) { fit(h.business_name, 'normal', R - M, 26); c.fillText(h.business_name, M, 418); }
+  c.fillRect(M, 436, R - M, 4);
+  // one block per package
+  var y = 440;
+  C.rows.forEach(function (k) {
+    var isNew = C.newIds.indexOf(k.id) > -1, x = M;
+    if (isNew) { rr(M, y + 12, 70, 30, 6); c.fill(); c.fillStyle = '#fff'; font('bold', 20); c.textAlign = 'center'; c.fillText('NEW', M + 35, y + 35); c.fillStyle = '#000'; x = M + 82; }
+    c.textAlign = 'right'; fit(k.shelf || '', 'bold', 230, 30); var sw = c.measureText(k.shelf || '').width; c.fillText(k.shelf || '', R, y + 38);
+    c.textAlign = 'left'; var t1 = k.carrier + ' · ' + pkgTypeName(k.pkg_type); fit(t1, 'bold', R - x - sw - 20, 30); c.fillText(t1, x, y + 38);
+    c.textAlign = 'right'; var when = pkArrived(k); font('normal', 24); var ww = c.measureText(when).width; c.fillText(when, R, y + 72);
+    c.textAlign = 'left'; var tr = k.tracking || 'No tracking number'; fit(tr, 'bold', R - M - ww - 20, 27, MONO); c.fillText(tr, M, y + 72);
+    var bottom = y + 86;
+    if (k.for_name) { fit('For ' + k.for_name, 'normal', R - M, 25); c.fillText('For ' + k.for_name, M, y + 106); bottom = y + 118; }
+    c.fillRect(M, bottom, R - M, 2); y = bottom;
+  });
+  // footer
+  c.fillRect(M, 1134, R - M, 6); c.textAlign = 'center'; fit('Bring this notice and a photo ID to the counter', 'bold', R - M, 25); c.fillText('Bring this notice and a photo ID to the counter', LBL_W / 2, 1180);
+  return cv;
+}
+// print window version (or where a canvas can't be drawn)
+function pkSlipHtml(C) {
+  var cv = pkSlipCanvas(C);
+  if (cv) return '<div class="pl"><img src="' + cv.toDataURL('image/png') + '" alt="" style="width:4in;height:6in;display:block"></div>';
+  return '<div class="pl" style="padding:0.14in"><b style="font-size:15pt">PACKAGE NOTICE</b><div style="font-size:70pt;font-weight:900">' + esc(C.box) + '</div><div style="font-size:16pt;font-weight:800">' + esc(custName(C.holder)) + '</div><div>' + C.total + (C.total === 1 ? ' package' : ' packages') + (C.pages > 1 ? ' · card ' + C.page + ' of ' + C.pages : '') + '</div>' +
+    C.rows.map(function (k) { return '<div style="border-bottom:1px solid #000;padding:4px 0"><b>' + (C.newIds.indexOf(k.id) > -1 ? 'NEW · ' : '') + esc(k.carrier) + ' · ' + esc(pkgTypeName(k.pkg_type)) + ' · ' + esc(k.shelf || '') + '</b><div>' + esc(k.tracking || '') + ' · ' + esc(pkArrived(k)) + (k.for_name ? ' · for ' + esc(k.for_name) : '') + '</div></div>'; }).join('') +
+    '<div style="margin-top:8px;font-weight:700">Bring this notice and a photo ID to the counter</div></div>';
+}
+async function pkPrintSlips(boxes, newIds) {
+  var cards = []; boxes.forEach(function (b) { cards = cards.concat(pkSlipCards(b, newIds)); });
+  if (!cards.length) return;
+  return printToZebra(cards.map(function (C) { return function () { return pkSlipCanvas(C); }; }), function () { return cards.map(pkSlipHtml).join(''); }, cards.length === 1 ? 'Mailbox slip' : cards.length + ' mailbox slips');
 }
 function pkAutoLabel() { try { return localStorage.getItem('counter_pk_label') !== '0'; } catch (e) { return true; } }
 function pkDept() { var d = deptByName('Pick Up') || deptByName('PickUp') || deptByName('Mailbox'); return d ? d.id : (S.depts[0] && S.depts[0].id); }
@@ -3518,6 +3588,7 @@ function drawPkPanel() {
     (!picked.length ? '<div class="sub">Check the packages they are taking.</div>'
       : '<button class="btn y" style="height:52px;font-size:16px" data-act="pkRelease">Release ' + (picked.length === 1 ? 'package' : picked.length + ' packages') + '</button>' +
         (ow.total ? '<div class="sub">' + $c(ow.total) + ' in storage fees is paid at the Counter first.</div>' : '')) +
+    (mine[0].box ? '<button class="btn" data-act="pkSlip" data-box="' + mine[0].box + '">Print mailbox slip</button>' : '') +
     (c.email ? '<button class="btn" data-act="pkNotify">Email "ready for pickup" again</button>' : '<div class="sub">No email on file, so no pickup notice was sent. Add one on the Customers tab.</div>') +
     '</section><section class="card"><h2 style="margin-bottom:4px">Authorized to pick up</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(PK.pickups, 'pkPu') + '</section>';
 }
@@ -3555,6 +3626,7 @@ function drawReceive() {
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">For</span>' + who + '</div>' +
     '<label class="lb"><span>Notes (optional)</span><span class="fld"><input id="rcNotes" placeholder="For example: damaged box, needs signature" value="' + esc(R.notes || '') + '"></span></label>' +
     '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="rcLabel"' + (pkAutoLabel() ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Print a 4x6 label when I save</span></label>' +
+    '<label class="row" style="gap:10px;cursor:pointer;margin-top:-4px"><input type="checkbox" id="rcSlip"' + (pkSlipAuto() ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Print mailbox slips when I finish</span></label>' +
     '<div class="sub" style="margin-top:-6px"><span id="zbStatus">' + zbStatusText() + '</span> <button class="linkbtn" style="color:var(--y)" data-act="zbCheck">Check again</button> · <button class="linkbtn" style="color:var(--y)" data-act="zbTest">Test label</button></div>' +
     '<button class="btn y" style="height:50px;font-size:16px" data-act="rcSave"' + (R.cust ? '' : ' disabled') + '>Save package</button></section>' +
     (PK.session.length ? '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>Received just now (' + PK.session.length + ')</h2>' +
@@ -3575,6 +3647,7 @@ function drawReceive() {
   tr.addEventListener('input', function () { R.track = tr.value; autoCarrier(); });
   $('rcNotes').addEventListener('input', function (e) { R.notes = e.target.value; });
   if (!ZB.state) zbFind().then(zbShowStatus);
+  $('rcSlip').addEventListener('change', function (e) { try { localStorage.setItem('counter_pk_slip', e.target.checked ? '1' : '0'); } catch (x) {} });
   $('rcLabel').addEventListener('change', function (e) { try { localStorage.setItem('counter_pk_label', e.target.checked ? '1' : '0'); } catch (x) {} });
   var q = $('rcQ');
   if (q) q.addEventListener('input', function (e) { R.q = e.target.value; clearTimeout(drawReceive._t); drawReceive._t = setTimeout(function () { rcSearch(R.q).catch(fail); }, 200); });
@@ -3673,10 +3746,17 @@ async function rcFinish() {
     var res = await sendPackageNotice(g.items.map(function (k) { return k.id; }));
     PK.notice[g.key] = res; if (!res.ok) errs.push((g.forName ? g.forName.name : custName(g.cust)) + ': ' + res.error);
   }
+  if (pkSlipAuto() && !PK.slipsDone) {
+    var ids = PK.session.map(function (k) { return k.id; });
+    await loadPackages();
+    var boxes = []; pkHeld().forEach(function (k) { if (ids.indexOf(k.id) > -1 && k.box && boxes.indexOf(k.box) < 0) boxes.push(k.box); });
+    PK.slipsDone = true;
+    if (boxes.length) await pkPrintSlips(boxes, ids).catch(fail);
+  }
   if (errs.length) { PK.notice._errors = errs.join(' · '); drawReceive(); return toast('Some pickup emails were not sent', true); }
   var sentN = groups.filter(function (g) { return g.email; }).length;
   toast(sentN ? 'Pickup email sent to ' + sentN + (sentN === 1 ? ' customer' : ' customers') : 'Packages saved');
-  PK.session = []; PK.notice = null; PK.recv = null;
+  PK.session = []; PK.notice = null; PK.recv = null; PK.slipsDone = false;
   await loadPackages(); drawPackages();
 }
 
@@ -3893,6 +3973,7 @@ Object.assign(ACT, {
   rlOk: releaseOk,
   pkSig: function (el) { return showSignature(Number(el.dataset.id)); },
   pkLabel: function (el) { return pkPrintLabels([Number(el.dataset.id)]); },
+  pkSlip: function (el) { return pkPrintSlips([Number(el.dataset.box)], []); },
   zbCheck: async function () { ZB.state = null; zbShowStatus(); await zbFind(true); zbShowStatus(); },
   zbTest: function () {
     var t = new Date(), iso = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
