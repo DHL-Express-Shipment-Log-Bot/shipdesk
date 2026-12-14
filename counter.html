@@ -224,6 +224,28 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
   #printArea.letter .lp{page-break-after:always;break-after:page}
   #printArea.letter .lp:last-child{page-break-after:auto;break-after:auto}
   #printArea.letter .agr{font-size:11.5px}
+  /* 4x6 package labels (Zebra thermal): 2 inches fold over the top of the box, 4 inches on the face */
+  #printArea.label{width:4in;font:10pt/1.2 Arial,Helvetica,sans-serif;color:#000}
+  #printArea.label .pl{width:4in;height:6in;overflow:hidden;page-break-after:always;break-after:page;display:flex;flex-direction:column}
+  #printArea.label .pl:last-child{page-break-after:auto;break-after:auto}
+  #printArea.label .pl-top{height:2in;display:flex;flex-direction:column;align-items:center;justify-content:center;border-bottom:2px dashed #000;position:relative}
+  #printArea.label .pl-k{font-size:13pt;font-weight:700;letter-spacing:3px}
+  #printArea.label .pl-n{font-weight:900;line-height:0.86;letter-spacing:-2px;white-space:nowrap}
+  #printArea.label .pl-fold{position:absolute;bottom:2px;right:6px;font-size:7pt}
+  #printArea.label .pl-face{flex:1;display:flex;flex-direction:column;gap:0.07in;padding:0.1in 0.12in 0.08in}
+  #printArea.label .pl-band{background:#000;color:#fff;display:flex;align-items:center;justify-content:center;gap:0.1in;height:1.2in;border-radius:4px}
+  #printArea.label .pl-band span{font-size:13pt;font-weight:700;letter-spacing:2px;writing-mode:vertical-rl;transform:rotate(180deg)}
+  #printArea.label .pl-band b{font-weight:900;line-height:1;letter-spacing:-2px;white-space:nowrap}
+  #printArea.label .pl-name{font-size:19pt;font-weight:800;line-height:1.05;max-height:0.62in;overflow:hidden}
+  #printArea.label .pl-sub{font-size:9pt}
+  #printArea.label .pl-dates{display:flex;gap:0.08in}
+  #printArea.label .pl-dates>div{flex:1;border:2px solid #000;border-radius:4px;padding:0.04in 0.06in}
+  #printArea.label .pl-dates small{display:block;font-size:7.5pt;font-weight:700;letter-spacing:1px}
+  #printArea.label .pl-dates b{display:block;font-size:14pt;font-weight:800}
+  #printArea.label .pl-dates .pl-fee{background:#000;color:#fff}
+  #printArea.label .pl-bc svg{display:block;width:100%;height:0.5in}
+  #printArea.label .pl-trk{font:700 10pt/1.1 'Courier New',monospace;text-align:center;word-break:break-all}
+  #printArea.label .pl-foot{margin-top:auto;display:flex;justify-content:space-between;font-size:8pt;border-top:1px solid #000;padding-top:0.04in}
 }
 </style>
 </head>
@@ -1589,8 +1611,9 @@ function storeHeader() {
 // receipts go to the 80 mm receipt printer; letter: true prints full 8.5 x 11 pages (pick the office printer in the print window)
 function printHtml(html, letter) {
   var pa = $('printArea'), ps = $('pageSize'), slip = '@media print{@page{size:80mm auto;margin:3mm}}';
-  pa.className = letter ? 'letter' : ''; pa.innerHTML = html;
-  if (ps) ps.textContent = letter ? '@media print{@page{size:letter;margin:0.6in}}' : slip;
+  var label = letter === 'label';
+  pa.className = label ? 'label' : letter ? 'letter' : ''; pa.innerHTML = html;
+  if (ps) ps.textContent = label ? '@media print{@page{size:4in 6in;margin:0}}' : letter ? '@media print{@page{size:letter;margin:0.6in}}' : slip;
   try { window.print(); } catch (e) {}
   if (letter) setTimeout(function () { if (ps) ps.textContent = slip; pa.className = ''; }, 1000);
 }
@@ -2954,6 +2977,45 @@ function pkOwed(cid) {
 }
 function pkCust(k) { return { id: k.customer_id, first_name: k.first_name, last_name: k.last_name, business_name: k.business_name, email: k.email, phone: k.phone }; }
 function pkTail(t) { return t ? (t.length > 10 ? '…' + t.slice(-8) : t) : 'No tracking'; }
+// ---------- 4x6 package labels ----------
+// Code 128 barcode (set C for even runs of digits, set B otherwise) as an SVG, so scanning the label finds the package
+var C128 = ['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112'];
+function code128Svg(text) {
+  text = String(text || ''); if (!text) return '';
+  var codes = [], digits = /^\d+$/.test(text) && text.length % 2 === 0 && text.length >= 4;
+  if (digits) { codes.push(105); for (var i = 0; i < text.length; i += 2) codes.push(Number(text.substr(i, 2))); }
+  else { codes.push(104); for (var j = 0; j < text.length; j++) { var c = text.charCodeAt(j); if (c < 32 || c > 126) c = 63; codes.push(c - 32); } }
+  var sum = codes[0]; for (var k = 1; k < codes.length; k++) sum += codes[k] * k;
+  codes.push(sum % 103); codes.push(106);
+  var x = 10, bars = '';
+  codes.forEach(function (cd) { var pat = C128[cd]; for (var m = 0; m < pat.length; m++) { var w = Number(pat[m]); if (m % 2 === 0) bars += '<rect x="' + x + '" y="0" width="' + w + '" height="40"/>'; x += w; } });
+  return '<svg viewBox="0 0 ' + (x + 10) + ' 40" preserveAspectRatio="none" shape-rendering="crispEdges" fill="#000" xmlns="http://www.w3.org/2000/svg">' + bars + '</svg>';
+}
+function addDaysISO(iso, n) { var d = new Date(String(iso).slice(0, 10) + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function pkLabelHtml(k) {
+  var c = pkCust(k), big = k.box ? String(k.box) : (c.last_name || c.business_name || c.first_name || 'HOLD').toUpperCase();
+  var num = /^\d+$/.test(big), n = big.length;
+  var topPt = num ? Math.min(124, Math.floor(470 / n)) : Math.min(92, Math.floor(400 / n));
+  var bandPt = num ? Math.min(104, Math.floor(400 / n)) : Math.min(72, Math.floor(330 / n));
+  var name = k.for_name || custName(c), recv = k.received_on || String(k.received_at || '').slice(0, 10);
+  var f = k.fee || {}, free = Number(f.free_days || 0), daily = Number(f.daily_fee || 0), per = Number(f.per_package || 0);
+  var start = recv ? addDaysISO(recv, free + 1) : '';
+  var st = S.stores.find(function (x) { return x.id === S.store; }) || {};
+  return '<div class="pl"><div class="pl-top"><div class="pl-k">' + (k.box ? 'BOX' : 'HOLD') + '</div><div class="pl-n" style="font-size:' + topPt + 'pt">' + esc(big) + '</div><div class="pl-fold">fold here ▲ top of box</div></div>' +
+    '<div class="pl-face"><div class="pl-band"><span>' + (k.box ? 'BOX' : 'HOLD') + '</span><b style="font-size:' + bandPt + 'pt">' + esc(big) + '</b></div>' +
+    '<div><div class="pl-name">' + esc(name) + '</div>' + (k.for_name ? '<div class="pl-sub">Box holder: ' + esc(custName(c)) + '</div>' : !k.box ? '<div class="pl-sub">Package hold agreement · no mailbox</div>' : '') + '</div>' +
+    '<div class="pl-dates"><div><small>RECEIVED</small><b>' + esc(fmtD(recv)) + '</b></div>' +
+    (daily > 0 ? '<div class="pl-fee"><small>FEES START</small><b>' + esc(fmtD(start)) + '</b></div>' : '<div><small>STORAGE</small><b>No daily fee</b></div>') + '</div>' +
+    '<div class="pl-sub">' + (daily > 0 ? (free ? free + ' free ' + (free === 1 ? 'day' : 'days') + ', then ' : 'From the first day: ') + $c(Math.round(daily * 100)) + ' per day' : '') + (per > 0 ? (daily > 0 ? ' · ' : '') + $c(Math.round(per * 100)) + ' receiving fee' : '') + '</div>' +
+    (k.tracking ? '<div class="pl-bc">' + code128Svg(k.tracking) + '</div><div class="pl-trk">' + esc(k.tracking) + '</div>' : '<div class="pl-trk">No tracking number</div>') +
+    '<div class="pl-foot"><span>' + esc([k.carrier, pkgTypeName(k.pkg_type), k.shelf].filter(Boolean).join(' · ')) + '</span><span>' + esc(st.location || storeName(S.store)) + '</span></div></div></div>';
+}
+function pkPrintLabels(ids) {
+  var list = pkHeld().filter(function (k) { return ids.indexOf(k.id) > -1; });
+  if (!list.length) return toast('That package is not on the shelf', true);
+  printHtml(list.map(pkLabelHtml).join(''), 'label');
+}
+function pkAutoLabel() { try { return localStorage.getItem('counter_pk_label') !== '0'; } catch (e) { return true; } }
 function pkDept() { var d = deptByName('Pick Up') || deptByName('PickUp') || deptByName('Mailbox'); return d ? d.id : (S.depts[0] && S.depts[0].id); }
 
 function pkPanelIntoView() { /* the panel follows the scroll (wide) or slides in (narrow) */ }
@@ -3118,7 +3180,7 @@ function drawPkPanel() {
           ? '<div class="row" style="gap:6px"><select class="sel" id="pkMoveTo" style="flex:1">' + pkShelves().map(function (s) { return '<option' + (s.name === k.shelf ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select><button class="btn sm" data-act="pkMoveCancel">Cancel</button><button class="btn sm y" data-act="pkMoveOk" data-id="' + k.id + '">Move</button></div>'
           : PK.ret === k.id
           ? '<div class="danger" style="padding:10px"><b>Return to sender?</b><span class="fld"><input id="pkRetWhy" placeholder="Reason, for example: refused, wrong address"></span><div class="row" style="gap:6px"><button class="btn sm" data-act="pkRetCancel">Keep</button><button class="btn sm redf" data-act="pkRetOk" data-id="' + k.id + '">Return to sender</button></div></div>'
-          : '<div class="row" style="gap:6px"><button class="btn sm" data-act="pkMove" data-id="' + k.id + '">Move shelf</button><button class="btn sm" data-act="pkRet" data-id="' + k.id + '">Return to sender</button></div>') +
+          : '<div class="row" style="gap:6px"><button class="btn sm" data-act="pkLabel" data-id="' + k.id + '">Print label</button><button class="btn sm" data-act="pkMove" data-id="' + k.id + '">Move shelf</button><button class="btn sm" data-act="pkRet" data-id="' + k.id + '">Return to sender</button></div>') +
         '</div>';
     }).join('') +
     '<div class="kv"><span>Picking up</span><b>' + picked.length + ' of ' + mine.length + '</b></div>' +
@@ -3163,6 +3225,7 @@ function drawReceive() {
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Shelf</span>' + chips('rcShelf', pkShelves().map(function (s) { return s.name; }), R.shelf) + '</div>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">For</span>' + who + '</div>' +
     '<label class="lb"><span>Notes (optional)</span><span class="fld"><input id="rcNotes" placeholder="For example: damaged box, needs signature" value="' + esc(R.notes || '') + '"></span></label>' +
+    '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="rcLabel"' + (pkAutoLabel() ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Print a 4x6 label when I save</span></label>' +
     '<button class="btn y" style="height:50px;font-size:16px" data-act="rcSave"' + (R.cust ? '' : ' disabled') + '>Save package</button></section>' +
     (PK.session.length ? '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>Received just now (' + PK.session.length + ')</h2>' +
       sessionGroups().map(function (g) {
@@ -3181,6 +3244,7 @@ function drawReceive() {
   };
   tr.addEventListener('input', function () { R.track = tr.value; autoCarrier(); });
   $('rcNotes').addEventListener('input', function (e) { R.notes = e.target.value; });
+  $('rcLabel').addEventListener('change', function (e) { try { localStorage.setItem('counter_pk_label', e.target.checked ? '1' : '0'); } catch (x) {} });
   var q = $('rcQ');
   if (q) q.addEventListener('input', function (e) { R.q = e.target.value; clearTimeout(drawReceive._t); drawReceive._t = setTimeout(function () { rcSearch(R.q).catch(fail); }, 200); });
   if (!R.track && !R.cust) tr.focus(); else if (q && !R.q) q.focus();
@@ -3249,6 +3313,7 @@ async function rcSave() {
   toast('Saved · ' + row.shelf + ' · ' + custName(R.cust));
   PK.recv = newRecv(R); PK.notice = null;
   await loadPackages(); drawPkMain(); drawReceive();
+  if (pkAutoLabel()) pkPrintLabels([row.id]);
 }
 
 async function sendPackageNotice(ids, to) {
@@ -3483,6 +3548,7 @@ Object.assign(ACT, {
   sigClear: function () { var M = S.modal; M.ink = false; M.sig = null; releaseModal(); },
   rlOk: releaseOk,
   pkSig: function (el) { return showSignature(Number(el.dataset.id)); },
+  pkLabel: function (el) { pkPrintLabels([Number(el.dataset.id)]); },
   pkNotify: async function () {
     var by = {}, sentTo = [], errs = [];
     pkHeld().filter(function (k) { return k.customer_id === PK.sel; }).forEach(function (k) { (by[k.name_id || 0] = by[k.name_id || 0] || []).push(k.id); });
