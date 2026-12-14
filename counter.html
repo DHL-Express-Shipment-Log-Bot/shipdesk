@@ -96,7 +96,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 /* side panels (Customers, Mailboxes, Packages): follow the scroll on wide screens, slide in over the list on narrow ones */
 .popclose{display:none}
 @media (min-width:1000px){
-  .drawer.dock{position:sticky;top:12px;align-self:flex-start;max-height:calc(100vh - 24px);overflow-y:auto;overscroll-behavior:contain;padding-bottom:4px}
+  .drawer.dock{position:sticky;top:12px;align-self:flex-start;max-height:calc(100vh - 24px);overflow-y:auto;overscroll-behavior:contain;padding-bottom:4px;scrollbar-gutter:stable}
 }
 @media (max-width:999.98px){
   .drawer.dock{display:none}
@@ -3969,6 +3969,20 @@ ACT.panelClose = function (el) {
   else if (k === 'mb') { MB.sel = null; MB.mode = null; drawMbMain(); drawMbPanel(); }
   else if (k === 'pk') { if (PK.recv) return ACT.rcClose(); PK.sel = null; PK.move = null; PK.ret = null; drawPkMain(); drawPkPanel(); }
 };
+// side panels on wide screens: end at the bottom of the window, so they scroll on their own without scrolling the page
+function fitDocks() {
+  document.querySelectorAll('.drawer.dock').forEach(function (el) {
+    if (getComputedStyle(el).position !== 'sticky') { el.style.maxHeight = ''; return; }
+    var top = Math.max(el.getBoundingClientRect().top, 12);
+    el.style.maxHeight = Math.max(240, window.innerHeight - top - 12) + 'px';
+  });
+}
+var _fitQueued = false;
+function queueFitDocks() { if (_fitQueued) return; _fitQueued = true; (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(function () { _fitQueued = false; fitDocks(); }); }
+window.addEventListener('scroll', queueFitDocks, { passive: true });
+window.addEventListener('resize', queueFitDocks);
+if (typeof MutationObserver === 'function') new MutationObserver(queueFitDocks).observe(document.body, { childList: true, subtree: true });
+
 document.addEventListener('keydown', function (e) {
   if (e.key !== 'Escape' || ($('modalRoot') && $('modalRoot').innerHTML)) return;
   var open = document.querySelector('.drawer.dock.open .popclose button');
