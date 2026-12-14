@@ -739,6 +739,7 @@ tr:hover td { background: #fafaf8; }
         <p class="page-sub" style="margin-bottom:0;">Standard operating procedures for your stores.</p>
       </div>
       <div id="sops-owner-controls" style="display:flex;gap:8px;align-items:center;">
+        <button onclick="openSopCatModal()" style="display:flex;align-items:center;gap:7px;padding:9px 16px;border-radius:9px;border:1.5px solid rgba(255,255,255,0.2);background:transparent;color:rgba(255,255,255,0.8);font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;"><i class="ti ti-tags"></i> Categories</button>
         <button onclick="openSopModal()" style="display:flex;align-items:center;gap:7px;padding:9px 18px;border-radius:9px;border:none;background:#ffca05;color:#1a1a1a;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer;"><i class="ti ti-plus"></i> Add SOP</button>
       </div>
     </div>
@@ -765,6 +766,24 @@ tr:hover td { background: #fafaf8; }
     <div id="sops-empty" style="display:none;text-align:center;padding:3rem 1rem;color:rgba(255,255,255,0.35);">
       <i class="ti ti-file-off" style="font-size:36px;display:block;margin-bottom:10px;"></i>
       No SOPs found. Add your first one!
+    </div>
+  </div>
+
+  <!-- SOP CATEGORIES MODAL -->
+  <div id="sop-cat-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:1100;align-items:center;justify-content:center;padding:16px;">
+    <div style="background:#1a1a2e;border:1.5px solid rgba(255,255,255,0.12);border-radius:14px;padding:1.5rem;width:100%;max-width:440px;max-height:90vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <h3 style="font-size:17px;font-weight:700;">SOP Categories</h3>
+        <button onclick="closeSopCatModal()" style="background:none;border:none;color:rgba(255,255,255,0.5);cursor:pointer;font-size:20px;line-height:1;">✕</button>
+      </div>
+      <p style="font-size:12px;color:rgba(255,255,255,0.45);margin-bottom:14px;">Rename a category by editing its name. A category can only be deleted when it has no SOPs.</p>
+      <div id="sop-cat-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;"></div>
+      <div style="display:flex;gap:8px;">
+        <input id="sop-cat-new" type="text" placeholder="New category name…" onkeydown="if(event.key==='Enter')addSopCategory()"
+          style="flex:1;padding:10px 12px;border-radius:8px;border:1.5px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.05);color:#fff;font-size:14px;font-family:inherit;outline:none;">
+        <button onclick="addSopCategory()" style="padding:10px 18px;border-radius:8px;border:none;background:#ffca05;color:#1a1a1a;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer;">Add</button>
+      </div>
+      <p id="sop-cat-msg" style="font-size:12px;color:#f87171;margin-top:10px;min-height:16px;"></p>
     </div>
   </div>
 
@@ -797,12 +816,6 @@ tr:hover td { background: #fafaf8; }
           <label style="font-size:12px;font-weight:600;color:rgba(255,255,255,0.5);display:block;margin-bottom:5px;">Category *</label>
           <select id="sop-category-input"
             style="width:100%;padding:10px 12px;border-radius:8px;border:1.5px solid rgba(255,255,255,0.12);background:#1a1a2e;color:#fff;font-size:14px;font-family:inherit;outline:none;cursor:pointer;">
-            <option value="At the Counter">At the Counter</option>
-            <option value="Opening &amp; Closing">Opening &amp; Closing</option>
-            <option value="Shipping Rules">Shipping Rules</option>
-            <option value="Shipping Software">Shipping Software</option>
-            <option value="When Something Goes Wrong">When Something Goes Wrong</option>
-            <option value="Store Operations">Store Operations</option>
           </select>
         </div>
         <div>
@@ -9967,7 +9980,101 @@ var _sopExistingAttachments = []; // attachments on edit
 var _sopVideos = []; // video links on edit
 var _sopLinks  = []; // google/generic links on edit
 
-var SOP_CATEGORIES = ['At the Counter','Opening & Closing','Shipping Rules','Shipping Software','When Something Goes Wrong','Store Operations'];
+var SOP_DEFAULT_CATEGORIES = ['At the Counter','Opening & Closing','Shipping Rules','Shipping Software','When Something Goes Wrong','Store Operations','ShipDesk POS'];
+var SOP_CATEGORIES = SOP_DEFAULT_CATEGORIES.slice(); // replaced by the sop_categories table once it loads
+var _sopCatRows = [];  // rows from sop_categories (id, name, color, sort_order)
+var SOP_CAT_PALETTE = ['#3b82f6','#10b981','#f97316','#8b5cf6','#ef4444','#f5c518','#ec4899','#14b8a6','#06b6d4','#84cc16'];
+
+async function loadSopCategories() {
+  try {
+    var r = await getSB().from('sop_categories').select('id,name,color,sort_order').order('sort_order', { ascending: true }).order('name');
+    if (r.error) throw r.error;
+    _sopCatRows = r.data || [];
+    if (_sopCatRows.length) {
+      SOP_CATEGORIES = _sopCatRows.map(function(c){ return c.name; });
+      _sopCatRows.forEach(function(c){ if (c.color) SOP_CAT_COLORS[c.name] = { bg: c.color, text: (c.color === '#f5c518' ? '#1a1d2e' : '#fff') }; });
+    }
+  } catch (e) {
+    // table not created yet: keep the built-in list so SOPs still work
+    _sopCatRows = [];
+    SOP_CATEGORIES = SOP_DEFAULT_CATEGORIES.slice();
+  }
+  // categories already on SOPs but missing from the list still show up as tabs
+  (_sopsData || []).forEach(function(x){ if (x.category && SOP_CATEGORIES.indexOf(x.category) < 0) SOP_CATEGORIES.push(x.category); });
+}
+
+function fillSopCategorySelect(selected) {
+  var sel = document.getElementById('sop-category-input');
+  if (!sel) return;
+  var cats = SOP_CATEGORIES.slice();
+  if (selected && cats.indexOf(selected) < 0) cats.push(selected);
+  sel.innerHTML = cats.map(function(c){ return '<option value="' + escHtml(c) + '">' + escHtml(c) + '</option>'; }).join('');
+  sel.value = selected && cats.indexOf(selected) >= 0 ? selected : cats[0];
+}
+
+function sopCatMsg(t) { var e = document.getElementById('sop-cat-msg'); if (e) e.textContent = t || ''; }
+function openSopCatModal() { sopCatMsg(''); document.getElementById('sop-cat-new').value = ''; renderSopCatList(); document.getElementById('sop-cat-modal').style.display = 'flex'; }
+function closeSopCatModal() { document.getElementById('sop-cat-modal').style.display = 'none'; renderSopCats(); renderSops(); }
+
+function renderSopCatList() {
+  var el = document.getElementById('sop-cat-list');
+  if (!el) return;
+  if (!_sopCatRows.length) {
+    el.innerHTML = '<div style="font-size:13px;color:#fbbf24;">Run <b>sop-categories.sql</b> in Supabase first, then reopen this window.</div>';
+    return;
+  }
+  el.innerHTML = _sopCatRows.map(function(c) {
+    var n = (_sopsData || []).filter(function(x){ return x.category === c.name; }).length;
+    return '<div style="display:flex;align-items:center;gap:8px;">' +
+      '<span style="width:10px;height:10px;border-radius:50%;background:' + escHtml(c.color || '#6b7280') + ';flex-shrink:0;"></span>' +
+      '<input value="' + escHtml(c.name) + '" onchange="renameSopCategory(\'' + c.id + '\', this)" ' +
+        'style="flex:1;min-width:0;padding:8px 10px;border-radius:8px;border:1.5px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.05);color:#fff;font-size:14px;font-family:inherit;outline:none;">' +
+      '<span style="font-size:11px;color:rgba(255,255,255,0.4);width:46px;text-align:right;">' + n + ' SOP' + (n === 1 ? '' : 's') + '</span>' +
+      '<button onclick="deleteSopCategory(\'' + c.id + '\')" title="Delete" style="background:none;border:none;color:#ef4444;cursor:pointer;font-size:18px;line-height:1;padding:0 4px;">×</button>' +
+    '</div>';
+  }).join('');
+}
+
+async function addSopCategory() {
+  var inp = document.getElementById('sop-cat-new');
+  var name = (inp.value || '').trim();
+  if (!name) return;
+  if (SOP_CATEGORIES.some(function(c){ return c.toLowerCase() === name.toLowerCase(); })) { sopCatMsg('That category already exists.'); return; }
+  var color = SOP_CAT_PALETTE[_sopCatRows.length % SOP_CAT_PALETTE.length];
+  var r = await getSB().from('sop_categories').insert({ name: name, color: color, sort_order: _sopCatRows.length }).select();
+  if (r.error) { sopCatMsg('Could not add: ' + r.error.message); return; }
+  inp.value = ''; sopCatMsg('');
+  await loadSopCategories(); renderSopCatList();
+}
+
+async function renameSopCategory(id, input) {
+  var row = _sopCatRows.find(function(c){ return String(c.id) === String(id); });
+  var name = (input.value || '').trim();
+  if (!row || !name || name === row.name) { if (row) input.value = row.name; return; }
+  if (SOP_CATEGORIES.some(function(c){ return c.toLowerCase() === name.toLowerCase() && c !== row.name; })) { sopCatMsg('That name is already used.'); input.value = row.name; return; }
+  var old = row.name;
+  var r = await getSB().from('sop_categories').update({ name: name }).eq('id', id);
+  if (r.error) { sopCatMsg('Could not rename: ' + r.error.message); input.value = old; return; }
+  var r2 = await getSB().from('store_sops').update({ category: name }).eq('category', old);
+  if (r2.error) { sopCatMsg('Renamed, but some SOPs were not updated: ' + r2.error.message); }
+  (_sopsData || []).forEach(function(x){ if (x.category === old) x.category = name; });
+  if (_sopActiveCat === old) _sopActiveCat = name;
+  sopCatMsg('');
+  await loadSopCategories(); renderSopCatList();
+}
+
+async function deleteSopCategory(id) {
+  var row = _sopCatRows.find(function(c){ return String(c.id) === String(id); });
+  if (!row) return;
+  var n = (_sopsData || []).filter(function(x){ return x.category === row.name; }).length;
+  if (n > 0) { sopCatMsg('"' + row.name + '" still has ' + n + ' SOP' + (n === 1 ? '' : 's') + '. Move or delete them first.'); return; }
+  if (!confirm('Delete the category "' + row.name + '"?')) return;
+  var r = await getSB().from('sop_categories').delete().eq('id', id);
+  if (r.error) { sopCatMsg('Could not delete: ' + r.error.message); return; }
+  if (_sopActiveCat === row.name) _sopActiveCat = 'All';
+  sopCatMsg('');
+  await loadSopCategories(); renderSopCatList();
+}
 
 function initSopEditor() {
   if (_sopQuill) return;
@@ -10032,6 +10139,7 @@ async function loadSops() {
 
   var result = await getSB().from('store_sops').select('*').order('sort_order', { ascending: true }).order('updated_at', { ascending: false });
   _sopsData = result.data || [];
+  await loadSopCategories();
   renderSopCats();
   renderSops();
 }
@@ -10044,6 +10152,7 @@ var SOP_CAT_COLORS = {
   'Shipping Software':        { bg:'#8b5cf6', text:'#fff' },
   'When Something Goes Wrong':{ bg:'#ef4444', text:'#fff' },
   'Store Operations':         { bg:'#f5c518', text:'#1a1d2e' },
+  'ShipDesk POS':             { bg:'#ec4899', text:'#fff' },
 };
 
 function renderSopCats() {
@@ -10305,7 +10414,7 @@ function openSopModal(sop) {
   document.getElementById('sop-edit-id').value = sop ? sop.id : '';
   document.getElementById('sop-title-input').value = sop ? (sop.title || '') : '';
   document.getElementById('sop-summary-input').value = sop ? (sop.summary || '') : '';
-  document.getElementById('sop-category-input').value = sop ? (sop.category || SOP_CATEGORIES[0]) : SOP_CATEGORIES[0];
+  fillSopCategorySelect(sop ? (sop.category || SOP_CATEGORIES[0]) : (_sopActiveCat !== 'All' ? _sopActiveCat : SOP_CATEGORIES[0]));
   document.getElementById('sop-scope-input').value = sop ? (sop.scope || 'global') : 'global';
   _sopQuill.root.innerHTML = sop ? (sop.body || '') : '';
   document.getElementById('sop-video-url-input').value = '';
