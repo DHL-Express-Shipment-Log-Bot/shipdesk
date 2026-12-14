@@ -233,7 +233,10 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
   #printArea.label .pl-n{font-weight:900;line-height:0.86;letter-spacing:-2px;white-space:nowrap}
   #printArea.label .pl-fold{position:absolute;bottom:2px;right:6px;font-size:7pt}
   #printArea.label .pl-face{flex:1;display:flex;flex-direction:column;gap:0.07in;padding:0.1in 0.12in 0.08in}
-  #printArea.label .pl-band{background:#000;color:#fff;display:flex;align-items:center;justify-content:center;gap:0.1in;height:1.2in;border-radius:4px}
+  #printArea.label .pl-band{background:#000;color:#fff;display:flex;align-items:center;justify-content:center;gap:0.1in;height:1.05in;border-radius:4px}
+  #printArea.label .pl-shelf{border:3px solid #000;border-radius:6px;display:flex;align-items:center;gap:0.1in;padding:0 0.1in;height:0.68in}
+  #printArea.label .pl-shelf span{font-size:10pt;font-weight:700;letter-spacing:2px;writing-mode:vertical-rl;transform:rotate(180deg)}
+  #printArea.label .pl-shelf b{flex:1;text-align:center;font-size:44pt;font-weight:900;line-height:1;white-space:nowrap;overflow:hidden}
   #printArea.label .pl-band span{font-size:13pt;font-weight:700;letter-spacing:2px;writing-mode:vertical-rl;transform:rotate(180deg)}
   #printArea.label .pl-band b{font-weight:900;line-height:1;letter-spacing:-2px;white-space:nowrap}
   #printArea.label .pl-name{font-size:19pt;font-weight:800;line-height:1.05;max-height:0.62in;overflow:hidden}
@@ -243,7 +246,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
   #printArea.label .pl-dates small{display:block;font-size:7.5pt;font-weight:700;letter-spacing:1px}
   #printArea.label .pl-dates b{display:block;font-size:14pt;font-weight:800}
   #printArea.label .pl-dates .pl-fee{background:#000;color:#fff}
-  #printArea.label .pl-bc svg{display:block;width:100%;height:0.5in}
+  #printArea.label .pl-bc svg{display:block;width:100%;height:0.42in}
   #printArea.label .pl-trk{font:700 10pt/1.1 'Courier New',monospace;text-align:center;word-break:break-all}
   #printArea.label .pl-foot{margin-top:auto;display:flex;justify-content:space-between;font-size:8pt;border-top:1px solid #000;padding-top:0.04in}
 }
@@ -3202,7 +3205,7 @@ function pkLabelInfo(k) {
     sub: k.for_name ? 'Box holder: ' + custName(c) : k.box ? '' : k.hold_number ? 'Package Hold · no mailbox' : 'No hold agreement yet · signs at pickup',
     recv: fmtD(recv), start: daily > 0 && recv ? fmtD(addDaysISO(recv, free + 1)) : '',
     rate: (daily > 0 ? (free ? free + ' free ' + (free === 1 ? 'day' : 'days') + ', then ' : 'From the first day: ') + $c(Math.round(daily * 100)) + ' per day' : '') + (per > 0 ? (daily > 0 ? ' · ' : '') + $c(Math.round(per * 100)) + ' receiving fee' : ''),
-    tracking: k.tracking || '', foot: [k.carrier, pkgTypeName(k.pkg_type), k.shelf].filter(Boolean).join(' · '), place: st.location || storeName(S.store) };
+    tracking: k.tracking || '', shelf: k.shelf || '', foot: [k.carrier, pkgTypeName(k.pkg_type)].filter(Boolean).join(' · '), place: st.location || storeName(S.store) };
 }
 function pkLabelHtml(k) {
   var I = pkLabelInfo(k), n = I.big.length;
@@ -3215,6 +3218,7 @@ function pkLabelHtml(k) {
     (I.start ? '<div class="pl-fee"><small>FEES START</small><b>' + esc(I.start) + '</b></div>' : '<div><small>STORAGE</small><b>No daily fee</b></div>') + '</div>' +
     '<div class="pl-sub">' + esc(I.rate) + '</div>' +
     (I.tracking ? '<div class="pl-bc">' + code128Svg(I.tracking) + '</div><div class="pl-trk">' + esc(I.tracking) + '</div>' : '<div class="pl-trk">No tracking number</div>') +
+    '<div class="pl-shelf"><span>SHELF</span><b>' + esc((/^shelf\s+(.+)$/i.exec(I.shelf || '') || [0, I.shelf || 'No shelf'])[1]) + '</b></div>' +
     '<div class="pl-foot"><span>' + esc(I.foot) + '</span><span>' + esc(I.place) + '</span></div></div></div>';
 }
 
@@ -3236,39 +3240,45 @@ function pkLabelCanvas(k) {
   for (var x = 0; x < LBL_W; x += 26) c.fillRect(x, 402, 15, 4);
   font('normal', 18); c.textAlign = 'right'; c.fillText('fold here ▲ top of box', LBL_W - 10, 394); c.textAlign = 'center';
   // face: box number in a black band
-  rrect(M, 426, IW, 246, 10); c.fill();
-  c.fillStyle = '#fff'; c.save(); c.translate(M + 44, 549); c.rotate(-Math.PI / 2); font('bold', 32); spaced(I.kind, 0, 11, 7); c.restore();
-  px = fit(I.big, '900', IW - 120, I.num ? 232 : 170); c.fillText(I.big, M + 88 + (IW - 88) / 2, 549 + px * 0.36);
+  rrect(M, 424, IW, 214, 10); c.fill();
+  c.fillStyle = '#fff'; c.save(); c.translate(M + 44, 531); c.rotate(-Math.PI / 2); font('bold', 30); spaced(I.kind, 0, 10, 6); c.restore();
+  px = fit(I.big, '900', IW - 120, I.num ? 200 : 150); c.fillText(I.big, M + 88 + (IW - 88) / 2, 531 + px * 0.36);
   c.fillStyle = '#000'; c.textAlign = 'left';
   // name, dates, rate
-  fit(I.name, 'bold', IW, 60); c.fillText(I.name, M, 744);
-  if (I.sub) { fit(I.sub, 'normal', IW, 28); c.fillText(I.sub, M, 782); }
-  var bw = (IW - 20) / 2, by = 806, bh = 92;
+  fit(I.name, 'bold', IW, 54); c.fillText(I.name, M, 700);
+  if (I.sub) { fit(I.sub, 'normal', IW, 26); c.fillText(I.sub, M, 734); }
+  var bw = (IW - 20) / 2, by = 750, bh = 82;
   c.lineWidth = 4; rrect(M + 2, by + 2, bw - 4, bh - 4, 6); c.stroke();
-  font('bold', 20); spaced('RECEIVED', M + 14 + c.measureText('RECEIVED').width / 2 + 7, by + 30, 2); c.textAlign = 'left';
-  fit(I.recv, 'bold', bw - 28, 40); c.fillText(I.recv, M + 14, by + 76);
+  font('bold', 19); spaced('RECEIVED', M + 14 + c.measureText('RECEIVED').width / 2 + 7, by + 27, 2); c.textAlign = 'left';
+  fit(I.recv, 'bold', bw - 28, 36); c.fillText(I.recv, M + 14, by + 68);
   var rx = M + bw + 20;
   if (I.start) {
     rrect(rx, by, bw, bh, 6); c.fill(); c.fillStyle = '#fff';
-    font('bold', 20); spaced('FEES START', rx + 14 + c.measureText('FEES START').width / 2 + 9, by + 30, 2); c.textAlign = 'left';
-    fit(I.start, 'bold', bw - 28, 40); c.fillText(I.start, rx + 14, by + 76); c.fillStyle = '#000';
+    font('bold', 19); spaced('FEES START', rx + 14 + c.measureText('FEES START').width / 2 + 9, by + 27, 2); c.textAlign = 'left';
+    fit(I.start, 'bold', bw - 28, 36); c.fillText(I.start, rx + 14, by + 68); c.fillStyle = '#000';
   } else {
     rrect(rx + 2, by + 2, bw - 4, bh - 4, 6); c.stroke();
-    font('bold', 20); spaced('STORAGE', rx + 14 + c.measureText('STORAGE').width / 2 + 6, by + 30, 2); c.textAlign = 'left';
-    fit('No daily fee', 'bold', bw - 28, 40); c.fillText('No daily fee', rx + 14, by + 76);
+    font('bold', 19); spaced('STORAGE', rx + 14 + c.measureText('STORAGE').width / 2 + 6, by + 27, 2); c.textAlign = 'left';
+    fit('No daily fee', 'bold', bw - 28, 36); c.fillText('No daily fee', rx + 14, by + 68);
   }
-  if (I.rate) { fit(I.rate, 'normal', IW, 26); c.fillText(I.rate, M, 934); }
+  if (I.rate) { fit(I.rate, 'normal', IW, 24); c.fillText(I.rate, M, 862); }
   // barcode of the tracking number, in whole dots so it scans
   c.textAlign = 'center';
   var mods = code128Modules(I.tracking), total = mods.reduce(function (a, b) { return a + b; }, 0);
   if (total) {
     var mw = Math.max(1, Math.min(4, Math.floor(IW / (total + 20)))), bx = Math.round((LBL_W - total * mw) / 2);
-    mods.forEach(function (w, i) { if (i % 2 === 0) c.fillRect(bx, 956, w * mw, 104); bx += w * mw; });
-    fit(I.tracking, 'bold', IW, 30, '"Courier New", Courier, monospace'); c.fillText(I.tracking, LBL_W / 2, 1098);
-  } else { font('bold', 30); c.fillText('No tracking number', LBL_W / 2, 1020); }
+    mods.forEach(function (w, i) { if (i % 2 === 0) c.fillRect(bx, 878, w * mw, 84); bx += w * mw; });
+    fit(I.tracking, 'bold', IW, 28, '"Courier New", Courier, monospace'); c.fillText(I.tracking, LBL_W / 2, 992);
+  } else { font('bold', 30); c.fillText('No tracking number', LBL_W / 2, 940); }
+  // shelf, big, so a stack of labels is easy to sort
+  var sy = 1008, sh = 144;
+  c.lineWidth = 6; rrect(M + 3, sy + 3, IW - 6, sh - 6, 10); c.stroke();
+  var shelfName = I.shelf || 'No shelf', m2 = /^shelf\s+(.+)$/i.exec(shelfName), shelfBig = m2 ? m2[1] : shelfName;
+  c.save(); c.translate(M + 34, sy + sh / 2); c.rotate(-Math.PI / 2); c.textAlign = 'center'; font('bold', 24); spaced('SHELF', 0, 9, 4); c.restore();
+  c.textAlign = 'center'; px = fit(shelfBig, '900', IW - 110, 118); c.fillText(shelfBig, M + 60 + (IW - 60) / 2, sy + sh / 2 + px * 0.36);
   // footer
-  c.fillRect(M, 1138, IW, 2); c.textAlign = 'left'; fit(I.foot, 'normal', IW * 0.66, 22); c.fillText(I.foot, M, 1176);
-  c.textAlign = 'right'; fit(I.place, 'normal', IW * 0.32, 22); c.fillText(I.place, LBL_W - M, 1176);
+  c.textAlign = 'left'; fit(I.foot, 'normal', IW * 0.62, 22); c.fillText(I.foot, M, 1192);
+  c.textAlign = 'right'; fit(I.place, 'normal', IW * 0.36, 22); c.fillText(I.place, LBL_W - M, 1192);
   return cv;
 }
 // canvas -> ZPL graphic (^GFA) with ZPL's own ASCII compression
