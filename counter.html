@@ -3902,14 +3902,47 @@ async function showSignature(id) {
 }
 
 function shelvesModal() {
-  S.modal = { type: 'shelves' };
+  var M = S.modal && S.modal.type === 'shelves' ? S.modal : { type: 'shelves', edit: null };
+  S.modal = M;
   var cnt = {}; pkHeld().forEach(function (k) { cnt[k.shelf] = (cnt[k.shelf] || 0) + 1; });
-  modal('<h2>Shelves at ' + esc(storeLabel(S.store)) + '</h2>' + pkShelves().map(function (s) {
-    return '<div class="kv"><span><b>' + esc(s.name) + '</b> <span class="sub">' + (cnt[s.name] || 0) + ' on it</span></span>' +
-      (cnt[s.name] ? '<span class="sub">Move its packages to remove it</span>' : '<button class="icon x" data-act="shelfDel" data-id="' + s.id + '" aria-label="Remove ' + esc(s.name) + '">×</button>') + '</div>';
-  }).join('') +
+  var list = pkShelves();
+  modal('<h2>Shelves at ' + esc(storeLabel(S.store)) + '</h2>' +
+    '<div class="sub">In the order they show on Packages and in Receive packages. Drag them, or use the arrows.</div>' +
+    '<div class="btnlist" id="shelfList">' + list.map(function (sh, i) {
+      if (M.edit === sh.id) return '<div class="btnrow"><span class="pos sub">' + (i + 1) + '</span><span class="fld" style="flex:1;height:40px"><input id="shelfRename" value="' + esc(sh.name) + '" aria-label="New name for ' + esc(sh.name) + '"></span>' +
+        '<button class="btn sm" data-act="shelfEditCancel">Cancel</button><button class="btn sm y" data-act="shelfRenameOk" data-id="' + sh.id + '">Save</button></div>';
+      return '<div class="btnrow" draggable="true" data-si="' + i + '"><span class="handle" aria-hidden="true">⋮⋮</span><span class="pos sub">' + (i + 1) + '</span>' +
+        '<span class="nm"><b>' + esc(sh.name) + '</b> <span class="sub">' + (cnt[sh.name] || 0) + ' on it</span></span>' +
+        '<button class="btn sm" data-act="shelfEdit" data-id="' + sh.id + '">Rename</button>' +
+        '<button class="icon" data-act="shelfMove" data-i="' + i + '" data-d="-1" aria-label="Move ' + esc(sh.name) + ' up"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+        '<button class="icon" data-act="shelfMove" data-i="' + i + '" data-d="1" aria-label="Move ' + esc(sh.name) + ' down"' + (i === list.length - 1 ? ' disabled' : '') + '>↓</button>' +
+        (cnt[sh.name] ? '<button class="icon x" disabled title="Move its packages first" aria-label="' + esc(sh.name) + ' has packages; move them first">×</button>' : '<button class="icon x" data-act="shelfDel" data-id="' + sh.id + '" aria-label="Remove ' + esc(sh.name) + '">×</button>') + '</div>';
+    }).join('') + '</div>' +
     '<div class="row" style="gap:8px"><span class="fld" style="flex:1"><input id="shelfNew" placeholder="Shelf number or name, for example 5 or Back room"></span><button class="btn y" data-act="shelfAdd">Add shelf</button></div>' +
-    '<div class="sub">A number becomes “Shelf 5”.</div><div class="row"><button class="btn" style="flex:1" data-act="closeModal">Done</button></div>');
+    '<div class="sub">A number becomes “Shelf 5”. New shelves go at the end; move them where you want. Renaming moves its packages with it. A shelf with packages on it can’t be removed until they’re moved.</div><div class="row"><button class="btn" style="flex:1" data-act="closeModal">Done</button></div>');
+  if ($('shelfRename')) { var r = $('shelfRename'); r.focus(); r.select(); r.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); ACT.shelfRenameOk({ dataset: { id: String(M.edit) } }); } }); }
+  if ($('shelfNew')) $('shelfNew').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); ACT.shelfAdd(); } });
+  wireShelfDrag();
+}
+function wireShelfDrag() {
+  var list = $('shelfList'); if (!list) return;
+  var from = null;
+  list.querySelectorAll('.btnrow[draggable]').forEach(function (row) {
+    row.addEventListener('dragstart', function (e) { from = Number(row.dataset.si); row.classList.add('drag'); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(from)); } catch (x) {} });
+    row.addEventListener('dragend', function () { row.classList.remove('drag'); list.querySelectorAll('.over').forEach(function (r) { r.classList.remove('over'); }); });
+    row.addEventListener('dragover', function (e) { e.preventDefault(); row.classList.add('over'); });
+    row.addEventListener('dragleave', function () { row.classList.remove('over'); });
+    row.addEventListener('drop', function (e) { e.preventDefault(); var to = Number(row.dataset.si); if (from !== null && from !== to) moveShelf(from, to).catch(fail); from = null; });
+  });
+}
+async function moveShelf(from, to) {
+  var ids = pkShelves().map(function (sh) { return sh.id; });
+  if (to < 0 || to >= ids.length || from === to) return;
+  var id = ids.splice(from, 1)[0]; ids.splice(to, 0, id);
+  // show the new order right away, then save it
+  var byId = {}; pkShelves().forEach(function (sh) { byId[sh.id] = sh; }); PK.data.shelves = ids.map(function (x) { return byId[x]; });
+  shelvesModal(); drawPackages(); shelvesModal();
+  await run(sb.rpc('pos_sort_shelves', { p_store: S.store, p_ids: ids }));
 }
 
 Object.assign(ACT, {
@@ -3999,9 +4032,23 @@ Object.assign(ACT, {
   pkShelves: shelvesModal,
   shelfAdd: async function () {
     var n = $('shelfNew').value.trim(); if (!n) return toast('Enter a shelf number or name', true);
-    await run(sb.rpc('pos_add_shelf', { p_store: S.store, p_name: n })); await loadPackages(); shelvesModal(); drawPackages(); shelvesModal();
+    await run(sb.rpc('pos_add_shelf', { p_store: S.store, p_name: n })); await loadPackages(); drawPackages(); shelvesModal(); if ($('shelfNew')) $('shelfNew').focus();
   },
   shelfDel: async function (el) { await run(sb.rpc('pos_remove_shelf', { p_shelf: Number(el.dataset.id) })); await loadPackages(); drawPackages(); shelvesModal(); },
+  shelfMove: function (el) { var i = Number(el.dataset.i); return moveShelf(i, i + Number(el.dataset.d)); },
+  shelfEdit: function (el) { S.modal.edit = Number(el.dataset.id); shelvesModal(); },
+  shelfEditCancel: function () { S.modal.edit = null; shelvesModal(); },
+  shelfRenameOk: async function (el) {
+    var id = Number(el.dataset.id), old = (pkShelves().find(function (sh) { return sh.id === id; }) || {}).name, n = ($('shelfRename') ? $('shelfRename').value : '').trim();
+    if (!n) return toast('Enter a shelf name or number', true);
+    var want = /^\d+$/.test(n) ? 'Shelf ' + n : n;
+    if (pkShelves().some(function (sh) { return sh.id !== id && sh.name.toLowerCase() === want.toLowerCase(); })) return toast('There is already a shelf called ' + want, true);
+    var name = await run(sb.rpc('pos_rename_shelf', { p_shelf: id, p_name: n }));
+    if (PK.recv && PK.recv.shelf === old) PK.recv.shelf = name;
+    if (PK.shelf === old) PK.shelf = name;
+    S.modal.edit = null; await loadPackages(); drawPackages(); shelvesModal();
+    toast(old + ' is now ' + name + (pkHeld().some(function (k) { return k.shelf === name; }) ? '. Its packages moved with it; reprint their labels if you want the new name on them.' : ''));
+  },
   // authorized pickup lists (Packages panel and Customers panel)
   pkPuAdd: async function () { await addPickup(PK.sel, 'pkPu'); PK.pickups = await listPickups(PK.sel); drawPkPanel(); },
   pkPuDel: async function (el) { await delPickup(Number(el.dataset.id)); PK.pickups = await listPickups(PK.sel); drawPkPanel(); },
