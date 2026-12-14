@@ -95,7 +95,7 @@ ${pays}${change ? row('Change', money(change)) : ''}
 // Receipt extras: Perks QR code (an inline PNG image), social links, a message
 // ---------------------------------------------------------------------------
 export type Extras = { perks_url: string | null; perks_text: string | null; facebook: string | null; instagram: string | null; tiktok: string | null; message: string | null;
-  brand_color?: string | null; brand_header?: string | null; logo_url?: string | null };
+  brand_color?: string | null; brand_header?: string | null; logo_url?: string | null; review_url?: string | null; review_text?: string | null };
 
 // ---------- branding: a store's colors and logo (Settings > Branding); without them emails keep the DHL look ----------
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -238,11 +238,21 @@ export async function qrPng(text: string, scale = 6) {
 }
 function safeUrl(u: string | null) { return u && /^https?:\/\/\S+$/i.test(u) ? u : null; }
 // HTML block under the email (and the plain-text version); the QR code is attached inline as cid:perks-qr
-export async function extrasBlock(x: Extras | null) {
+export async function extrasBlock(x: Extras | null, opts: { review?: boolean } = {}) {
   const empty = { html: '', text: '', attachments: [] as Attachment[] };
   if (!x) return empty;
   const perks = safeUrl(x.perks_url), attachments: Attachment[] = [];
   let html = '', text = '';
+  // Google review button (receipts only)
+  const review = opts.review ? safeUrl(x.review_url ?? null) : null;
+  if (review) {
+    const bc0 = x.brand_color && HEX.test(x.brand_color) ? x.brand_color : null;
+    html += `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;border:1px solid #e5e5e5;border-radius:10px"><tr><td align="center" style="padding:16px">` +
+      `<div style="font-size:20px;color:#f5b301;letter-spacing:2px">★★★★★</div>` +
+      `<div style="font-size:15px;font-weight:700;color:#111;margin-top:4px">${esc(x.review_text || 'Enjoyed your visit? Leave us a Google review')}</div>` +
+      `<a href="${esc(review)}" style="display:inline-block;margin-top:10px;padding:10px 22px;background:${bc0 ? buttonColor(bc0) : '#1a73e8'};color:#fff;font-weight:700;text-decoration:none;border-radius:8px">Leave a review</a></td></tr></table>`;
+    text += `\n${x.review_text || 'Enjoyed your visit? Leave us a Google review'}: ${review}`;
+  }
   if (perks) {
     let img = '';
     try { attachments.push({ filename: 'perks-qr.png', content: await qrPng(perks), content_id: 'perks-qr' }); img = '<img src="cid:perks-qr" width="132" height="132" alt="Perks QR code" style="display:block;margin:0 auto 8px;border:0">'; } catch { /* button only */ }
@@ -387,13 +397,13 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     return send.ok ? { ok: true as const, id: out.id as string } : { ok: false as const, error: String((out && (out.message || out.error)) || `Resend error ${send.status}`) };
   };
   // extras are optional: an older database (before 09) or an error just leaves them off
-  const getExtras = async (store: string) => {
+  const getExtras = async (store: string, review = false) => {
     let x: Extras | null = null;
     try { const r = await rpc('pos_receipt_extras', { p_store: store }); if (r.ok) x = await r.json() as Extras; } catch { x = null; }
-    return extrasFrom(x);
+    return extrasFrom(x, review);
   };
-  const extrasFrom = async (x: Extras | null) => {
-    const block = await extrasBlock(x);
+  const extrasFrom = async (x: Extras | null, review = false) => {
+    const block = await extrasBlock(x, { review });
     let hasLogo = false;
     if (x && x.logo_url && /^https:\/\/\S+$/i.test(x.logo_url)) {
       try {
@@ -548,7 +558,7 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   if (!EMAIL_RE.test(to)) return json(400, { error: 'No valid customer email for this sale' });
   if (!r.from_email || !EMAIL_RE.test(r.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
 
-  const ex = await getExtras(r.store_id);
+  const ex = await getExtras(r.store_id, true);
   const sent = await sendMail(r.from_email, r.from_name || r.store_name || '', to, r.reply_to, branded(buildEmail(r), ex), ex.attachments);
   await rpc('pos_mark_receipt', { p_ticket: r.id, p_to: to, p_ok: sent.ok, p_error: sent.ok ? null : sent.error });
   return sent.ok ? json(200, { ok: true, id: sent.id, to }) : json(502, { error: 'Email not sent: ' + sent.error });
