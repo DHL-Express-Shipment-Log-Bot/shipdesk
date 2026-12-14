@@ -3585,11 +3585,14 @@ function drawPkPanel() {
         (k.for_name ? ' · <b>for ' + esc(k.for_name) + '</b>' : k.recipient_name ? ' · label: ' + esc(k.recipient_name) : '') + (k.notes ? ' · ' + esc(k.notes) : '') + '</div>' +
         '<div class="row" style="gap:8px;justify-content:space-between"><span class="sub"' + (k.fee.days >= alert ? ' style="color:var(--pink)"' : '') + '>' + (k.fee.days === 0 ? 'Arrived today' : k.fee.days + (k.fee.days === 1 ? ' day' : ' days')) +
         (k.fee.extra_days ? ' · ' + k.fee.extra_days + ' past the free days' : '') + '</span><b>' + (f ? $c(f) : pkPaid(k) ? '<span class="tag g">Fees paid</span>' : 'No fee yet') + '</b></div>' +
-        (PK.move === k.id
+        (PK.retype === k.id
+          ? '<div style="display:flex;flex-direction:column;gap:6px"><span class="sub">Package type (sets the storage fee)</span><div class="chips">' + PKG_TYPES.map(function (t) { var cur = (k.pkg_type === 'pak' ? 'padded' : k.pkg_type); return '<button class="chip' + (t[0] === (PK.retypeTo || cur) ? ' on' : '') + '" data-act="pkTypePick" data-v="' + t[0] + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>' +
+            '<div class="row" style="gap:6px;justify-content:flex-end"><button class="btn sm" data-act="pkTypeCancel">Cancel</button><button class="btn sm y" data-act="pkTypeOk" data-id="' + k.id + '"' + (!PK.retypeTo || PK.retypeTo === (k.pkg_type === 'pak' ? 'padded' : k.pkg_type) ? ' disabled' : '') + '>Save</button></div></div>'
+          : PK.move === k.id
           ? '<div class="row" style="gap:6px"><select class="sel" id="pkMoveTo" style="flex:1">' + pkShelves().map(function (s) { return '<option' + (s.name === k.shelf ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select><button class="btn sm" data-act="pkMoveCancel">Cancel</button><button class="btn sm y" data-act="pkMoveOk" data-id="' + k.id + '">Move</button></div>'
           : PK.ret === k.id
           ? '<div class="danger" style="padding:10px"><b>Return to sender?</b><span class="fld"><input id="pkRetWhy" placeholder="Reason, for example: refused, wrong address"></span><div class="row" style="gap:6px"><button class="btn sm" data-act="pkRetCancel">Keep</button><button class="btn sm redf" data-act="pkRetOk" data-id="' + k.id + '">Return to sender</button></div></div>'
-          : '<div class="row" style="gap:6px"><button class="btn sm" data-act="pkLabel" data-id="' + k.id + '">Print label</button><button class="btn sm" data-act="pkMove" data-id="' + k.id + '">Move shelf</button><button class="btn sm" data-act="pkRet" data-id="' + k.id + '">Return to sender</button></div>') +
+          : '<div class="row" style="gap:6px"><button class="btn sm" data-act="pkLabel" data-id="' + k.id + '">Print label</button><button class="btn sm" data-act="pkMove" data-id="' + k.id + '">Move shelf</button><button class="btn sm" data-act="pkType" data-id="' + k.id + '">Change type</button><button class="btn sm" data-act="pkRet" data-id="' + k.id + '">Return to sender</button></div>') +
         '</div>';
     }).join('') +
     '<div class="kv"><span>Picking up</span><b>' + picked.length + ' of ' + mine.length + '</b></div>' +
@@ -4030,10 +4033,21 @@ Object.assign(ACT, {
     if (errs.length) toast('Email not sent: ' + errs.join(' · '), true); else toast('Pickup email sent to ' + sentTo.join(', '));
     await loadPackages(); drawPkMain(); drawPkPanel();
   },
-  pkMove: function (el) { PK.move = Number(el.dataset.id); PK.ret = null; drawPkPanel(); },
+  pkMove: function (el) { PK.move = Number(el.dataset.id); PK.ret = null; PK.retype = null; drawPkPanel(); },
+  pkType: function (el) { PK.retype = Number(el.dataset.id); PK.retypeTo = null; PK.move = null; PK.ret = null; drawPkPanel(); },
+  pkTypePick: function (el) { PK.retypeTo = el.dataset.v; drawPkPanel(); },
+  pkTypeCancel: function () { PK.retype = null; PK.retypeTo = null; drawPkPanel(); },
+  pkTypeOk: async function (el) {
+    var id = Number(el.dataset.id), to = PK.retypeTo; if (!to) return;
+    var before = pkHeld().find(function (k) { return k.id === id; }), was = before ? pkFee(before) : 0;
+    await run(sb.rpc('pos_update_package', { p_id: id, p: { pkg_type: to } }));
+    PK.retype = null; PK.retypeTo = null; await loadPackages(); drawPackages();
+    var k = pkHeld().find(function (x) { return x.id === id; }), now = k ? pkFee(k) : 0;
+    toast('Changed to ' + pkgTypeName(to) + (now !== was ? '. Fee today is now ' + $c(now) : '') + '. Tap Print label for a label with the new dates.');
+  },
   pkMoveCancel: function () { PK.move = null; drawPkPanel(); },
   pkMoveOk: async function (el) { await run(sb.rpc('pos_update_package', { p_id: Number(el.dataset.id), p: { shelf: $('pkMoveTo').value } })); PK.move = null; toast('Moved to ' + $('pkMoveTo').value); await loadPackages(); drawPackages(); },
-  pkRet: function (el) { PK.ret = Number(el.dataset.id); PK.move = null; drawPkPanel(); if ($('pkRetWhy')) $('pkRetWhy').focus(); },
+  pkRet: function (el) { PK.ret = Number(el.dataset.id); PK.move = null; PK.retype = null; drawPkPanel(); if ($('pkRetWhy')) $('pkRetWhy').focus(); },
   pkRetCancel: function () { PK.ret = null; drawPkPanel(); },
   pkRetOk: async function (el) {
     var why = $('pkRetWhy').value.trim(); if (!why) return toast('Enter a reason', true);
