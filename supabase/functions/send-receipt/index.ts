@@ -437,6 +437,31 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     return json(200, { ok: true, sent, failed });
   }
 
+  // a copy of the signed mailbox agreement (signatures attached as inline images)
+  if (body.kind === 'mailbox_agreement') {
+    const res = await rpc('pos_mailbox_agreement_data', { p_rental: Number(body.rental_id) });
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({})) as { message?: string; code?: string };
+      const m = e.message || `database error ${res.status}`;
+      if (e.code === 'PGRST202' || /Could not find the function/i.test(m)) return json(500, { error: 'The agreements database update is missing. Run 21_counter_mailbox_agreements.sql in Supabase.' });
+      return json(400, { error: m });
+    }
+    const a = await res.json() as { box: number; terms_html: string; customer_signature: string; associate_signature: string; store_id: string; store_name: string;
+      from_email: string | null; from_name: string | null; reply_to: string | null; customer: { first_name: string | null; business_name: string | null; email: string | null } };
+    const to = String(body.to || a.customer.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(to)) return json(400, { error: 'This customer has no email on file' });
+    if (!a.from_email || !EMAIL_RE.test(a.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
+    const b64 = (u: string) => String(u || '').replace(/^data:image\/png;base64,/, '');
+    const first = (a.customer.first_name || a.customer.business_name || '').trim();
+    const terms = a.terms_html.split('{{customer_signature}}').join('cid:sig-customer').split('{{associate_signature}}').join('cid:sig-associate');
+    const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111">` +
+      `<div style="max-width:816px;margin:0 auto;padding:20px 0"><p style="margin:0 16px 16px;font-size:15px">${first ? 'Hi ' + esc(first) + ', h' : 'H'}ere is a copy of your signed Mailbox Service Agreement for box ${esc(a.box)}. Please keep it for your records.</p>${terms}</div></body></html>`;
+    const text = `${first ? 'Hi ' + first + ', h' : 'H'}ere is a copy of your signed Mailbox Service Agreement for box ${a.box}. Please keep it for your records. Open this email in a browser or email app that shows pictures to see the full agreement.`;
+    const r = await sendMail(a.from_email, a.from_name || a.store_name, to, a.reply_to, { html, text, subject: `Your mailbox agreement · Box ${a.box} · ${a.from_name || a.store_name}` },
+      [{ filename: 'customer-signature.png', content: b64(a.customer_signature), content_id: 'sig-customer' }, { filename: 'associate-signature.png', content: b64(a.associate_signature), content_id: 'sig-associate' }]);
+    return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
+  }
+
   if (body.kind === 'mailbox_notice') {
     const b = body as { rental_id?: number; notice?: string; to?: string };
     if (!b.rental_id || !b.notice) return json(400, { error: 'Missing mailbox or notice' });
