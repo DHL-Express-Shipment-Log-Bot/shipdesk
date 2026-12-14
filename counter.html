@@ -347,6 +347,9 @@ var SECTIONS = [
       { label: 'Facebook', inputs: [{ k: 'receipt_facebook', type: 'text' }] },
       { label: 'Instagram', inputs: [{ k: 'receipt_instagram', type: 'text' }] },
       { label: 'TikTok', inputs: [{ k: 'receipt_tiktok', type: 'text' }] }] },
+    { title: 'Google review', note: 'Emailed receipts show a button to leave a review, and paper receipts print a QR code for it. Leave the link empty to leave it off.', cols: ['Value'], rows: [
+      { label: 'Google review link', help: 'Your store\u2019s review link from Google (Share \u203a Get reviews), or the link that opens your reviews.', inputs: [{ k: 'receipt_review_url', type: 'text' }] },
+      { label: 'Line with it', help: 'For example Enjoyed your visit? Leave us a Google review', inputs: [{ k: 'receipt_review_text', type: 'text' }] }] },
     { title: 'Message at the bottom', note: 'Optional, on paper and email receipts and package emails. For example holiday hours or a promotion.', cols: ['Value'], rows: [
       { label: 'Message', inputs: [{ k: 'receipt_message', type: 'text' }] }] }] },
   { id: 'brand', label: 'Branding', groups: [
@@ -1759,6 +1762,11 @@ function receiptExtrasPrint() {
   if (/^https?:\/\/\S+$/i.test(perks)) {
     try { h += '<div class="c qr" style="margin-top:8px">' + qrSvg(perks, 120) + '</div>'; } catch (e) {}
     h += '<div class="c b" style="font-size:12px">' + esc(st.receipt_perks_text || 'Scan to join Perks for coupons and rewards') + '</div>';
+  }
+  var rev = String(st.receipt_review_url || '').trim();
+  if (/^https?:\/\/\S+$/i.test(rev)) {
+    try { h += '<div class="c qr" style="margin-top:8px">' + qrSvg(rev, 110) + '</div>'; } catch (e) {}
+    h += '<div class="c b" style="font-size:12px">' + esc(st.receipt_review_text || 'Enjoyed your visit? Scan to leave us a Google review') + '</div>';
   }
   var soc = [['Facebook', st.receipt_facebook], ['Instagram', st.receipt_instagram], ['TikTok', st.receipt_tiktok]].filter(function (x) { return /^https?:\/\//i.test(String(x[1] || '').trim()); })
     .map(function (x) { return { name: x[0], handle: socialHandle(x[1]) }; });
@@ -3600,7 +3608,8 @@ function drawPkPanel() {
     '<div class="kv" style="font-size:16px"><b>Owed</b><b style="color:' + (ow.total ? 'var(--y)' : 'var(--green)') + '">' + (ow.total ? $c(ow.total) : 'Nothing') + '</b></div>' +
     (!picked.length ? '<div class="sub">Check the packages they are taking.</div>'
       : '<button class="btn y" style="height:52px;font-size:16px" data-act="pkRelease">Release ' + (picked.length === 1 ? 'package' : picked.length + ' packages') + '</button>' +
-        (ow.total ? '<div class="sub">' + $c(ow.total) + ' in storage fees is paid at the Counter first.</div>' : '')) +
+        (ow.total ? '<div class="sub">' + $c(ow.total) + ' in storage fees is paid at the Counter first.</div>' : '') +
+        '<button class="btn" data-act="pkLabelPicked">Reprint package ' + (picked.length === 1 ? 'label' : 'labels (' + picked.length + ')') + '</button>') +
     (mine[0].box ? '<button class="btn" data-act="pkSlip" data-box="' + mine[0].box + '">Print mailbox slip</button>' : '') +
     (c.email ? '<button class="btn" data-act="pkNotify">Email "ready for pickup" again</button>' : '<div class="sub">No email on file, so no pickup notice was sent. Add one on the Customers tab.</div>') +
     '</section><section class="card"><h2 style="margin-bottom:4px">Authorized to pick up</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(PK.pickups, 'pkPu') + '</section>';
@@ -4020,6 +4029,7 @@ Object.assign(ACT, {
   pkSig: function (el) { return showSignature(Number(el.dataset.id)); },
   pkLabel: function (el) { return pkPrintLabels([Number(el.dataset.id)]); },
   pkSlip: function (el) { return pkPrintSlips([Number(el.dataset.box)], []); },
+  pkLabelPicked: function () { return pkPrintLabels(pkPicked(PK.sel)); },
   zbCheck: async function () { ZB.state = null; zbShowStatus(); await zbFind(true); zbShowStatus(); },
   zbTest: function () {
     var t = new Date(), iso = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
