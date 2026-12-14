@@ -1577,9 +1577,19 @@ async function completeSale() {
   renderTicket();
   if (sale.receipt === 'email' || sale.receipt === 'both') emailReceipt(res.id, sale.customer.email).catch(fail);
   if (holdOpened) PK.holds = null;
-  if (holdOpened) sb.rpc('pos_hold_info', { p_customer: holdOpened.customer_id }).then(function (r) {
+  if (holdOpened) sb.rpc('pos_hold_info', { p_customer: holdOpened.customer_id }).then(async function (r) {
     var el = $('holdDone'); if (!el || !r.data) return;
-    el.innerHTML = '<b>Package Hold ' + esc(holdNo(r.data.hold_number)) + ' set up</b><div class="sub">' + esc(sale.customer.name || '') + '’s packages are now received under ' + esc(holdNo(r.data.hold_number)) + '. The signed agreement is saved on their customer page.</div>';
+    var hn = esc(holdNo(r.data.hold_number)), head = '<b>Package Hold ' + hn + ' set up</b><div class="sub">' + esc(sale.customer.name || '') + '’s packages are now received under ' + hn + '. The signed agreement is saved on their customer page.</div>';
+    // the customer's copy of the signed agreement goes out by email right away (like the receipt)
+    var to = (sale.customer.email || '').trim();
+    if (!to) { el.innerHTML = head + '<div class="sub">No email on file, so print their copy from the customer page.</div>'; return; }
+    el.innerHTML = head + '<div class="sub">Emailing their copy of the agreement…</div>';
+    var res; try { res = await sb.functions.invoke('send-receipt', { body: { kind: 'hold_agreement', customer_id: holdOpened.customer_id, to: to } }); } catch (e) { res = { error: e }; }
+    var msg = null;
+    if (res.error) { msg = res.error.message || 'Email not sent'; try { if (res.error.context && res.error.context.json) { var j = await res.error.context.json(); if (j && j.error) msg = j.error; } } catch (x) {} }
+    else if (res.data && res.data.error) msg = res.data.error;
+    if (!$('holdDone')) return;
+    $('holdDone').innerHTML = head + (msg ? '<div class="sub" style="color:var(--pink)">Agreement not emailed: ' + esc(msg) + '. Use Email a copy on the customer page.</div>' : '<div class="sub" style="color:var(--green)">Signed agreement emailed to ' + esc((res.data && res.data.to) || to) + '.</div>');
   });
   if (paidFees && PK.afterPay) { S.releaseFromSale = { number: res.number, change: change }; setTimeout(function () { if (S.modal === null && $('modalRoot').innerHTML && PK.afterPay) ACT.goRelease(); }, 900); }
 }
