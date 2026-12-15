@@ -146,6 +146,15 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{height:36px;padding:0 13px;border-radius:18px;border:0;background:rgba(255,255,255,0.08);color:#fff;font-weight:700;font-size:13px;cursor:pointer}
 .chip.on{background:var(--y);color:var(--on-y)}
+.shtiles{display:flex;flex-direction:column;gap:8px}
+.shrow{display:flex;gap:10px;align-items:center}
+.shlbl{width:62px;flex:none;font-size:12px;font-weight:600;color:var(--mute)}
+.shchip{display:inline-flex;align-items:center;gap:8px}
+.shn{min-width:22px;height:20px;padding:0 7px;border-radius:10px;background:rgba(255,255,255,0.14);font-size:12px;display:inline-flex;align-items:center;justify-content:center}
+.chip.bin{background:rgba(45,160,140,0.22);color:#bfe6dc}
+.chip.bin .shn{background:rgba(191,230,220,0.18)}
+.chip.on .shn{background:rgba(0,0,0,0.2)}
+.chip.empty:not(.on){opacity:.5}
 .plist{display:flex;flex-direction:column}
 .prow{display:flex;align-items:center;gap:12px;padding:10px 12px;border-top:1px solid rgba(255,255,255,0.07);background:transparent;border-left:0;border-right:0;border-bottom:0;color:#fff;text-align:left;cursor:pointer;width:100%}
 .prow:hover{background:rgba(255,255,255,0.04)}
@@ -3488,15 +3497,23 @@ function drawPackages() {
   var held = pkHeld(), alert = (PK.data && PK.data.alert_days) || 30;
   var old = held.filter(function (k) { return k.fee.days >= alert; }).length;
   var people = {}; held.forEach(function (k) { people[k.customer_id] = 1; });
-  var chip = function (v, label, n) { return '<button class="chip' + (PK.shelf === v ? ' on' : '') + '" data-act="pkShelf" data-v="' + esc(v) + '">' + esc(label) + (n != null ? ' ' + n : '') + '</button>'; };
   var cnt = {}; held.forEach(function (k) { cnt[k.shelf] = (cnt[k.shelf] || 0) + 1; });
+  // shelf tiles: bins (teal) and shelves in their own labeled rows, the count in a badge, empty ones faded
+  var chip = function (v, label, n, cls) { return '<button class="chip shchip' + (cls ? ' ' + cls : '') + (PK.shelf === v ? ' on' : '') + (n === 0 ? ' empty' : '') + '" data-act="pkShelf" data-v="' + esc(v) + '"' + (n != null ? ' aria-label="' + esc(label) + ', ' + n + (n === 1 ? ' package' : ' packages') + '"' : '') + '>' + esc(label) + (n != null ? '<span class="shn">' + n + '</span>' : '') + '</button>'; };
+  var shGroups = [['Bins', /^bin\b/i, 'bin'], ['Shelves', /^shelf\b/i, ''], ['Other', null, '']].map(function (g) {
+    return { name: g[0], cls: g[2], list: pkShelves().filter(function (s) { return g[1] ? g[1].test(s.name) : !/^(bin|shelf)\b/i.test(s.name); }) };
+  });
+  var shRow = function (label, inner) { return '<div class="shrow"><span class="shlbl">' + label + '</span><div class="row" style="gap:7px;flex:1">' + inner + '</div></div>'; };
+  var shManage = canEditStore() ? '<button class="chip" data-act="pkShelves" style="background:transparent;border:1px dashed rgba(255,255,255,0.3)">Manage shelves</button>' : '';
+  var shHtml = shRow('', chip('all', 'All shelves', held.length)) + shGroups.filter(function (g) { return g.list.length; }).map(function (g, i, arr) {
+    return shRow(g.name, g.list.map(function (s) { return chip(s.name, s.name, cnt[s.name] || 0, g.cls); }).join('') + (i === arr.length - 1 ? shManage : ''));
+  }).join('') + (shGroups.every(function (g) { return !g.list.length; }) ? shRow('', shManage) : '');
   $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Packages</h1><div class="sub">' + esc(storeLabel(S.store)) + ' · ' +
     held.length + (held.length === 1 ? ' package' : ' packages') + ' on the shelf for ' + Object.keys(people).length + (Object.keys(people).length === 1 ? ' customer' : ' customers') +
     (old ? ' · <span class="low">' + old + ' held ' + alert + '+ days</span>' : '') + '</div></div>' +
     '<div style="margin-left:auto" class="row"><button class="btn' + (PK.view === 'log' ? ' y' : '') + '" data-act="pkView">' + (PK.view === 'log' ? 'Show the shelf' : 'Released and returned') + '</button>' +
     '<button class="btn y" data-act="pkReceive">+ Receive packages</button></div></div>' +
-    (PK.view === 'log' ? '' : '<div class="row" style="gap:8px">' + chip('all', 'All shelves', held.length) + pkShelves().map(function (s) { return chip(s.name, s.name, cnt[s.name] || 0); }).join('') +
-      (canEditStore() ? '<button class="chip" data-act="pkShelves" style="background:transparent;border:1px dashed rgba(255,255,255,0.3)">Manage shelves</button>' : '') + '</div>') +
+    (PK.view === 'log' ? '' : '<div class="shtiles">' + shHtml + '</div>') +
     '<div class="layout"><section class="content"><label class="fld" style="height:46px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="pkQ" type="search" aria-label="Find a package" placeholder="' + (PK.view === 'log' ? 'Search released packages by name, tracking, box or who picked up' : 'Box number, mail name or business') + '" value="' + esc(PK.view === 'log' ? PK.logQ : PK.q) + '" autocomplete="off"></label>' +
     '<div id="pkMain"></div></section><aside class="drawer dock" id="pkPanel"></aside></div>';
@@ -3507,25 +3524,12 @@ function drawPackages() {
   $('pkQ').addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' || PK.view === 'log') return;
     var g = pkGroups(); if (g.length === 1) return pkPick(g[0][0].customer_id).catch(fail);
-    if (!g.length && searchKind(PK.q).kind === 'box') { clearTimeout(drawPkMain._t); pkNoBoxPackages(searchKind(PK.q).n).catch(fail); }
   });
   if (PK.view !== 'log' && !PK.boxes) loadRecipientData().catch(function () {});
   if (PK.view === 'log') loadPkLog().catch(fail); else drawPkMain();
   drawPkPanel();
 }
 
-// a box number with nothing on the shelf
-async function pkNoBoxPackages(n) {
-  await loadRecipientData();
-  if (S.modal && S.modal.type === 'pknobox' && S.modal.n === n) return;
-  var bx = PK.boxes.find(function (x) { return x.number === n; }), exists = bx || (PK.allBoxes || []).some(function (x) { return x.number === n; });
-  S.modal = { type: 'pknobox', n: n, cid: bx ? bx.customer_id : null };
-  modal('<h2>No packages for box ' + n + '</h2>' +
-    '<div class="sub">' + (bx ? 'Nothing is on the shelf for box ' + n + ' right now.' : exists ? 'Box ' + n + ' is empty: nobody rents it right now.' : 'There is no box ' + n + ' at this store.') + '</div>' +
-    (bx ? '<div style="padding:12px;border-radius:12px;background:var(--field)"><div class="kv"><span>Box holder</span><b>' + esc(holderName(bx)) + '</b></div>' +
-      ((bx.names || []).length ? '<div class="kv"><span>Mail names</span><b>' + esc(bx.names.map(function (x) { return x.name; }).join(', ')) + '</b></div>' : '') + '</div>' : '') +
-    '<div class="row" style="gap:8px;justify-content:flex-end"><button class="btn y" data-act="pkNoBoxOk">OK</button></div>');
-}
 function drawPkMain() {
   var el = $('pkMain'); if (!el) return;
   var alert = (PK.data && PK.data.alert_days) || 30, groups = pkGroups();
@@ -3536,8 +3540,8 @@ function drawPkMain() {
     clearTimeout(drawPkMain._t);
     if (sk.kind === 'partial') { el.innerHTML = '<div class="empty">Search by box number (up to 5 digits), mail name or business.</div>'; return; }
     if (sk.kind === 'box') {
-      el.innerHTML = '<div class="empty">No packages for box ' + sk.n + '.</div>';
-      drawPkMain._t = setTimeout(function () { if (tok === drawPkMain._tok && $('pkMain') && searchKind(PK.q).n === sk.n) pkNoBoxPackages(sk.n).catch(fail); }, 900);
+      var nbx = PK.boxes && PK.boxes.find(function (x) { return x.number === sk.n; }), nany = (PK.allBoxes || []).some(function (x) { return x.number === sk.n; });
+      el.innerHTML = '<div class="empty">' + (nbx ? 'No packages for box ' + sk.n + ' (' + esc(holderName(nbx)) + ').' : PK.allBoxes && nany ? 'Box ' + sk.n + ' is empty: nobody rents it right now.' : PK.allBoxes ? 'There is no box ' + sk.n + ' at this store.' : 'No packages for box ' + sk.n + '.') + '</div>';
       return;
     }
     el.innerHTML = '<div class="empty">No package on the shelf matches “' + esc(pq) + '”. Looking up customers…</div>';
@@ -4105,7 +4109,6 @@ Object.assign(ACT, {
   rcType: function (el) { PK.recv.type = el.dataset.v; PK.recv.step = 'shelf'; drawReceive(); },
   rcShelf: function (el) { PK.recv.shelf = el.dataset.v; PK.recv.step = PK.recv.cust ? 'notes' : 'who'; drawReceive(); },
   rcKeepOff: function () { var R = PK.recv; R.keep = false; R.cust = null; R.nameId = null; R.label = null; R.q = ''; R.results = []; R.step = 'who'; drawReceive(); },
-  pkNoBoxOk: function () { closeModal(); PK.q = ''; drawPackages(); if ($('pkQ')) $('pkQ').focus(); },
   dupNext: function () { closeModal(); var R = PK.recv; if (!R) return; R.track = ''; R.step = 'track'; drawReceive(); },
   dupAgain: function () { var t = S.modal.track; closeModal(); var R = PK.recv; if (!R) return; R.againOk = t; R.track = t; R.step = 'type'; drawReceive(); },
   dupOpen: function () { var cid = S.modal.cust; closeModal(); PK.recv = null; PK.view = 'shelf'; PK.sel = cid; drawPackages(); },
