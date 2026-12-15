@@ -2263,18 +2263,30 @@ function drawMailboxes() {
     (canEditStore() ? '<button class="btn" data-act="mbAddBoxes">+ Add boxes</button>' : '') + '</div></div>' +
     '<div class="row" style="gap:8px">' + chip('all', 'All') + chip('open', 'Open', MB_STATUS.open[3]) + chip('active', 'Active', MB_STATUS.active[3]) + chip('renew', 'Renewing', MB_STATUS.renew[3]) + chip('late', 'Past due', MB_STATUS.late[3]) + (c.out ? chip('out', 'Out of service', MB_STATUS.out[3]) : '') + '</div>' +
     '<div class="layout"><section class="content"><label class="fld" style="height:46px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
-    '<input id="mbQ" type="search" aria-label="Find a mailbox" placeholder="Find a box by number, name, business or phone" value="' + esc(MB.q) + '" autocomplete="off"></label><div id="mbMain"></div></section><aside class="drawer dock" id="mbPanel"></aside></div>';
+    '<input id="mbQ" type="search" aria-label="Find a mailbox" placeholder="Box number, name, business, email or whole phone number" value="' + esc(MB.q) + '" autocomplete="off"></label><div id="mbMain"></div></section><aside class="drawer dock" id="mbPanel"></aside></div>';
   $('mbQ').addEventListener('input', function (e) { MB.q = e.target.value; drawMbMain(); });
   $('mbQ').addEventListener('keydown', function (e) { if (e.key === 'Enter') { var n = Number(e.target.value.trim()); var b = MB.boxes.find(function (x) { return x.number === n; }); if (b) selectBox(b.id).catch(fail); } });
   drawMbMain(); drawMbPanel();
+}
+function mbEmptyText() {
+  var k = searchKind(MB.q);
+  if (k.kind === 'partial') return 'Type a box number (up to 5 digits) or a whole phone number.';
+  if (k.kind === 'hold') return 'Package Hold numbers are on the Packages screen.';
+  if (k.kind === 'box') return MB.boxes.some(function (b) { return b.number === k.n; }) ? 'Box ' + k.n + ' doesn’t match the filter above.' : 'There is no box ' + k.n + ' at this store.';
+  return 'No boxes match.';
 }
 function mbVisible() {
   var q = MB.q.trim().toLowerCase(), d = q.replace(/\D/g, '');
   return MB.boxes.filter(function (b) {
     if (MB.filter !== 'all' && b.status !== MB.filter) return false;
     if (!q) return true;
-    if (String(b.number) === q || String(b.number).indexOf(q) === 0 && /^\d+$/.test(q)) return true;
-    return b.rental_id && ([holderName(b), b.business_name, b.email].some(function (x) { return (x || '').toLowerCase().indexOf(q) > -1; }) || (d.length >= 3 && (b.phone || '').replace(/\D/g, '').indexOf(d) > -1));
+    // a box number shows only that box; a whole phone number finds its holder; words search the holder, business, email and the mail names on the box
+    var k = searchKind(MB.q);
+    if (k.kind === 'box') return b.number === k.n;
+    if (k.kind === 'partial' || k.kind === 'hold') return false;
+    if (!b.rental_id) return false;
+    if (k.kind === 'phone') { var p = (b.phone || '').replace(/\D/g, ''); return p.length >= 7 && (p.slice(-k.d.length) === k.d || k.d.slice(-p.length) === p); }
+    return [holderName(b), b.business_name, b.email].concat((b.names || []).map(function (n) { return n.name; })).some(function (x) { return (x || '').toLowerCase().indexOf(q) > -1; });
   });
 }
 function drawMbMain() {
@@ -2299,7 +2311,7 @@ function drawMbMain() {
     var st = MB_STATUS[b.status];
     return '<button class="box" data-act="mbPick" data-id="' + b.id + '" style="background:' + st[1] + ';color:' + st[2] + ';border-color:' + (MB.sel === b.id ? '#fff' : st[3]) + '" aria-label="Box ' + b.number + ', ' + st[0] + (b.rental_id ? ', ' + esc(holderName(b)) : '') + '">' +
       '<b>' + b.number + '</b><small>' + esc(b.rental_id ? (b.last_name || b.business_name || b.first_name || '') : (b.status === 'out' ? 'Out' : (b.size || 'Open'))) + '</small></button>';
-  }).join('') + '</div>' : '<div class="empty">No boxes match.</div>';
+  }).join('') + '</div>' : '<div class="empty">' + esc(mbEmptyText()) + '</div>';
 }
 
 // what the next automatic run will do at this store (Settings > Mailboxes > Automatic emails)
@@ -3687,7 +3699,7 @@ function drawReceive() {
       '<div class="sub">They are added as a customer with hold agreement fees, and the fees start today.</div>' +
       '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="rcNewCancel">Back to search</button><button class="btn y" style="flex:1" data-act="rcNewOk">Use this person</button></div></div>';
   } else {
-    who = '<span class="fld"><input id="rcQ" placeholder="Name on the label, box number, phone or email" autocomplete="off" aria-label="Who is the package for" value="' + esc(R.q) + '"></span>' +
+    who = '<span class="fld"><input id="rcQ" placeholder="Box number, name on the label, or whole phone number" autocomplete="off" aria-label="Who is the package for" value="' + esc(R.q) + '"></span>' +
       '<div id="rcRes">' + rcResultsHtml() + '</div><button class="btn" style="border-style:dashed" data-act="rcNew">+ Not a customer yet: add from the label</button>';
   }
   el.innerHTML = '<section class="card edit" style="display:flex;flex-direction:column;gap:12px;border-color:var(--y)"><div class="row" style="justify-content:space-between"><h2>Receive a package</h2><button class="btn sm" data-act="rcClose">Done</button></div>' +
@@ -3748,44 +3760,65 @@ function sessionGroups() {
 function rcResultsHtml() {
   var R = PK.recv;
   var rq = (R.q || '').trim();
-  if (!rq || (rq.length < 2 && !/^\d+$/.test(rq))) return '<div class="sub" style="padding:4px 2px">Type at least 2 letters, or a box number.</div>';
-  if (!R.results.length) return '<div class="sub" style="padding:4px 2px">No customer found. Add them from the label below.</div>';
+  if (!rq || (rq.length < 2 && !/^\d+$/.test(rq))) return '<div class="sub" style="padding:4px 2px">Type a box number, a name, or a whole phone number.</div>';
+  if (!R.results.length) return '<div class="sub" style="padding:4px 2px">' + esc(R.results.note || 'No customer found. Add them from the label below.') + '</div>';
   return R.results.map(function (r, i) {
-    return '<button class="cres" data-act="rcPick" data-i="' + i + '"><span class="avatar">' + esc(initials(r)) + '</span><span style="flex:1;min-width:0"><b>' + esc(custName(r)) + '</b>' +
-      '<span class="psub" style="display:block">' + esc([r.box ? 'Box ' + r.box : '', r.phone, r.email].filter(Boolean).join(' · ') || 'No phone or email') + '</span></span>' +
+    return '<button class="cres" data-act="rcPick" data-i="' + i + '"><span class="avatar">' + esc(initials(r)) + '</span><span style="flex:1;min-width:0"><b>' + esc(r.pre_name || custName(r)) + '</b>' +
+      '<span class="psub" style="display:block">' + esc(r.pre_name ? 'Box ' + r.box + ' · mail name on ' + custName(r) + '’s box' : [r.box ? 'Box ' + r.box + (r.box && searchKind(R.q).kind === 'box' ? ' holder' : '') : '', r.phone, r.email].filter(Boolean).join(' · ') || 'No phone or email') + '</span></span>' +
       (r.pre_name ? '<span class="tag y">For ' + esc(r.pre_name) + '</span>' : r.source === 'shipdesk' ? '<span class="tag">From ShipDesk visits</span>' : r.box ? '<span class="tag y">Box ' + r.box + '</span>' : r.hold ? '<span class="tag y">Hold ' + esc(holdNo(r.hold)) + '</span>' : '<span class="tag">No box or hold</span>') + '</button>';
   }).join('');
 }
-// customers and box holders matching a name, business, phone, email or box number
-async function findRecipients(q) {
-  if (!PK.boxes) { var b = await run(sb.rpc('pos_mailbox_board', { p_store: S.store })); PK.boxes = (b.boxes || []).filter(function (x) { return x.rental_id; }); }
+// who a package is for. A box number shows only that box: its holder and each mail name on it.
+// "H101" finds a Package Hold. A whole phone number (7 or more digits) finds that customer. Words search names, businesses and emails.
+function searchKind(q) {
+  var t = String(q || '').trim(), d = t.replace(/\D/g, '');
+  if (/^(box|#)?\s*\d{1,5}$/i.test(t)) return { kind: 'box', n: Number(t.replace(/\D/g, '')) };
+  if (/^h\s*-?\s*\d{1,5}$/i.test(t)) return { kind: 'hold', n: Number(d) };
+  if (!/[a-z@]/i.test(t) && d.length >= 7) return { kind: 'phone', d: d.length > 10 ? d.slice(-10) : d };
+  if (!/[a-z@]/i.test(t) && d.length) return { kind: 'partial' };
+  return { kind: 'name', q: t.toLowerCase() };
+}
+async function loadRecipientData() {
+  if (!PK.boxes) { var b = await run(sb.rpc('pos_mailbox_board', { p_store: S.store })); PK.allBoxes = b.boxes || []; PK.boxes = PK.allBoxes.filter(function (x) { return x.rental_id; }); }
   if (!PK.holds) PK.holds = await run(sb.rpc('pos_hold_accounts', { p_store: S.store })).catch(function () { return []; }) || [];
-  var out = [], seen = {};
-  // hold number: H-101, H101, h 101 (or just the number)
-  var hq = q.trim().replace(/^h\s*-?\s*/i, '');
-  if (/^\d{1,5}$/.test(hq)) PK.holds.filter(function (x) { return String(x.hold_number) === hq; }).forEach(function (x) {
-    seen[x.customer_id] = 1; out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: null, hold: x.hold_number, names: [] });
-  });
-  var n = q.trim().replace(/^(box|#)\s*/i, '');
-  if (/^\d{1,5}$/.test(n)) PK.boxes.filter(function (x) { return String(x.number) === n; }).forEach(function (x) {
-    seen[x.customer_id] = 1; out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: x.number, names: x.names || [] });
-  });
-  var ql = q.trim().toLowerCase();
-  if (ql.length >= 2) PK.boxes.forEach(function (x) {
-    (x.names || []).filter(function (n) { return n.name.toLowerCase().indexOf(ql) > -1; }).forEach(function (n) {
-      out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: x.number, names: x.names || [], pre_name_id: n.id, pre_name: n.name });
-    });
-  });
-  if (q.trim().length >= 2) {
-    var rows = await run(sb.rpc('pos_find_customers', { p_store: S.store, p_q: q })) || [];
-    rows.forEach(function (r) {
-      if (r.source === 'customer' && seen[Number(r.id)]) return;
-      if (r.source === 'customer') seen[Number(r.id)] = 1;
-      var bx = r.source === 'customer' ? PK.boxes.find(function (x) { return x.customer_id === Number(r.id); }) : null;
-      var hd = r.source === 'customer' && !bx ? PK.holds.find(function (x) { return x.customer_id === Number(r.id); }) : null;
-      out.push(Object.assign({}, r, { id: r.source === 'customer' ? Number(r.id) : r.id, box: bx ? bx.number : null, hold: hd ? hd.hold_number : null, names: bx ? (bx.names || []) : [] }));
-    });
+}
+function boxRows(x) {
+  var base = { source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: x.number, names: x.names || [] };
+  return [base].concat((x.names || []).map(function (n) { return Object.assign({}, base, { pre_name_id: n.id, pre_name: n.name }); }));
+}
+async function findRecipients(q) {
+  await loadRecipientData();
+  var k = searchKind(q), out = [], seen = {};
+  if (k.kind === 'box') {
+    PK.boxes.filter(function (x) { return x.number === k.n; }).forEach(function (x) { out = out.concat(boxRows(x)); });
+    if (!out.length) out.note = (PK.allBoxes || []).some(function (x) { return x.number === k.n; }) ? 'Box ' + k.n + ' is empty: nobody rents it right now.' : 'There is no box ' + k.n + ' at this store.';
+    return out;
   }
+  if (k.kind === 'hold') {
+    PK.holds.filter(function (x) { return x.hold_number === k.n; }).forEach(function (x) {
+      out.push({ source: 'customer', id: x.customer_id, first_name: x.first_name, last_name: x.last_name, business_name: x.business_name, email: x.email, phone: x.phone, box: null, hold: x.hold_number, names: [] });
+    });
+    if (!out.length) out.note = 'No Package Hold ' + holdNo(k.n) + ' at this store.';
+    return out;
+  }
+  if (k.kind === 'partial') { out.note = 'Type a box number (up to 5 digits) or a whole phone number.'; return out; }
+  var rows = await run(sb.rpc('pos_find_customers', { p_store: S.store, p_q: k.kind === 'phone' ? k.d : q })) || [];
+  if (k.kind === 'phone') rows = rows.filter(function (r) { var p = String(r.phone || '').replace(/\D/g, ''); return p.length >= 7 && (p.slice(-k.d.length) === k.d || k.d.slice(-p.length) === p); });
+  else {
+    // mail names on boxes ("Carlos" on Sofia's box 5037)
+    PK.boxes.forEach(function (x) {
+      (x.names || []).filter(function (n) { return n.name.toLowerCase().indexOf(k.q) > -1; }).forEach(function (n) { out.push(Object.assign(boxRows(x)[0], { pre_name_id: n.id, pre_name: n.name })); });
+    });
+    // matched on name, business or email only: never on a few digits of a phone number
+    rows = rows.filter(function (r) { return r.source !== 'customer' || [((r.first_name || '') + ' ' + (r.last_name || '')), r.business_name, r.email].some(function (v) { return String(v || '').toLowerCase().indexOf(k.q) > -1; }); });
+    if (k.q.length < 2) return out;
+  }
+  rows.forEach(function (r) {
+    if (r.source === 'customer') { if (seen[Number(r.id)]) return; seen[Number(r.id)] = 1; }
+    var bx = r.source === 'customer' ? PK.boxes.find(function (x) { return x.customer_id === Number(r.id); }) : null;
+    var hd = r.source === 'customer' && !bx ? PK.holds.find(function (x) { return x.customer_id === Number(r.id); }) : null;
+    out.push(Object.assign({}, r, { id: r.source === 'customer' ? Number(r.id) : r.id, box: bx ? bx.number : null, hold: hd ? hd.hold_number : null, names: bx ? (bx.names || []) : [] }));
+  });
   // box holders and hold accounts first (stable), so the right one of two same-name customers is easy to pick
   return out.map(function (r, i) { return [r, i]; }).sort(function (a, b) { return ((b[0].box || b[0].hold) ? 1 : 0) - ((a[0].box || a[0].hold) ? 1 : 0) || a[1] - b[1]; }).map(function (x) { return x[0]; });
 }
