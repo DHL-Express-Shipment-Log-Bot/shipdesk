@@ -3553,8 +3553,10 @@ async function printToZebra(draws, html, what) {
 function pkSlipAuto() { try { return localStorage.getItem('counter_pk_slip') !== '0'; } catch (e) { return true; } }
 function pkArrived(k) { try { return new Date(k.received_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return fmtD(k.received_on); } }
 // cards for one box: rows split so each card fits (7 or so per card)
+// after Finish (newIds given) a slip lists only the packages just scanned in; a reprint lists everything waiting
 function pkSlipCards(box, newIds) {
-  var list = pkHeld().filter(function (k) { return k.box === box; }).sort(function (a, b) { return String(a.received_at).localeCompare(String(b.received_at)); });
+  var only = newIds && newIds.length;
+  var list = pkHeld().filter(function (k) { return k.box === box && (!only || newIds.indexOf(k.id) > -1); }).sort(function (a, b) { return String(a.received_at).localeCompare(String(b.received_at)); });
   if (!list.length) return [];
   var holder = pkCust(list[0]), cards = [[]], room = 676, used = 0;
   list.forEach(function (k) { var h = k.for_name ? 118 : 88; if (used + h > room && cards[cards.length - 1].length) { cards.push([]); used = 0; } cards[cards.length - 1].push(k); used += h; });
@@ -3610,7 +3612,7 @@ function pkSlipHtml(C) {
     '<div style="margin-top:8px;font-weight:700">Bring this notice and a photo ID to the counter</div></div>';
 }
 async function pkPrintSlips(boxes, newIds) {
-  var cards = []; boxes.forEach(function (b) { cards = cards.concat(pkSlipCards(b, newIds)); });
+  var cards = []; boxes.slice().sort(function (a, b) { return Number(a) - Number(b); }).forEach(function (b) { cards = cards.concat(pkSlipCards(b, newIds)); });
   if (!cards.length) return;
   return printToZebra(cards.map(function (C) { return function () { return pkSlipCanvas(C); }; }), function () { return cards.map(pkSlipHtml).join(''); }, cards.length === 1 ? 'Mailbox slip' : cards.length + ' mailbox slips');
 }
