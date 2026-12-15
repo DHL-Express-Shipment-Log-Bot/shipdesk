@@ -4066,6 +4066,12 @@ async function sendPackageNotice(ids, to, again) {
   return r.data && r.data.error ? { ok: false, error: r.data.error } : { ok: true, to: r.data && r.data.to, skipped: !!(r.data && r.data.skipped) };
 }
 async function rcFinish() {
+  // packages picked up, returned or deleted since they were scanned in come off the batch first
+  await loadPackages();
+  var onShelf = {}; pkHeld().forEach(function (k) { onShelf[k.id] = true; });
+  var gone = PK.session.filter(function (k) { return !onShelf[k.id]; }).length;
+  PK.session = PK.session.filter(function (k) { return onShelf[k.id]; });
+  var goneNote = gone ? ' · ' + (gone === 1 ? '1 package already picked up was left out' : gone + ' packages already picked up were left out') : '';
   var groups = sessionGroups(), errs = [], sentN = 0;
   PK.notice = PK.notice || {};
   for (var i = 0; i < groups.length; i++) {
@@ -4085,7 +4091,7 @@ async function rcFinish() {
     if (boxes.length) await pkPrintSlips(boxes, ids).catch(fail);
   }
   if (errs.length) { PK.notice._errors = errs.join(' · '); drawReceive(); return toast('Some pickup emails were not sent. Fix the problem and tap Finish again: only those are sent.', true); }
-  toast(sentN ? 'Pickup email sent to ' + sentN + (sentN === 1 ? ' customer' : ' customers') : 'Packages saved');
+  toast((sentN ? 'Pickup email sent to ' + sentN + (sentN === 1 ? ' customer' : ' customers') : 'Packages saved') + goneNote);
   PK.session = []; PK.notice = null; PK.recv = null; PK.slipsDone = false; PK.emailed = {};
   await loadPackages(); drawPackages();
 }
