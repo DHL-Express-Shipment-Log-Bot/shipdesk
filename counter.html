@@ -490,6 +490,13 @@ async function afterLogin() {
   S.stores = S.stores.filter(function (x) { return S.myStores.indexOf(x.id) > -1 || x.id === S.profile.store_id; })
     .sort(function (a, b) { var na = /^store\d+$/i.test(a.id), nb = /^store\d+$/i.test(b.id); return na !== nb ? (na ? -1 : 1) : a.id.localeCompare(b.id); });
   var saved = null; try { saved = localStorage.getItem('counter_store'); } catch (e) {}
+  // opened from ShipDesk with a store or a screen in mind (counter.html?store=store003&tab=reports)
+  try { var qs = new URLSearchParams(location.search), qStore = qs.get('store'), qTab = qs.get('tab');
+    if (!qs.get('square') && (qStore || qTab)) {
+      if (qStore && S.myStores.indexOf(qStore) > -1) { saved = qStore; localStorage.setItem('counter_store', qStore); }
+      if (qTab) localStorage.setItem('counter_tab', qTab);
+      history.replaceState(null, '', location.pathname);
+    } } catch (e) {}
   var back = null; try { var qp = new URLSearchParams(location.search); if (qp.get('square')) { back = { square: qp.get('square'), store: qp.get('store'), msg: qp.get('msg') }; history.replaceState(null, '', location.pathname); } } catch (e) {}
   if (back && back.store && S.myStores.indexOf(back.store) > -1) { saved = back.store; try { localStorage.setItem('counter_store', saved); } catch (e) {} }
   S.store = S.myStores.indexOf(saved) > -1 ? saved : (S.myStores.indexOf(S.profile.store_id) > -1 ? S.profile.store_id : (S.stores[0] && S.stores[0].id));
@@ -563,7 +570,7 @@ function renderShell() {
     '<button data-act="tab" data-tab="products" class="' + (S.tab === 'products' ? 'on' : '') + '">Products</button>' +
     (isAdmin() ? '<button data-act="tab" data-tab="reports" class="' + (S.tab === 'reports' ? 'on' : '') + '">Reports</button>' : '') +
     (isAdmin() ? '<button data-act="tab" data-tab="settings" class="' + (S.tab === 'settings' ? 'on' : '') + '">Settings</button>' : '') +
-    '</nav><div class="hright">' + storeCtl + '<span>' + esc(name) + ' · ' + esc(role()) + '</span><button class="btn sm" data-act="signout">Sign out</button></div></header>' +
+    '</nav><div class="hright"><a class="btn sm appswitch" href="./" target="shipdesk" title="Open ShipDesk (opens in its own tab, you stay signed in)">ShipDesk ↗</a>' + storeCtl + '<span>' + esc(name) + ' · ' + esc(role()) + '</span><button class="btn sm" data-act="signout">Sign out</button></div></header>' +
     '<main id="view"></main>';
   if ($('storeSel')) $('storeSel').addEventListener('change', async function (e) {
     if (T.lines.length) { toast('Finish, hold or cancel the current ticket before switching stores', true); e.target.value = S.store; return; }
