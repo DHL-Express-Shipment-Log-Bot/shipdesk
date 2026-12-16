@@ -49,7 +49,8 @@ h2{margin:0;font-size:16px}
 .ccrow .fld{padding:0 6px;min-width:0}
 .ccrow input{text-align:center;width:100%;min-width:0}
 .ccrow b{text-align:right;font-size:12px;white-space:nowrap}
-.tzbar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;background:rgba(255,204,0,0.14);border:1px solid var(--y);font-size:13px}
+.tzline{font-size:12px;color:var(--mute);min-height:0}
+.tzdot.ok{background:var(--green);animation:none}
 .tzdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--y);margin-right:8px;animation:tzp 1s infinite alternate}
 @keyframes tzp{from{opacity:1}to{opacity:.3}}
 .btn.appswitch{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:44px;padding:0 16px;font-size:14px;background:#ffca05;color:#1a1a1a;border-color:#ffca05;text-decoration:none}
@@ -3211,7 +3212,7 @@ async function agreementModal(src) {
     '<label class="lb"><span>Keys issued</span><span class="fld"><input id="agKeys" type="number" min="1" value="' + A.keys + '"></span></label></div>' +
     (P.ra ? '<label class="row" style="gap:10px;cursor:pointer;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="agRa"' + (A.ra ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Registered Agent add-on</span></label>' : '') +
     '<label class="row" style="gap:10px;cursor:pointer;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="agAuto"' + (A.auto ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span style="flex:1;min-width:0"><b>Card saved for auto-renewal</b> (required: no auto-renewal, no box)</span></label>' +
-    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Customer signature</span><div class="agpad"><canvas id="agSigC" aria-label="Customer signature pad"></canvas></div><div class="row" style="gap:6px">' + tzBtn('agSigC', 'ag') + '<button class="btn sm" data-act="agClear" data-k="sigC">Clear</button></div></div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Customer signature</span><div class="agpad"><canvas id="agSigC" aria-label="Customer signature pad"></canvas></div>' + tzLine('agSigC') + '<button class="btn sm" style="align-self:flex-start" data-act="agClear" data-k="sigC">Clear</button></div>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Associate signature · ' + esc(me) + '</span><div class="agpad"><canvas id="agSigA" aria-label="Associate signature pad"></canvas></div><button class="btn sm" style="align-self:flex-start" data-act="agClear" data-k="sigA">Clear</button></div>' +
     '<div class="sub" id="agNeed"></div>' +
     '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="agCancel">' + (src.mode === 'open' ? 'Back' : 'Cancel') + '</button>' +
@@ -3219,7 +3220,7 @@ async function agreementModal(src) {
     '<button class="btn y" style="flex:2" data-act="agDone">' + (src.mode === 'open' ? 'Done — add to ticket' : 'Save agreement') + '</button></div>' +
     '</div><div class="agrprev" id="agPrev"></div></div>', 'wide');
   ['agIdType', 'agIdExp', 'agAddr', 'agKeys', 'agRa', 'agAuto'].forEach(function (id) { var el = $(id); if (el) { el.addEventListener('input', agRead); el.addEventListener('change', agRead); } });
-  agPad('agSigC', 'sigC'); agPad('agSigA', 'sigA');
+  agPad('agSigC', 'sigC'); agPad('agSigA', 'sigA'); tzAuto('agSigC', 'ag');
   agRender();
 }
 function agRead() {
@@ -3263,7 +3264,7 @@ Object.assign(ACT, {
     if (!planCalc(M.level, M.term, M.names, M.biz, true).ok) return;
     await agreementModal({ mode: 'open', M: M });
   },
-  agClear: function (el) { var A = S.modal, k = el.dataset.k, cv = $(k === 'sigC' ? 'agSigC' : 'agSigA'); if (cv && cv._clear) cv._clear(); A[k] = null; agRender(); },
+  agClear: function (el) { var A = S.modal, k = el.dataset.k, cv = $(k === 'sigC' ? 'agSigC' : 'agSigA'); if (cv && cv._clear) cv._clear(); A[k] = null; if (k === 'sigC') tzClearPad('agSigC'); agRender(); },
   agCancel: function () {
     var A = S.modal; if (!A || A.type !== 'agr') return;
     if (A.src.mode === 'open') { A.src.M.agrForm = agForm(A); S.modal = A.src.M; planModal(A.src.M.mode); } else closeModal();
@@ -3386,7 +3387,7 @@ async function holdAgreementModal(src) {
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Preferred notification</span><div class="row" style="gap:16px">' +
     [['call', 'Phone call'], ['text', 'Text message'], ['email', 'Email']].map(function (o) { return '<label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" data-hanote="' + o[0] + '"' + (A.notify.indexOf(o[0]) > -1 ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>' + o[1] + '</span></label>'; }).join('') +
     '</div><span class="sub" style="font-weight:400">ShipDesk emails automatically. Calls and texts are made by staff.</span></div>' +
-    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Customer signature</span><div class="agpad"><canvas id="haSigC" aria-label="Customer signature pad"></canvas></div><div class="row" style="gap:6px">' + tzBtn('haSigC', 'ha') + '<button class="btn sm" data-act="haClear" data-k="sigC">Clear</button></div></div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Customer signature</span><div class="agpad"><canvas id="haSigC" aria-label="Customer signature pad"></canvas></div>' + tzLine('haSigC') + '<button class="btn sm" style="align-self:flex-start" data-act="haClear" data-k="sigC">Clear</button></div>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Company representative · ' + esc(me) + '</span><div class="agpad"><canvas id="haSigA" aria-label="Associate signature pad"></canvas></div><button class="btn sm" style="align-self:flex-start" data-act="haClear" data-k="sigA">Clear</button></div>' +
     '<div class="sub" id="haNeed"></div>' +
     '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn" style="flex:1" data-act="haPrint">Print agreement</button>' +
@@ -3394,7 +3395,7 @@ async function holdAgreementModal(src) {
     '</div><div class="agrprev" id="haPrev"></div></div>', 'wide');
   document.querySelectorAll('[data-hapu]').forEach(function (el) { el.addEventListener('input', function () { A.pickups[Number(el.dataset.hapu)][el.dataset.k] = el.value; haRender(); }); });
   document.querySelectorAll('[data-hanote]').forEach(function (el) { el.addEventListener('change', function () { A.notify = [].slice.call(document.querySelectorAll('[data-hanote]')).filter(function (x) { return x.checked; }).map(function (x) { return x.dataset.hanote; }); haRender(); }); });
-  haPad('haSigC', 'sigC'); haPad('haSigA', 'sigA');
+  haPad('haSigC', 'sigC'); haPad('haSigA', 'sigA'); tzAuto('haSigC', 'ha');
   haRender();
 }
 function haForm(A) { return { pickups: A.pickups.filter(function (p) { return p.name.trim(); }).map(function (p) { return { name: p.name.trim(), phone: p.phone.trim() }; }), notify: A.notify.slice(), sigC: A.sigC, sigA: A.sigA, agent: A.me, date: A.d.today, holdNo: holdNo(A.d.info.hold_number) }; }
@@ -3447,7 +3448,7 @@ async function holdCard(cid) {
 Object.assign(ACT, {
   holdSetup: function () { if (!CUS.sel) return; return holdAgreementModal({ mode: 'open', cid: CUS.sel.id }); },
   holdSign: function () { if (!CUS.sel) return; return holdAgreementModal({ mode: 'later', cid: CUS.sel.id }); },
-  haClear: function (el) { var A = S.modal, k = el.dataset.k, cv = $(k === 'sigC' ? 'haSigC' : 'haSigA'); if (cv && cv._clear) cv._clear(); A[k] = null; haRender(); },
+  haClear: function (el) { var A = S.modal, k = el.dataset.k, cv = $(k === 'sigC' ? 'haSigC' : 'haSigA'); if (cv && cv._clear) cv._clear(); A[k] = null; if (k === 'sigC') tzClearPad('haSigC'); haRender(); },
   haPrint: function () { var A = S.modal; if (!A || haMissing(A).length) return; agPrintHtml(holdAgreementHtml(A.d, haForm(A))); },
   haDone: async function () {
     var A = S.modal; if (!A || A.type !== 'hagr' || haMissing(A).length) return;
@@ -4400,11 +4401,11 @@ function releaseModal(waive) {
     '<label class="lb"><span>Staff notes (who picked up, anything else)</span><span class="fld"><input id="rlNotes" placeholder="For example: husband, showed driver license" value="' + esc(M.notes) + '"></span></label>' +
     '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Signature</span><div style="position:relative;border-radius:12px;background:#fff;overflow:hidden;touch-action:none">' +
     '<canvas id="sigPad" style="display:block;width:100%;height:160px;cursor:crosshair"></canvas><span id="sigHint" style="position:absolute;left:14px;bottom:10px;color:#999;font-size:13px;pointer-events:none">Customer signs here</span></div>' +
-    '<div class="row" style="gap:6px">' + tzBtn('sigPad', 'rl') + '<button class="btn sm" data-act="sigClear">Clear signature</button></div></div>' +
+    tzLine('sigPad') + '<button class="btn sm" style="align-self:flex-start" data-act="sigClear">Clear signature</button></div>' +
     '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="rlOk">Release ' + (ow.chosen.length === 1 ? 'package' : ow.chosen.length + ' packages') + '</button></div>');
   if (M.who === 'add' && $('rlNewName')) $('rlNewName').focus();
   $('rlWho').addEventListener('change', function (e) { rlRead(); M.who = e.target.value; releaseModal(); });
-  sigPad(M);
+  sigPad(M); tzAuto('sigPad', 'rl');
 }
 function rlRead() {
   var M = S.modal; if (!M || M.type !== 'release') return;
@@ -4422,92 +4423,90 @@ function rlRead() {
 var TZ = { base: 'https://tablet.sigwebtablet.com:47290/SigWeb/', state: 'unknown', active: null };
 function tzGet(p, blob) { if (!window.fetch) return Promise.reject(new Error('no fetch')); return fetch(TZ.base + p + '?noCache=' + Date.now() + Math.random().toString(36).slice(2), { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('SigWeb ' + r.status); return blob ? r.blob() : r.text(); }); }
 function tzSet(p) { if (!window.fetch) return Promise.reject(new Error('no fetch')); return fetch(TZ.base + p, { method: 'POST', cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('SigWeb ' + r.status); return r.text(); }); }
-// is SigWeb installed and answering? (checked once, again after a failure)
+// is SigWeb installed and answering? (checked when a signature box opens)
 function tzCheck() {
   if (TZ.checking) return TZ.checking;
   TZ.checking = Promise.race([tzGet('TabletState'), new Promise(function (ok, no) { setTimeout(function () { no(new Error('timeout')); }, 2500); })])
     .then(function () { TZ.state = 'ready'; }, function () { TZ.state = 'missing'; })
-    .then(function () { TZ.checking = null; document.querySelectorAll('[data-act=tzSign]').forEach(function (b) { b.title = TZ.state === 'ready' ? 'Customer signs on the Topaz pad' : 'Topaz SigWeb is not answering on this computer'; }); });
+    .then(function () { TZ.checking = null; });
   return TZ.checking;
 }
-function tzBtn(canvasId, kind) {
-  if (TZ.state === 'unknown') setTimeout(tzCheck, 0);
-  return '<button class="btn sm y" data-act="tzSign" data-cv="' + canvasId + '" data-k="' + kind + '">Sign on pad</button>';
+// the pad turns on by itself when a customer signature box opens: the customer just signs. The ink shows live,
+// and a moment after they lift the pen the pad's signature is saved like an on-screen one (signing again replaces it).
+function tzLine(canvasId) {
+  return '<div class="tzline" data-tzfor="' + canvasId + '">' + (TZ.state === 'ready' ? '<span class="tzdot"></span>Topaz pad on: the customer signs on the pad' : '') + '</div>';
+}
+function tzStatus(canvasId, html) { document.querySelectorAll('[data-tzfor="' + canvasId + '"]').forEach(function (el) { el.innerHTML = html; }); }
+function tzAuto(canvasId, kind) {
+  if (TZ.active && TZ.active.id === canvasId) { tzStatus(canvasId, '<span class="tzdot"></span>Topaz pad on: the customer signs on the pad'); return; }
+  tzCheck().then(function () {
+    if (TZ.state !== 'ready' || !$(canvasId) || !S.modal) return;
+    return tzStart(canvasId, kind);
+  }).catch(function () {});
 }
 function tzBlobImg(b) { return new Promise(function (ok, no) { var u = URL.createObjectURL(b), im = new Image(); im.onload = function () { ok(im); setTimeout(function () { URL.revokeObjectURL(u); }, 1000); }; im.onerror = no; im.src = u; }); }
 async function tzStart(canvasId, kind) {
   if (TZ.active) await tzStop(false);
-  await tzCheck();
-  if (TZ.state !== 'ready') return tzHelp();
   var cv = $(canvasId); if (!cv) return;
-  var w = cv.clientWidth || 420, h = cv.clientHeight || 140, ratio = window.devicePixelRatio || 1, ctx = cv.getContext('2d');
+  var w = cv.clientWidth || 420, h = cv.clientHeight || 140;
   try {
     await tzSet('TabletState/0'); await tzGet('ClearSignature');
     await tzSet('DisplayXSize/' + Math.round(w)); await tzSet('DisplayYSize/' + Math.round(h)); await tzSet('JustifyMode/0');
     await tzSet('TabletState/1');
-  } catch (e) { TZ.state = 'missing'; return tzHelp(); }
-  var A = TZ.active = { cv: cv, id: canvasId, kind: kind, last: '0', busy: false, w: w, h: h };
-  // live ink: redraw when the number of pen points changes
+  } catch (e) { TZ.state = 'unknown'; tzStatus(canvasId, ''); return; }
+  var A = TZ.active = { cv: cv, id: canvasId, kind: kind, last: '0', saved: 0, changed: 0, busy: false, w: w, h: h };
+  tzStatus(canvasId, '<span class="tzdot"></span>Topaz pad on: the customer signs on the pad');
   A.timer = setInterval(function () {
     if (A.busy || TZ.active !== A) return;
-    if (!A.cv.isConnected) { var nc = $(A.id); if (!nc) return tzStop(false); A.cv = nc; ctx = nc.getContext('2d'); tzBar(); }
+    if (!A.cv.isConnected) { var nc = $(A.id); if (!nc) return tzStop(false); A.cv = nc; A.last = ''; tzStatus(A.id, '<span class="tzdot"></span>Topaz pad on: the customer signs on the pad'); }
     A.busy = true;
     tzGet('TotalPoints').then(function (n) {
-      if (n === A.last) return;
-      A.last = n;
-      return tzGet('SigImage/0', true).then(tzBlobImg).then(function (im) {
-        if (TZ.active !== A) return;
-        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.restore();
-        ctx.drawImage(im, 0, 0, w, h);
-        var hint = $('sigHint'); if (kind === 'rl' && hint && Number(n) > 0) hint.style.display = 'none';
-      });
+      var pts = Number(n) || 0;
+      if (n !== A.last) {
+        A.last = n; A.changed = Date.now();
+        if (!pts) return;
+        return tzGet('SigImage/0', true).then(tzBlobImg).then(function (im) {
+          if (TZ.active !== A) return;
+          var ctx = A.cv.getContext('2d');
+          ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, A.cv.width, A.cv.height); ctx.restore();
+          ctx.drawImage(im, 0, 0, A.w, A.h);
+          var hint = $('sigHint'); if (A.kind === 'rl' && hint) hint.style.display = 'none';
+        });
+      }
+      // pen lifted for a moment: save what's signed
+      if (pts && pts !== A.saved && Date.now() - A.changed > 900) { A.saved = pts; return tzCapture(A); }
     }).catch(function () {}).then(function () { A.busy = false; });
   }, 150);
-  tzBar();
 }
-// the pad's finished signature, sized to the box, back into the same place the on-screen pad saves it
-async function tzDone() {
-  var A = TZ.active; if (!A) return;
-  var n = 0; try { n = Number(await tzGet('TotalPoints')) || 0; } catch (e) {}
-  if (!n) return toast('Nothing signed on the pad yet', true);
-  var ratio = window.devicePixelRatio || 1, ctx = A.cv.getContext('2d'), im;
+// the pad's signature, sized to the box, saved where the on-screen pad saves it
+async function tzCapture(A) {
+  var ratio = window.devicePixelRatio || 1, im;
   try {
     await tzSet('ImageXSize/' + Math.round(A.w * ratio)); await tzSet('ImageYSize/' + Math.round(A.h * ratio)); await tzSet('ImagePenWidth/' + Math.max(2, Math.round(3 * ratio))); await tzSet('JustifyMode/5');
     im = await tzBlobImg(await tzGet('SigImage/1', true));
-  } catch (e) { return toast('Couldn’t read the signature from the pad. Try again, or sign on the screen.', true); }
+  } catch (e) { A.saved = 0; return; }
+  if (TZ.active !== A) return;
+  var ctx = A.cv.getContext('2d');
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, A.cv.width, A.cv.height); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, A.cv.width, A.cv.height); ctx.drawImage(im, 0, 0, A.cv.width, A.cv.height); ctx.restore();
   var data = ''; try { data = A.cv.toDataURL('image/png'); } catch (e) {}
-  await tzStop(true);
   var M = S.modal; if (!M || !data) return;
   if (A.kind === 'ag' && M.type === 'agr') { M.sigC = data; agRender(); }
   else if (A.kind === 'ha' && M.type === 'hagr') { M.sigC = data; haRender(); }
   else if (A.kind === 'rl') { M.sig = data; M.ink = true; var h = $('sigHint'); if (h) h.style.display = 'none'; }
-  toast('Signature saved from the pad');
+  tzStatus(A.id, '<span class="tzdot ok"></span>Signed on the Topaz pad · to sign again, tap Clear');
+}
+// Clear on a customer signature also clears the pad
+function tzClearPad(canvasId) {
+  var A = TZ.active; if (!A || A.id !== canvasId) return;
+  A.last = '0'; A.saved = 0; A.changed = 0;
+  tzGet('ClearSignature').catch(function () {});
+  tzStatus(canvasId, '<span class="tzdot"></span>Topaz pad on: the customer signs on the pad');
 }
 async function tzStop(keep) {
   var A = TZ.active; TZ.active = null;
-  if (A) { clearInterval(A.timer); if (!keep) { var c = A.cv.getContext('2d'); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, A.cv.width, A.cv.height); c.restore(); } }
+  if (A) clearInterval(A.timer);
   try { await tzSet('TabletState/0'); } catch (e) {}
-  tzBar();
 }
-// the bar shown while the customer signs: Done / Clear / Cancel
-function tzBar() {
-  var old = $('tzBar'); if (old) old.remove();
-  var A = TZ.active; if (!A || !A.cv.isConnected) return;
-  var bar = document.createElement('div'); bar.id = 'tzBar'; bar.className = 'tzbar';
-  bar.innerHTML = '<span><span class="tzdot"></span>Customer is signing on the Topaz pad…</span><span class="row" style="gap:6px"><button class="btn sm" data-act="tzClear">Clear</button><button class="btn sm" data-act="tzCancel">Cancel</button><button class="btn sm y" data-act="tzDone">Done</button></span>';
-  A.cv.parentNode.insertAdjacentElement('afterend', bar);
-}
-function tzHelp() {
-  toast('The Topaz pad isn’t answering. Install Topaz SigWeb on this computer (topazsystems.com/sigweb.html), plug the pad in, and allow this site to use it. You can sign on the screen meanwhile.', true);
-  TZ.state = 'unknown';
-}
-Object.assign(ACT, {
-  tzSign: function (el) { return tzStart(el.dataset.cv, el.dataset.k); },
-  tzDone: function () { return tzDone(); },
-  tzCancel: function () { return tzStop(false); },
-  tzClear: function () { var A = TZ.active; if (!A) return; A.last = '0'; return tzGet('ClearSignature').then(function () { var c = A.cv.getContext('2d'); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, A.cv.width, A.cv.height); c.restore(); }).catch(function () {}); }
-});
 function sigPad(M) {
   var cv = $('sigPad'); if (!cv) return;
   var ctx = cv.getContext && cv.getContext('2d'); if (!ctx) return;
@@ -4693,7 +4692,7 @@ Object.assign(ACT, {
     var wait = function (n) { if (PK.data && $('pkPanel')) { pkPick(a.cust).then(function () { S.modal = null; releaseModal(false); }).catch(fail); } else if (n < 40) setTimeout(function () { wait(n + 1); }, 150); };
     wait(0);
   },
-  sigClear: function () { var M = S.modal; M.ink = false; M.sig = null; releaseModal(); },
+  sigClear: function () { var M = S.modal; M.ink = false; M.sig = null; tzClearPad('sigPad'); releaseModal(); },
   rlOk: releaseOk,
   pkSig: function (el) { return showSignature(Number(el.dataset.id)); },
   pkLabel: function (el) { return pkPrintLabels([Number(el.dataset.id)]); },
