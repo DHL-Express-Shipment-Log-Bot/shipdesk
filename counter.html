@@ -277,6 +277,28 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 // ---------------------------------------------------------------------------
 var SUPABASE_URL = 'https://wbyjhjnhlcauwaxsufil.supabase.co';
 var SUPABASE_KEY = 'sb_publishable_zhHZxQxeEhJzLW_2QpDUxQ_QUHy5Lct';
+try { window.name = 'shipdesk-pos'; } catch (e) {}
+// ShipDesk asks the open Counter to show a store's screen (Goals → Counter sales); never while a ticket is in progress
+window.addEventListener('message', function (e) {
+  if (e.origin !== location.origin || !e.data || e.data.type !== 'shipdesk-open' || !S.profile) return;
+  if (T.lines.length) return toast('Finish, hold or cancel the current ticket to see ' + storeName(e.data.store) + '’s sales', true);
+  var go = function () { if (e.data.tab && (e.data.tab !== 'reports' || isAdmin())) ACT.tab({ dataset: { tab: e.data.tab } }); };
+  var sel = $('storeSel');
+  if (e.data.store && e.data.store !== S.store && sel && S.myStores.indexOf(e.data.store) > -1) {
+    sel.value = e.data.store; sel.dispatchEvent(new Event('change', { bubbles: true }));
+    var tries = 0, wait = setInterval(function () { if (S.store === e.data.store || ++tries > 50) { clearInterval(wait); if (S.store === e.data.store) go(); } }, 100);
+  } else go();
+});
+// switching between ShipDesk and the Counter: bring the other one forward if it's open, open it once if not
+function openOtherApp(url, name) {
+  try { if (window.opener && !window.opener.closed && window.opener.name === name) { window.opener.focus(); return false; } } catch (e) {}
+  var w = null;
+  try { w = window.open('', name); } catch (e) {}
+  if (!w) { location.href = url; return false; }
+  try { if (!w.location.href || w.location.href === 'about:blank') w.location.href = url; } catch (e) { w.location.href = url; }
+  try { w.focus(); } catch (e) {}
+  return false;
+}
 var sb = window.__COUNTER_SB__ || supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 var PER_PAGE = 25;
 var MAX_BUTTONS = 12;
@@ -570,7 +592,7 @@ function renderShell() {
     '<button data-act="tab" data-tab="products" class="' + (S.tab === 'products' ? 'on' : '') + '">Products</button>' +
     (isAdmin() ? '<button data-act="tab" data-tab="reports" class="' + (S.tab === 'reports' ? 'on' : '') + '">Reports</button>' : '') +
     (isAdmin() ? '<button data-act="tab" data-tab="settings" class="' + (S.tab === 'settings' ? 'on' : '') + '">Settings</button>' : '') +
-    '</nav><div class="hright"><a class="btn sm appswitch" href="./" target="shipdesk" title="Open ShipDesk (opens in its own tab, you stay signed in)">ShipDesk ↗</a>' + storeCtl + '<span>' + esc(name) + ' · ' + esc(role()) + '</span><button class="btn sm" data-act="signout">Sign out</button></div></header>' +
+    '</nav><div class="hright"><a class="btn sm appswitch" href="./" target="shipdesk" onclick="return openOtherApp(\'./\', \'shipdesk\')" title="Open ShipDesk (opens in its own tab, you stay signed in)">ShipDesk ↗</a>' + storeCtl + '<span>' + esc(name) + ' · ' + esc(role()) + '</span><button class="btn sm" data-act="signout">Sign out</button></div></header>' +
     '<main id="view"></main>';
   if ($('storeSel')) $('storeSel').addEventListener('change', async function (e) {
     if (T.lines.length) { toast('Finish, hold or cancel the current ticket before switching stores', true); e.target.value = S.store; return; }
