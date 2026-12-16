@@ -1932,9 +1932,11 @@ async function recallModal() {
   var rows = await run(sb.from('pos_held_tickets').select('*').eq('store_id', S.store).order('created_at', { ascending: false }));
   CTR.held = rows.length;
   S.modal = { type: 'recall', rows: rows };
-  modal('<h2>Held tickets</h2>' + (rows.length ? rows.map(function (r) {
+  modal('<h2>Held tickets</h2>' + (rows.length ? '<div class="sub">Tap a ticket to bring it back to the Counter.</div>' : '') + (rows.length ? rows.map(function (r) {
     var n = (r.data.lines || []).length;
-    return '<button class="prow" data-act="recallOne" data-id="' + r.id + '"><span class="nm"><b>' + esc(r.label) + '</b><span class="psub" style="display:block">' + n + (n === 1 ? ' item' : ' items') + ' · ' + esc(new Date(r.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' · ' + esc(r.created_by_name || '') + '</span></span></button>';
+    return '<button class="prow" data-act="recallOne" data-id="' + r.id + '"><span class="nm"><b>' + esc(r.label) + '</b><span class="psub" style="display:block">' + n + (n === 1 ? ' item' : ' items') + ' · ' + esc(new Date(r.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' · ' + esc(r.created_by_name || '') + '</span>' +
+      '<span class="psub" style="display:block">' + esc((r.data.lines || []).slice(0, 3).map(function (l) { return (Math.abs(l.qty) > 1 ? Math.abs(l.qty) + ' × ' : '') + l.description + ' ' + $c(Math.abs(l.qty) * l.price); }).join(' · ') + ((r.data.lines || []).length > 3 ? ' …' : '')) + '</span></span>' +
+      '<span class="btn sm y" style="flex:none;pointer-events:none">Bring back</span></button>';
   }).join('') : '<div class="sub">No held tickets.</div>') + '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Close</button></div>');
 }
 // bring a held ticket back: put it on the screen first, and only then take it off the held list
