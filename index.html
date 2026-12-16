@@ -399,7 +399,7 @@ tr:hover td { background: #fafaf8; }
     <span id="tasks-badge"    style="display:none;position:absolute;top:-6px;right:-6px;background:#fff;color:#d71736;font-size:10px;font-weight:800;border-radius:999px;min-width:17px;height:17px;line-height:17px;text-align:center;padding:0 4px;box-sizing:border-box;box-shadow:0 0 0 2px #f5c518;"></span>
   </nav>
   <div style="display:flex;align-items:center;gap:8px;margin-left:12px;">
-    <a id="pos-switch" href="counter.html" target="shipdesk-pos" title="Open ShipDesk Counter (opens in its own tab, you stay signed in)"
+    <a id="pos-switch" href="counter.html" target="shipdesk-pos" onclick="return openOtherApp('counter.html', 'shipdesk-pos')" title="Open ShipDesk Counter (opens in its own tab, you stay signed in)"
      style="display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:8px;background:#1a1a1a;color:#ffca05;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap;flex:none;">
     <i class="ti ti-cash-register"></i> Counter ↗</a>
     <span id="header-user" style="font-size:12px;color:rgba(0,0,0,0.5);font-weight:500;"></span>
@@ -5466,6 +5466,17 @@ async function generateSignInvoice() {
 }
 
 // ── Supabase ──────────────────────────────────────────────────────────────────
+try { window.name = 'shipdesk'; } catch (e) {}
+// switching between ShipDesk and the Counter: bring the other one forward if it's open, open it once if not
+function openOtherApp(url, name) {
+  try { if (window.opener && !window.opener.closed && window.opener.name === name) { window.opener.focus(); return false; } } catch (e) {}
+  var w = null;
+  try { w = window.open('', name); } catch (e) {}
+  if (!w) { location.href = url; return false; }
+  try { if (!w.location.href || w.location.href === 'about:blank') w.location.href = url; } catch (e) { w.location.href = url; }
+  try { w.focus(); } catch (e) {}
+  return false;
+}
 const SUPABASE_URL = 'https://wbyjhjnhlcauwaxsufil.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_zhHZxQxeEhJzLW_2QpDUxQ_QUHy5Lct';
 
@@ -8286,6 +8297,18 @@ function startCounterLive() {
   if (!_counterPoll) _counterPoll = setInterval(function () { refreshGoalsSoon(10); }, 120000);
   if (!startCounterLive._vis) { startCounterLive._vis = true; document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshGoalsSoon(500); }); }
 }
+// Goals → that store's Counter Reports: reuse the Counter tab if it's open
+function openStoreSales(sid) {
+  var url = 'counter.html?store=' + encodeURIComponent(sid) + '&tab=reports', w = null;
+  try { if (window.opener && !window.opener.closed && window.opener.name === 'shipdesk-pos') w = window.opener; } catch (e) {}
+  if (!w) { try { w = window.open('', 'shipdesk-pos'); } catch (e) {} }
+  if (!w) { window.open(url, '_blank'); return; }
+  try {
+    if (!w.location.href || w.location.href === 'about:blank') w.location.href = url;
+    else w.postMessage({ type: 'shipdesk-open', store: sid, tab: 'reports' }, location.origin);   // the Counter switches only if no ticket is in progress
+    w.focus();
+  } catch (e) {}
+}
 function money0(n) { return '$' + (n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }); }
 
 function loadGoal(storeId, ym) {
@@ -8689,7 +8712,7 @@ async function renderGoals(ymParam) {
           '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:rgba(255,255,255,0.4);margin-bottom:6px;">Additional Services</div>' +
           '<div onclick="openSvcBreakdown(\'' + sid + '\',\'' + ym + '\')" style="font-size:24px;font-weight:800;color:#fff;cursor:pointer;" title="View department breakdown">$' + addlServices.toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:0}) + ' <span style="font-size:13px;color:rgba(255,255,255,0.25);">▼</span></div>' +
           (counter.total || counterToday
-            ? '<div onclick="window.open(\'counter.html?store=' + sid + '&tab=reports\', \'shipdesk-pos\')" title="Open this store\'s sales in ShipDesk Counter" style="cursor:pointer;font-size:11px;color:rgba(255,255,255,0.45);margin-top:4px;margin-bottom:10px;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-right:5px;vertical-align:1px;" title="Updates live from ShipDesk Counter"></span>Counter ' + money0(counter.total) + ' MTD · ' + money0(counterToday) + ' today</div>'
+            ? '<div onclick="openStoreSales(\'' + sid + '\')" title="Open this store\'s sales in ShipDesk Counter" style="cursor:pointer;font-size:11px;color:rgba(255,255,255,0.45);margin-top:4px;margin-bottom:10px;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-right:5px;vertical-align:1px;" title="Updates live from ShipDesk Counter"></span>Counter ' + money0(counter.total) + ' MTD · ' + money0(counterToday) + ' today</div>'
             : '<div style="font-size:11px;color:rgba(255,255,255,0.3);margin-top:4px;margin-bottom:10px;">Printing · Mailbox · Notary · etc.</div>') +
           (function() {
             var isMyStore = (sid === myStore);
