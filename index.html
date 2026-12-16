@@ -5467,16 +5467,25 @@ async function generateSignInvoice() {
 
 // ── Supabase ──────────────────────────────────────────────────────────────────
 try { window.name = 'shipdesk'; } catch (e) {}
-// switching between ShipDesk and the Counter: bring the other one forward if it's open, open it once if not
+// switching between ShipDesk and the Counter: bring the other one forward if it's open, open it once if not.
+// Browsers only bring a tab to the front when it's opened by name during the click, so an open tab gets
+// window.open(its own address + '#sd…', name): a jump within the page, no reload, nothing lost.
 function openOtherApp(url, name) {
-  try { if (window.opener && !window.opener.closed && window.opener.name === name) { window.opener.focus(); return false; } } catch (e) {}
   var w = null;
   try { w = window.open('', name); } catch (e) {}
   if (!w) { location.href = url; return false; }
-  try { if (!w.location.href || w.location.href === 'about:blank') w.location.href = url; } catch (e) { w.location.href = url; }
+  var cur = '';
+  try { cur = w.location.href; } catch (e) {}
+  if (!cur || cur === 'about:blank') { w.location.href = url; }
+  else { try { window.open(cur.split('#')[0] + '#sd' + Date.now(), name); } catch (e) {} }
   try { w.focus(); } catch (e) {}
   return false;
 }
+// tidy the address after being brought forward
+(function () {
+  var tidy = function () { if (/^#sd\d+$/.test(location.hash)) try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) {} };
+  tidy(); window.addEventListener('hashchange', tidy);
+})();
 const SUPABASE_URL = 'https://wbyjhjnhlcauwaxsufil.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_zhHZxQxeEhJzLW_2QpDUxQ_QUHy5Lct';
 
@@ -8300,14 +8309,12 @@ function startCounterLive() {
 // Goals → that store's Counter Reports: reuse the Counter tab if it's open
 function openStoreSales(sid) {
   var url = 'counter.html?store=' + encodeURIComponent(sid) + '&tab=reports', w = null;
-  try { if (window.opener && !window.opener.closed && window.opener.name === 'shipdesk-pos') w = window.opener; } catch (e) {}
-  if (!w) { try { w = window.open('', 'shipdesk-pos'); } catch (e) {} }
+  try { w = window.open('', 'shipdesk-pos'); } catch (e) {}
   if (!w) { window.open(url, '_blank'); return; }
-  try {
-    if (!w.location.href || w.location.href === 'about:blank') w.location.href = url;
-    else w.postMessage({ type: 'shipdesk-open', store: sid, tab: 'reports' }, location.origin);   // the Counter switches only if no ticket is in progress
-    w.focus();
-  } catch (e) {}
+  var cur = ''; try { cur = w.location.href; } catch (e) {}
+  if (!cur || cur === 'about:blank') { w.location.href = url; try { w.focus(); } catch (e) {} return; }
+  try { w.postMessage({ type: 'shipdesk-open', store: sid, tab: 'reports' }, location.origin); } catch (e) {}   // the Counter switches only if no ticket is in progress
+  try { window.open(cur.split('#')[0] + '#sd' + Date.now(), 'shipdesk-pos'); w.focus(); } catch (e) {}
 }
 function money0(n) { return '$' + (n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }); }
 
