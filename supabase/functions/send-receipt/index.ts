@@ -412,7 +412,7 @@ ${where || d.phone ? `<div style="color:#666;font-size:13px;margin-top:16px">${e
 export async function handle(req: Request, env: { url: string; key: string; resendKey: string; pauseMs?: number }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
-  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; again?: boolean; held_id?: number; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
+  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; again?: boolean; held_id?: number; register_id?: number; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
   // the daily automatic mailbox notices come from the database schedule with the job's key instead of a signed-in user
   const isAuto = body.kind === 'auto_notices';
@@ -541,6 +541,40 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     const r = await sendMail(a.from_email, a.from_name || a.store_name, to, a.reply_to, { html, text, subject: `Your Package Hold agreement · ${hn} · ${a.from_name || a.store_name}` },
       [{ filename: 'customer-signature.png', content: b64(a.customer_signature), content_id: 'sig-customer' }, { filename: 'associate-signature.png', content: b64(a.associate_signature), content_id: 'sig-associate' }]);
     return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
+  }
+
+  // a register closed over or short past the store's limit: email the store's managers and the owners
+  if (body.kind === 'over_short') {
+    const res = await rpc('pos_over_short_alert', { p_register: Number(body.register_id) });
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({})) as { message?: string; code?: string };
+      const m = e.message || `database error ${res.status}`;
+      if (e.code === 'PGRST202' || /Could not find the function/i.test(m)) return json(500, { error: 'The closeout database update is missing. Run 30_counter_closeout.sql in Supabase.' });
+      return json(400, { error: m });
+    }
+    const a = await res.json() as null | { store_name: string; location: string | null; timezone: string; limit: number; from_email: string | null; from_name: string | null; register_id: number;
+      opened_by: string | null; closed_by: string | null; closed_at: string; expected_cash: number; counted_cash: number; diff: number; note: string | null; to: string[] };
+    if (!a) return json(200, { ok: true, skipped: true });
+    if (!a.from_email || !EMAIL_RE.test(a.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
+    const to = (a.to || []).filter((x) => EMAIL_RE.test(x));
+    if (!to.length) return json(400, { error: 'No manager or owner email to send to' });
+    const word = Number(a.diff) > 0 ? 'over' : 'short', amt = money(Math.abs(Number(a.diff)));
+    const when = (() => { try { return new Date(a.closed_at).toLocaleString('en-US', { timeZone: a.timezone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch { return a.closed_at; } })();
+    const where = [a.store_name, a.location].filter(Boolean).join(' · ');
+    const rows: [string, string][] = [['Store', where], ['Closed', when + (a.closed_by ? ' by ' + a.closed_by : '')], ['Opened by', a.opened_by || ''], ['Expected in drawer', money(a.expected_cash)], ['Counted', money(a.counted_cash)], [word === 'over' ? 'Over' : 'Short', amt], ['Limit', money(a.limit)], ...(a.note ? [['Note', a.note] as [string, string]] : [])];
+    const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fff;border-radius:10px;overflow:hidden"><tr><td style="background:#d40511;padding:16px 24px;font-size:17px;font-weight:700;color:#fff">Register ${word} ${esc(amt)}</td></tr>
+<tr><td style="padding:20px 24px"><div style="font-size:15px">The register at ${esc(where)} closed ${word} by <b>${esc(amt)}</b>, more than the ${esc(money(a.limit))} limit.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;font-size:14px">${rows.map(([k, v]) => `<tr><td style="padding:6px 0;border-top:1px solid #eee;color:#555">${esc(k)}</td><td style="padding:6px 0;border-top:1px solid #eee;text-align:right">${esc(v)}</td></tr>`).join('')}</table>
+<div style="color:#666;font-size:12px;margin-top:18px">See ShipDesk Counter > Reports for the Z-report and over/short by associate.</div></td></tr></table></td></tr></table></body></html>`;
+    const text = [`Register ${word} ${amt} at ${where}`, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', 'See ShipDesk Counter > Reports for the Z-report.'].join('\n');
+    let sent = 0, last = '';
+    for (const t of to) {
+      const r = await sendMail(a.from_email, a.from_name || a.store_name, t, null, { html, text, subject: `Register ${word} ${amt} · ${where}` });
+      if (r.ok) sent++; else last = r.error || '';
+      await new Promise((ok) => setTimeout(ok, env.pauseMs ?? 600));
+    }
+    return sent ? json(200, { ok: true, sent }) : json(502, { error: 'Email not sent: ' + last });
   }
 
   if (body.kind === 'invoice') {

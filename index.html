@@ -8291,6 +8291,15 @@ async function loadCounterSales(ym) {
     _counterSales = next;
   } catch (e) { console.error('Counter sales load error:', e); }
 }
+// the Cash gate from Counter closes: every register closed, each within the store's over/short limit
+var _cashGate = {};
+async function loadCashGate(ym) {
+  try {
+    var res = await withTimeout(getSB().rpc('pos_goal_cash_gate', { p_month: ym }), 8000);
+    if (res.error) { _cashGate = {}; return; }
+    var next = {}; (res.data || []).forEach(function (r) { next[r.store_id + '|' + ym] = r; }); _cashGate = next;
+  } catch (e) { _cashGate = {}; }
+}
 function counterFor(sid, ym) { var c = _counterSales[sid]; return c && c.ym === ym ? c : { total: 0, byDay: {}, byDept: {} }; }
 function goalsVisible() { var el = document.getElementById('tab-goals'); return el && !el.classList.contains('hidden') && !document.hidden; }
 function refreshGoalsSoon(ms) {
@@ -8416,7 +8425,7 @@ async function renderGoals(ymParam) {
     : allStoreKeys;
 
   // Load goals from Supabase for this month
-  await Promise.all([loadAllGoals(ym), loadCounterSales(ym)]);
+  await Promise.all([loadAllGoals(ym), loadCounterSales(ym), loadCashGate(ym)]);
   startCounterLive();
 
   // Yesterday's date string (only relevant for current month)
@@ -8541,6 +8550,9 @@ async function renderGoals(ymParam) {
     var basePool     = unlocked ? Math.round(grossRev * 0.02) : 0;
     var bonusAbove   = grossRev > 25000 ? Math.round((grossRev - 25000) * 0.01) : 0;
     var totalPool    = basePool + bonusAbove;
+    var cashAuto = _cashGate[sid + '|' + ym];
+    if (cashAuto && Number(cashAuto.closed) > 0) goal = Object.assign({}, goal, { gateCash: Number(cashAuto.over_limit) === 0 && Number(cashAuto.left_open) === 0 });
+    else cashAuto = null;
     var allGates     = [goal.gateChecklists, goal.gateCash, goal.gateAudit, goal.gateLogged, goal.gateReconciled];
     var gatesPassed  = allGates.every(Boolean);
     var bonusEligible = unlocked && gatesPassed;
@@ -8573,15 +8585,18 @@ async function renderGoals(ymParam) {
     // Gates checkboxes
     var gates = [
       { key: 'gateChecklists', label: 'Checklists 100% complete',            val: goal.gateChecklists },
-      { key: 'gateCash',       label: 'No unresolved cash variance over $20', val: goal.gateCash },
+      cashAuto
+        ? { key: 'gateCash', auto: true, val: goal.gateCash, label: 'Cash within $' + Number(cashAuto.limit).toFixed(2).replace(/\.00$/, '') + ' at every close · from the Counter: ' + cashAuto.closed + ' closes' +
+            (Number(cashAuto.over_limit) ? ', ' + cashAuto.over_limit + ' past the limit' : '') + (Number(cashAuto.left_open) ? ', ' + cashAuto.left_open + ' left open' : '') }
+        : { key: 'gateCash',       label: 'No unresolved cash variance over $20', val: goal.gateCash },
       { key: 'gateAudit',      label: 'No DHL audit failure',                 val: goal.gateAudit },
       { key: 'gateLogged',     label: '100% of packages logged in ShipDesk',  val: goal.gateLogged },
       { key: 'gateReconciled', label: 'Clean Monthly Reconciliation',          val: goal.gateReconciled }
     ];
     var gatesHtml = gates.map(function(g) {
       var checked = g.val ? 'checked' : '';
-      var disabled = canEdit ? '' : 'disabled';
-      var onChange = canEdit
+      var disabled = canEdit && !g.auto ? '' : 'disabled';
+      var onChange = canEdit && !g.auto
         ? 'saveBonusGate(\'' + sid + '\',\'' + ym + '\',\'' + g.key + '\',this.checked)'
         : '';
       return '<label style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.05);cursor:' + (canEdit ? 'pointer' : 'default') + ';">' +
