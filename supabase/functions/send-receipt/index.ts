@@ -326,6 +326,43 @@ ${where ? `<div style="color:#666;font-size:13px;margin-top:14px">${esc(where)}<
   return { html, text, subject };
 }
 
+// ---------- invoices (a held ticket the customer will pay at the counter) ----------
+export type Invoice = {
+  held_id: number; store_id: string; created_at: string; timezone: string; store_name: string; store_address: string | null; location: string | null; phone: string | null;
+  from_email: string | null; from_name: string | null; reply_to: string | null;
+  invoice: { number: number | null; date: string; by?: string; customer: { name?: string; business?: string; email?: string; phone?: string };
+    lines: { description: string; qty: number; price: number; disc: number; label?: string; net: number }[]; sub: number; disc: number; tax: number; taxLabel: string; total: number; note?: string };
+};
+const c2 = (n: unknown) => money(Number(n || 0) / 100);
+export function buildInvoiceEmail(d: Invoice) {
+  const v = d.invoice, no = 'INV-' + (v.number || d.held_id);
+  const first = String(v.customer?.name || '').trim().split(/\s+/)[0];
+  const day = (() => { try { return new Date(v.date || d.created_at).toLocaleDateString('en-US', { timeZone: d.timezone, month: 'long', day: 'numeric', year: 'numeric' }); } catch { return ''; } })();
+  const row = (l: string, r: string, strong = false) => `<tr><td style="padding:3px 0;${strong ? 'font-weight:700;font-size:16px' : 'color:#444'}">${l}</td><td style="padding:3px 0;text-align:right;${strong ? 'font-weight:700;font-size:16px' : ''}">${r}</td></tr>`;
+  const items = (v.lines || []).map((l) => `<tr><td style="padding:6px 0 0">${esc(l.description)}<div style="color:#666;font-size:12px">${esc(l.qty)} × ${c2(l.price)}${Number(l.disc) ? ' · ' + esc(l.label || 'Discount') + ' ' + c2(-Number(l.disc)) : ''}</div></td><td style="padding:6px 0 0;text-align:right;vertical-align:top">${c2(l.net)}</td></tr>`).join('');
+  const where = [d.store_address, d.location].filter(Boolean).join(', ');
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fff;border-radius:10px;overflow:hidden">
+<tr><td style="background:#ffcc00;padding:18px 24px;font-size:18px;font-weight:700;color:#d40511">${esc(d.store_name)}</td></tr>
+<tr><td style="padding:20px 24px">
+<div style="font-size:17px;font-weight:700">Invoice ${esc(no)}</div>
+<div style="color:#666;font-size:13px;margin-top:4px">${esc(day)}</div>
+<div style="font-size:15px;margin-top:12px">${first ? 'Hi ' + esc(first) + ', h' : 'H'}ere is your invoice. Please pay at the counter when you come in.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:16px;font-size:14px;border-top:1px solid #eee">${items}</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:12px;font-size:14px;border-top:1px solid #eee;padding-top:8px">
+${row('Subtotal', c2(v.sub))}${Number(v.disc) ? row('Discounts', c2(-Number(v.disc))) : ''}${row(esc(v.taxLabel || 'Tax'), c2(v.tax))}${row('Amount due', c2(v.total), true)}
+</table>
+${v.note ? `<div style="font-size:14px;margin-top:16px;padding:12px;background:#f7f7f7;border-radius:8px">${esc(v.note)}</div>` : ''}
+<div style="font-size:14px;margin-top:16px;padding:12px;background:#fff8d6;border-radius:8px">Pay at ${esc(d.from_name || d.store_name)}${where ? ', ' + esc(where) : ''}. Mention invoice ${esc(no)}.${d.phone ? ' Questions? Call ' + esc(d.phone) + '.' : ''}</div>
+<div style="color:#666;font-size:12px;margin-top:20px">This is an invoice, not a receipt. Questions? Just reply to this email.</div>
+</td></tr></table></td></tr></table></body></html>`;
+  const text = [d.store_name, '', `Invoice ${no} · ${day}`, '', ...(v.lines || []).map((l) => `${l.description}  ${l.qty} x ${c2(l.price)}  ${c2(l.net)}`), '',
+    `Subtotal ${c2(v.sub)}`, ...(Number(v.disc) ? [`Discounts ${c2(-Number(v.disc))}`] : []), `${v.taxLabel || 'Tax'} ${c2(v.tax)}`, `Amount due ${c2(v.total)}`, ...(v.note ? ['', v.note] : []), '',
+    `Please pay at the counter${where ? ': ' + where : ''}. Mention invoice ${no}. This is not a receipt.`].join('\n');
+  return { html, text, subject: `Invoice ${no} from ${d.from_name || d.store_name} · ${c2(v.total)}` };
+}
+
 // ---------- mailbox notices: renewal, past due, cancelled ----------
 export type MbNotice = {
   store_id: string; notice: 'renewal' | 'past_due' | 'cancelled'; rental_id: number; store_name: string; from_email: string | null; from_name: string | null; reply_to: string | null;
@@ -375,7 +412,7 @@ ${where || d.phone ? `<div style="color:#666;font-size:13px;margin-top:16px">${e
 export async function handle(req: Request, env: { url: string; key: string; resendKey: string; pauseMs?: number }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
-  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; again?: boolean; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
+  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; again?: boolean; held_id?: number; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
   // the daily automatic mailbox notices come from the database schedule with the job's key instead of a signed-in user
   const isAuto = body.kind === 'auto_notices';
@@ -503,6 +540,23 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     const text = `${first ? 'Hi ' + first + ', h' : 'H'}ere is a copy of your signed Package Hold Service Agreement (hold ${hn}). Please keep it for your records. Open this email in a browser or email app that shows pictures to see the full agreement.`;
     const r = await sendMail(a.from_email, a.from_name || a.store_name, to, a.reply_to, { html, text, subject: `Your Package Hold agreement · ${hn} · ${a.from_name || a.store_name}` },
       [{ filename: 'customer-signature.png', content: b64(a.customer_signature), content_id: 'sig-customer' }, { filename: 'associate-signature.png', content: b64(a.associate_signature), content_id: 'sig-associate' }]);
+    return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
+  }
+
+  if (body.kind === 'invoice') {
+    const res = await rpc('pos_invoice_data', { p_held: Number(body.held_id) });
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({})) as { message?: string; code?: string };
+      const m = e.message || `database error ${res.status}`;
+      if (e.code === 'PGRST202' || /Could not find the function/i.test(m)) return json(500, { error: 'The invoices database update is missing. Run 28_counter_invoices.sql in Supabase.' });
+      return json(400, { error: m });
+    }
+    const d = await res.json() as Invoice;
+    const to = String(body.to || d.invoice?.customer?.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(to)) return json(400, { error: 'Enter the customer’s email' });
+    if (!d.from_email || !EMAIL_RE.test(d.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
+    const ex = await getExtras(d.store_id);
+    const r = await sendMail(d.from_email, d.from_name || d.store_name, to, d.reply_to, branded(buildInvoiceEmail(d), ex), ex.attachments);
     return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
   }
 

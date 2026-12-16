@@ -1430,9 +1430,11 @@ function renderTicket() {
     '<div class="big"><span>' + (t.total < 0 ? 'Refund' : 'Total') + '</span><span>' + $c(Math.abs(t.total)) + '</span></div>' +
     (T.approver ? '<div><span class="sub">Approved by</span><span class="sub">' + esc(T.approver) + '</span></div>' : '') + '</div>' +
     '<div class="tk-actions"><button class="paybtn" data-act="pay"' + (T.lines.length ? '' : ' disabled') + '>' + (t.total < 0 ? 'Refund ' : 'Pay ') + $c(Math.abs(t.total)) + '</button>' +
-    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="hold"' + (T.lines.length ? '' : ' disabled') + '>Hold</button>' +
-    '<button class="btn" style="flex:1" data-act="recall">Recall' + (CTR.held ? ' (' + CTR.held + ')' : '') + '</button>' +
-    '<button class="btn" style="flex:1" data-act="taxExempt"' + (T.lines.length ? '' : ' disabled') + '>' + (T.exempt ? 'Charge tax' : 'Tax exempt') + '</button>' +
+    (T.invoice ? '<div class="sub" style="text-align:center">Invoice ' + esc(invNo(T.invoice.number)) + ' · sent ' + esc(new Date(T.invoice.date).toLocaleDateString([], { month: 'short', day: 'numeric' })) + '</div>' : '') +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="invoice"' + (T.lines.length && t.total > 0 ? '' : ' disabled') + '>Invoice</button>' +
+    '<button class="btn" style="flex:1" data-act="hold"' + (T.lines.length ? '' : ' disabled') + '>Hold</button>' +
+    '<button class="btn" style="flex:1" data-act="recall">Recall' + (CTR.held ? ' (' + CTR.held + ')' : '') + '</button></div>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="taxExempt"' + (T.lines.length ? '' : ' disabled') + '>' + (T.exempt ? 'Charge tax' : 'Tax exempt') + '</button>' +
     '<button class="btn red" style="flex:1" data-act="cancelSale"' + (T.lines.length ? '' : ' disabled') + '>Cancel sale</button></div></div>';
   void anyRet;
 }
@@ -1922,10 +1924,114 @@ async function closeRegister() {
 }
 
 // ---------- held tickets ----------
-async function holdTicket() {
+// hold the ticket with a reason (shown when recalling it)
+var HOLD_REASONS = ['Waiting for payment on invoice', 'Customer stepped out', 'Getting a quote or price', 'Waiting on approval'];
+function holdModal() {
+  if (!T.lines.length) return;
+  S.modal = { type: 'hold' };
+  var dflt = T.invoice ? 'Waiting for payment on invoice ' + invNo(T.invoice.number) : (T.holdNote || '');
+  modal('<h2>Hold this ticket</h2>' +
+    '<div class="sub">Why is it on hold? This shows when you recall it.</div>' +
+    '<div class="row" style="gap:6px">' + HOLD_REASONS.map(function (r) { return '<button class="chip" data-act="holdReason" data-v="' + esc(r) + '">' + esc(r) + '</button>'; }).join('') + '</div>' +
+    '<label class="lb"><span>Reason</span><textarea id="holdNote" rows="3" class="sel" style="height:auto;padding:10px;resize:vertical" placeholder="Paying Friday after the invoice is approved">' + esc(dflt) + '</textarea></label>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="holdOk">Hold ticket</button></div>');
+  setTimeout(function () { var n = $('holdNote'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 30);
+}
+async function holdTicket(note) {
   var label = (T.customer.name ? custName(T.customer) : '') || ('Ticket held ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
-  await run(sb.from('pos_held_tickets').insert({ store_id: S.store, label: label, data: T, created_by_name: ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() }));
-  T = newTicket(); CTR.held++; toast('Ticket held'); renderTicket();
+  T.holdNote = note || null;
+  var data = JSON.parse(JSON.stringify(T)); delete data.perks; delete data.pin;
+  var rows = await run(sb.from('pos_held_tickets').insert({ store_id: S.store, label: label, note: note || null, data: data, created_by_name: ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() }).select('id'));
+  T = newTicket(); CTR.held++; renderTicket();
+  return rows && rows[0] && rows[0].id;
+}
+function holdOk() {
+  var note = ($('holdNote').value || '').trim();
+  if (!note) return toast('Add a reason for the hold', true);
+  return holdTicket(note).then(function () { closeModal(); toast('Ticket held'); });
+}
+
+// ---------- invoices: print or email what the customer owes, then hold the ticket until they pay ----------
+function invNo(n) { return 'INV-' + n; }
+function invoiceSnapshot(number) {
+  var t = ticketTotals(), rate = taxRate();
+  return {
+    number: number, date: new Date().toISOString(), by: ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim(),
+    customer: { name: T.customer.name ? custName(T.customer) : '', business: T.customer.business_name || '', email: T.customer.email || '', phone: T.customer.phone || '' },
+    lines: T.lines.map(function (l) { var c = lineCalc(l); return { description: l.description, qty: l.qty, price: l.price, gross: c.gross, disc: c.disc, label: l.disc ? (l.perk ? perkLabel(l) : l.disc.type === 'pct' ? l.disc.value + '% off' : 'Discount') : '', net: c.net }; }),
+    sub: t.sub + t.disc, disc: t.disc, tax: t.tax, taxLabel: T.exempt ? 'Tax (exempt)' : 'Tax' + (rate ? ' ' + rate + '%' : ''), total: t.total,
+    note: T.invoiceNote || ''
+  };
+}
+function invoiceModal() {
+  if (!T.lines.length) return;
+  var t = ticketTotals();
+  S.modal = { type: 'invoice' };
+  modal('<h2>Invoice' + (T.invoice ? ' ' + esc(invNo(T.invoice.number)) : '') + '</h2>' +
+    '<div class="sub">The customer gets an invoice for <b>' + $c(t.total) + '</b>. The ticket goes on hold until they come in to pay, then Recall it.</div>' +
+    '<label class="lb"><span>Email to</span><span class="fld"><input id="invTo" type="email" value="' + esc(T.customer.email || '') + '" placeholder="customer@example.com"></span></label>' +
+    '<label class="lb"><span>Note on the invoice (optional)</span><span class="fld"><input id="invNote" value="' + esc(T.invoiceNote || '') + '" placeholder="Due when you pick up your order"></span></label>' +
+    '<label class="lb"><span>Hold reason</span><span class="fld"><input id="invHold" value="Waiting for payment on invoice"></span></label>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button>' +
+    '<button class="btn" style="flex:1" data-act="invGo" data-v="print">Print</button>' +
+    '<button class="btn" style="flex:1" data-act="invGo" data-v="email">Email</button>' +
+    '<button class="btn y" style="flex:1" data-act="invGo" data-v="both">Print and email</button></div>');
+}
+async function invoiceGo(how) {
+  var to = ($('invTo').value || '').trim(), hold = ($('invHold').value || '').trim() || 'Waiting for payment on invoice';
+  T.invoiceNote = ($('invNote').value || '').trim();
+  if (how !== 'print' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return toast('Enter the customer’s email', true);
+  // the number is the held ticket's; a recalled invoice keeps its number
+  var keep = T.invoice && T.invoice.number;
+  T.invoice = invoiceSnapshot(keep || null);
+  var snap = JSON.parse(JSON.stringify(T.invoice)), had = JSON.parse(JSON.stringify(T));
+  var id = await holdTicket(null);
+  if (!id) return toast('The ticket was held, but its invoice number is missing. Recall it and try again.', true);
+  var number = keep || id; snap.number = number;
+  // save the number on the held ticket (replace it: held tickets aren't edited in place)
+  had.invoice = snap; had.holdNote = hold.replace(/^Waiting for payment on invoice$/, 'Waiting for payment on invoice ' + invNo(number)); delete had.perks; delete had.pin;
+  var rows = await run(sb.from('pos_held_tickets').insert({ store_id: S.store, label: (snap.customer.name || 'Invoice') + ' · ' + invNo(number), note: had.holdNote, data: had, created_by_name: snap.by }).select('id'));
+  await run(sb.from('pos_held_tickets').delete().eq('id', id));
+  var heldId = rows[0].id;
+  closeModal();
+  if (how !== 'email') await printInvoice(snap);
+  if (how !== 'print') {
+    var r; try { r = await sb.functions.invoke('send-receipt', { body: { kind: 'invoice', held_id: heldId, to: to } }); } catch (e) { r = { error: e }; }
+    var err = r.error ? await fnError(r.error) : (r.data && r.data.error);
+    if (err) return toast('Invoice ' + invNo(number) + ' is on hold, but the email wasn’t sent: ' + err, true);
+  }
+  toast('Invoice ' + invNo(number) + (how === 'print' ? ' printed' : how === 'email' ? ' emailed to ' + to : ' printed and emailed') + '. The ticket is on hold until they pay.');
+}
+async function fnError(e) {
+  try { var j = e && e.context && e.context.json ? await e.context.json() : null; if (j && j.error) return j.error; } catch (x) {}
+  return (e && e.message) || 'Email not sent';
+}
+// letter-size invoice in the store's own branding (Settings > Branding): logo top left, brand-color lines
+function printInvoice(v) {
+  var st = (S.stores || []).find(function (x) { return x.id === S.store; }) || {};
+  var logo = brandSet('brand_logo_url') || brandSet('brand_logo_print_url'), col = brandSet('brand_color') || '#d40511', line2 = brandSet('brand_color') || '#ffcc00';
+  var phone = S.settings.store_phone || '', legal = String(S.settings.mb_legal_name || '').trim();
+  var when = new Date(v.date).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' });
+  var ex = 'print-color-adjust:exact;-webkit-print-color-adjust:exact;';
+  var row = function (a, b) { return '<tr><td style="padding:4px 0">' + a + '</td><td style="padding:4px 0;text-align:right">' + b + '</td></tr>'; };
+  var html = '<div class="lp" style="' + ex + '">' +
+    '<table style="width:100%;border-collapse:collapse"><tr><td style="vertical-align:top">' +
+      (logo ? '<img src="' + esc(logo) + '" alt="' + esc(st.name || '') + '" style="max-height:0.85in;max-width:3in;width:auto;display:block">' : '<div style="font-size:20pt;font-weight:700;color:' + col + '">' + esc(st.name || '') + '</div>') +
+      '<div style="margin-top:6px;color:#444">' + [logo ? esc(st.name || '') : '', esc(st.address || ''), esc(phone)].filter(Boolean).join('<br>') + '</div></td>' +
+      '<td style="vertical-align:top;text-align:right"><div style="font-size:28pt;font-weight:700;letter-spacing:3px;color:' + col + '">INVOICE</div><div style="font-size:12pt"><b>' + esc(invNo(v.number)) + '</b><br>' + esc(when) + '</div></td></tr></table>' +
+    '<div style="height:4px;background:' + line2 + ';margin:16px 0 14px;' + ex + '"></div>' +
+    '<div style="margin-bottom:14px"><div style="font-size:9pt;color:#555;letter-spacing:1px">BILL TO</div><div style="font-size:13pt;font-weight:700">' + esc(v.customer.name || 'Customer') + '</div>' +
+      esc([v.customer.business, v.customer.email, v.customer.phone].filter(Boolean).join(' · ')) + '</div>' +
+    '<table style="width:100%;border-collapse:collapse;font-size:11pt"><thead><tr style="border-bottom:1.5px solid #111"><th style="text-align:left;padding:6px 0">Description</th><th style="text-align:right;padding:6px 0">Qty</th><th style="text-align:right;padding:6px 0">Price</th><th style="text-align:right;padding:6px 0">Amount</th></tr></thead><tbody>' +
+      v.lines.map(function (l) { return '<tr style="border-bottom:1px solid #ddd"><td style="padding:7px 0">' + esc(l.description) + (l.disc ? '<div style="font-size:9pt;color:#555">' + esc(l.label || 'Discount') + ' −' + $c(l.disc) + '</div>' : '') + '</td><td style="text-align:right">' + l.qty + '</td><td style="text-align:right">' + $c(l.price) + '</td><td style="text-align:right">' + $c(l.net) + '</td></tr>'; }).join('') +
+    '</tbody></table>' +
+    '<table style="width:3.3in;margin:14px 0 0 auto;border-collapse:collapse;font-size:11pt">' + row('Subtotal', $c(v.sub)) + (v.disc ? row('Discounts', $c(-v.disc)) : '') + row(esc(v.taxLabel), $c(v.tax)) +
+      '<tr><td colspan="2" style="border-top:2.5px solid ' + col + ';' + ex + 'padding:0"></td></tr>' +
+      '<tr style="font-weight:700;font-size:14pt"><td style="padding:6px 0">Amount due</td><td style="padding:6px 0;text-align:right;color:' + col + '">' + $c(v.total) + '</td></tr></table>' +
+    (v.note ? '<div style="margin-top:18px;padding:10px 12px;border-left:4px solid ' + line2 + ';background:#f6f6f6;' + ex + '">' + esc(v.note) + '</div>' : '') +
+    '<div style="height:1.5px;background:' + line2 + ';margin:28px 0 8px;' + ex + '"></div>' +
+    '<div style="font-size:10pt;color:#444">Please pay at the counter. Bring this invoice or mention ' + esc(invNo(v.number)) + '. This is not a receipt.' + (legal ? '<br>' + esc(legal) : '') + '</div></div>';
+  return printHtml(html, true);
 }
 async function recallModal() {
   if (T.lines.length) return toast('Hold or finish the current ticket first', true);
@@ -1935,7 +2041,8 @@ async function recallModal() {
   modal('<h2>Held tickets</h2>' + (rows.length ? '<div class="sub">Tap a ticket to bring it back to the Counter.</div>' : '') + (rows.length ? rows.map(function (r) {
     var n = (r.data.lines || []).length;
     return '<button class="prow" data-act="recallOne" data-id="' + r.id + '"><span class="nm"><b>' + esc(r.label) + '</b><span class="psub" style="display:block">' + n + (n === 1 ? ' item' : ' items') + ' · ' + esc(new Date(r.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' · ' + esc(r.created_by_name || '') + '</span>' +
-      '<span class="psub" style="display:block">' + esc((r.data.lines || []).slice(0, 3).map(function (l) { return (Math.abs(l.qty) > 1 ? Math.abs(l.qty) + ' × ' : '') + l.description + ' ' + $c(Math.abs(l.qty) * l.price); }).join(' · ') + ((r.data.lines || []).length > 3 ? ' …' : '')) + '</span></span>' +
+      '<span class="psub" style="display:block">' + esc((r.data.lines || []).slice(0, 3).map(function (l) { return (Math.abs(l.qty) > 1 ? Math.abs(l.qty) + ' × ' : '') + l.description + ' ' + $c(Math.abs(l.qty) * l.price); }).join(' · ') + ((r.data.lines || []).length > 3 ? ' …' : '')) + '</span>' +
+      (r.note || (r.data && r.data.holdNote) ? '<span class="psub" style="display:block;color:var(--y)">On hold: ' + esc(r.note || r.data.holdNote) + '</span>' : '') + '</span>' +
       '<span class="btn sm y" style="flex:none;pointer-events:none">Bring back</span></button>';
   }).join('') : '<div class="sub">No held tickets.</div>') + '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Close</button></div>');
 }
@@ -2244,7 +2351,11 @@ Object.assign(ACT, {
     if (!why) return toast('Enter a reason', true);
     await logEvent('paid_out', a / 100, 'Paid out', why); closeModal(); printSlip('PAID OUT ' + $c(a), [why]); toast('Paid out recorded');
   },
-  hold: holdTicket,
+  hold: holdModal,
+  holdOk: holdOk,
+  holdReason: function (el) { var n = $('holdNote'); n.value = el.dataset.v; n.focus(); },
+  invoice: invoiceModal,
+  invGo: function (el) { return invoiceGo(el.dataset.v); },
   recall: recallModal,
   recallOne: function (el) { return recallOne(Number(el.dataset.id)); },
   pay: function () {
