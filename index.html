@@ -1689,7 +1689,7 @@ tr:hover td { background: #fafaf8; }
     </div>
     <!-- All log entries -->
     <div id="svc-breakdown-log-wrap">
-      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:rgba(255,255,255,0.3);margin-bottom:8px;">All Entries</div>
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:rgba(255,255,255,0.3);margin-bottom:8px;">Entries added by hand or from PostalMate</div>
       <div id="svc-breakdown-log" style="background:#141414;border-radius:8px;padding:2px 12px;max-height:260px;overflow-y:auto;"></div>
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:1rem;padding-top:1rem;border-top:1px solid rgba(255,255,255,0.07);">
@@ -8243,6 +8243,46 @@ async function loadAllGoals(ym) {
   } catch(e) { console.error('Goals load error:', e); }
 }
 
+// ─── ShipDesk Counter sales → Additional Services (live) ───────────────────
+// Sales rung up at the Counter (before tax, after returns, DHL departments left out) count toward
+// each store's Additional Services. They refresh live as sales finish, and every 2 minutes as a backup.
+var _counterSales = {};     // storeId -> { total, byDay: {YYYY-MM-DD: $}, byDept: {name: $}, ym }
+var _counterLive = null, _counterPoll = null, _counterTimer = null;
+function storeDay(sid, back) {
+  var tz = (STORES[sid] && STORES[sid].timezone) || 'America/Denver';
+  var d = new Date(Date.now() - (back || 0) * 86400000);
+  try { return d.toLocaleDateString('en-CA', { timeZone: tz }); } catch (e) { return d.toISOString().slice(0, 10); }
+}
+async function loadCounterSales(ym) {
+  var next = {};
+  try {
+    var res = await withTimeout(getSB().rpc('pos_goal_counter_sales', { p_month: ym }), 8000);
+    if (res.error) { if (!/Could not find the function|PGRST202/.test(res.error.message || '')) console.error('Counter sales load error:', res.error); _counterSales = {}; return; }
+    (res.data || []).forEach(function (r) {
+      var c = next[r.store_id] || (next[r.store_id] = { total: 0, byDay: {}, byDept: {}, ym: ym });
+      var n = parseFloat(r.net) || 0;
+      c.total += n; c.byDay[r.day] = (c.byDay[r.day] || 0) + n; c.byDept[r.department] = (c.byDept[r.department] || 0) + n;
+    });
+    _counterSales = next;
+  } catch (e) { console.error('Counter sales load error:', e); }
+}
+function counterFor(sid, ym) { var c = _counterSales[sid]; return c && c.ym === ym ? c : { total: 0, byDay: {}, byDept: {} }; }
+function goalsVisible() { var el = document.getElementById('tab-goals'); return el && !el.classList.contains('hidden') && !document.hidden; }
+function refreshGoalsSoon(ms) {
+  clearTimeout(_counterTimer);
+  _counterTimer = setTimeout(function () { if (goalsVisible() && _goalsYm) renderGoals(_goalsYm).catch(function () {}); }, ms || 2500);
+}
+function startCounterLive() {
+  if (!_counterLive) {
+    try {
+      _counterLive = getSB().channel('counter-sales-live').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'pos_tickets' }, function () { refreshGoalsSoon(2500); }).subscribe();
+    } catch (e) { console.error('Counter live error:', e); }
+  }
+  if (!_counterPoll) _counterPoll = setInterval(function () { refreshGoalsSoon(10); }, 120000);
+  if (!startCounterLive._vis) { startCounterLive._vis = true; document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshGoalsSoon(500); }); }
+}
+function money0(n) { return '$' + (n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }); }
+
 function loadGoal(storeId, ym) {
   return _goalsCache[storeId + '|' + ym] || null;
 }
@@ -8341,7 +8381,8 @@ async function renderGoals(ymParam) {
     : allStoreKeys;
 
   // Load goals from Supabase for this month
-  await loadAllGoals(ym);
+  await Promise.all([loadAllGoals(ym), loadCounterSales(ym)]);
+  startCounterLive();
 
   // Yesterday's date string (only relevant for current month)
   var yesterdayDate = new Date(now);
@@ -8435,8 +8476,10 @@ async function renderGoals(ymParam) {
     // Today vs daily target
     var todayShipPct = dailyShip > 0 ? Math.round(tod.shipments / dailyShip * 100) : 0;
 
-    // Additional services MTD total
-    var addlServices = parseFloat(goal.addlServices) || 0;
+    // Additional services MTD total: entries (typed in or PostalMate) + ShipDesk Counter sales
+    var counter = counterFor(sid, ym);
+    var counterToday = counter.byDay[storeDay(sid, 0)] || 0;
+    var addlServices = (parseFloat(goal.addlServices) || 0) + counter.total;
 
     // Yesterday's combined revenue: DHL + addl services entries dated yesterday
     var yesterdayDateLabel = yesterdayDate.toLocaleDateString('en-US', { month:'short', day:'numeric' });
@@ -8447,6 +8490,7 @@ async function renderGoals(ymParam) {
       if (e.date === yesterdayStr)       return s + (parseFloat(e.amount) || 0);
       return s;
     }, 0);
+    yesterdayAddl += counter.byDay[storeDay(sid, 1)] || 0;
     var yesterdayDhlRevenue  = yest.revenue + (yest.dropRevenue || 0);
     var yesterdayRevCombined = yesterdayDhlRevenue + yesterdayAddl;
 
@@ -8639,7 +8683,9 @@ async function renderGoals(ymParam) {
         '<div style="background:#1a1a1a;border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;">' +
           '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:rgba(255,255,255,0.4);margin-bottom:6px;">Additional Services</div>' +
           '<div onclick="openSvcBreakdown(\'' + sid + '\',\'' + ym + '\')" style="font-size:24px;font-weight:800;color:#fff;cursor:pointer;" title="View department breakdown">$' + addlServices.toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:0}) + ' <span style="font-size:13px;color:rgba(255,255,255,0.25);">▼</span></div>' +
-          '<div style="font-size:11px;color:rgba(255,255,255,0.3);margin-top:4px;margin-bottom:10px;">Printing · Mailbox · Notary · etc.</div>' +
+          (counter.total || counterToday
+            ? '<div style="font-size:11px;color:rgba(255,255,255,0.45);margin-top:4px;margin-bottom:10px;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-right:5px;vertical-align:1px;" title="Updates live from ShipDesk Counter"></span>Counter ' + money0(counter.total) + ' MTD · ' + money0(counterToday) + ' today</div>'
+            : '<div style="font-size:11px;color:rgba(255,255,255,0.3);margin-top:4px;margin-bottom:10px;">Printing · Mailbox · Notary · etc.</div>') +
           (function() {
             var isMyStore = (sid === myStore);
             var canUploadPm = canEdit || isMyStore;
@@ -8713,6 +8759,20 @@ function openSvcBreakdown(storeId, ym) {
     deptWrap.style.display = 'none';
   }
 
+  // ShipDesk Counter sales by department (live)
+  var counter = counterFor(storeId, ym), cWrap = document.getElementById('svc-breakdown-counter');
+  if (!cWrap) {
+    cWrap = document.createElement('div'); cWrap.id = 'svc-breakdown-counter'; cWrap.style.marginBottom = '1.25rem';
+    deptWrap.parentNode.insertBefore(cWrap, deptWrap);
+  }
+  var cKeys = Object.keys(counter.byDept).filter(function (k) { return Math.abs(counter.byDept[k]) >= 0.005; }).sort(function (a, b) { return counter.byDept[b] - counter.byDept[a]; });
+  cWrap.style.display = cKeys.length ? 'block' : 'none';
+  cWrap.innerHTML = '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:rgba(255,255,255,0.3);margin-bottom:8px;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-right:6px;"></span>ShipDesk Counter · live · ' + money0(counter.byDay[storeDay(storeId, 0)] || 0) + ' today</div>' +
+    '<div style="background:#141414;border-radius:8px;padding:2px 12px;">' + cKeys.map(function (k) {
+      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.05);"><span style="color:rgba(255,255,255,0.7);">' + String(k).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }) + (/mailbox/i.test(k) ? ' <span style="color:#ffca05;font-size:10px;">★</span>' : '') + '</span>' +
+        '<span style="font-weight:700;color:#fff;">$' + counter.byDept[k].toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</span></div>';
+    }).join('') + '<div style="display:flex;justify-content:space-between;padding:7px 0;"><span style="color:rgba(255,255,255,0.4);">Counter total (before tax)</span><span style="font-weight:800;color:#fff;">$' + counter.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</span></div></div>';
+
   // All log entries
   var logEl = document.getElementById('svc-breakdown-log');
   if (log.length > 0) {
@@ -8737,7 +8797,7 @@ function openSvcBreakdown(storeId, ym) {
     logEl.innerHTML = '<div style="padding:1rem 0;color:rgba(255,255,255,0.3);font-size:13px;text-align:center;">No entries yet</div>';
   }
 
-  var runningTotal = (goal.addlServicesLog || []).reduce(function(s, e) { return s + (parseFloat(e.amount) || 0); }, 0);
+  var runningTotal = (goal.addlServicesLog || []).reduce(function(s, e) { return s + (parseFloat(e.amount) || 0); }, 0) + counter.total;
   document.getElementById('svc-breakdown-total').textContent =
     '$' + runningTotal.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 
