@@ -44,14 +44,33 @@ body { font-family: 'DM Sans', sans-serif; background: #1a1a1a; color: #fff; min
 #app-screen.active { display:block; }
 
 /* ── Header ── */
-header { background: #ffca05; padding: 0 2rem; display: flex; align-items: center; justify-content: space-between; height: 60px; position: sticky; top: 0; z-index: 10; border-bottom: 3px solid #d71736; }
-.logo { display: flex; align-items: center; gap: 10px; }
-.logo-mark { width: 34px; height: 34px; border-radius: 6px; background: #d71736; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #ffca05; }
-.logo-text { color: #1a1a1a; font-size: 16px; font-weight: 700; letter-spacing: -0.3px; }
+/* same layout as the Counter: logo, menus, name and Sign out on one row; a strip below with Counter on the left and the store picker on the right */
+header { background: #262626; color: #fff; padding: 12px 2rem 0; display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: 'logo nav user' 'strip strip strip'; align-items: center; column-gap: 24px; row-gap: 10px; position: sticky; top: 0; z-index: 10; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.logo { grid-area: logo; display: flex; align-items: center; gap: 10px; }
+.logo-mark { width: 34px; height: 34px; border-radius: 9px; background: #ffca05; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; color: #1a1a1a; }
+.logo-text { color: #fff; font-size: 19px; font-weight: 700; letter-spacing: -0.3px; }
+.sd-badge { background: #ffca05; color: #1a1a1a; font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 3px 8px; border-radius: 6px; }
+header nav { grid-area: nav; min-width: 0; }
 nav { display: flex; gap: 2px; }
-.nav-btn { padding: 6px 14px; border-radius: 6px; border: none; cursor: pointer; font-size: 13px; font-weight: 600; font-family: 'DM Sans', sans-serif; background: transparent; color: rgba(0,0,0,0.5); transition: all 0.15s; }
-.nav-btn.active { background: #d71736; color: #fff; }
-.nav-btn:hover:not(.active) { background: rgba(0,0,0,0.08); color: #1a1a1a; }
+.nav-btn { padding: 9px 12px; border-radius: 9px; border: none; cursor: pointer; font-size: 14px; font-weight: 600; font-family: 'DM Sans', sans-serif; background: transparent; color: rgba(255,255,255,0.75); transition: all 0.15s; white-space: nowrap; }
+.nav-btn.active { background: #ffca05; color: #1a1a1a; font-weight: 700; }
+.nav-btn:hover:not(.active) { background: rgba(255,255,255,0.08); color: #fff; }
+.sd-user { grid-area: user; display: flex; align-items: center; gap: 12px; }
+.sd-name { display: flex; flex-direction: column; text-align: right; line-height: 1.25; font-size: 13px; }
+.sd-name b { color: #fff; font-weight: 700; }
+.sd-name span { color: rgba(255,255,255,0.55); font-size: 12px; }
+.sd-signout { background: transparent; border: 1px solid rgba(255,255,255,0.25); color: #fff; font-size: 13px; font-weight: 700; padding: 8px 14px; border-radius: 9px; cursor: pointer; font-family: inherit; }
+.sd-signout:hover { background: rgba(255,255,255,0.08); }
+.sd-strip { grid-area: strip; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 -2rem; padding: 8px 2rem; background: rgba(0,0,0,0.25); border-top: 1px solid rgba(255,255,255,0.07); }
+#pos-switch { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 9px; background: #ffca05; color: #1a1a1a; font-size: 14px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+#sd-store { height: 34px; min-width: 260px; max-width: 340px; padding: 0 10px; border-radius: 10px; background: #111; color: #fff; border: 1px solid rgba(255,255,255,0.18); font-weight: 700; font-size: 14px; font-family: inherit; }
+.sd-store-one { font-weight: 700; font-size: 14px; color: #fff; padding: 6px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: #111; }
+/* the store comes from the top bar now, so the per-page store tiles are hidden (History keeps its own All / store filter) */
+#store-tiles, #customers-store-tiles, #log-store-tiles, #vault-store-tabs, .sel-store-col { display: none !important; }
+@media (max-width: 1000px) {
+  header { grid-template-columns: 1fr auto; grid-template-areas: 'logo user' 'nav nav' 'strip strip'; }
+  header nav { flex-wrap: wrap; }
+}
 
 /* ── Body ── */
 .body { max-width: 1060px; margin: 0 auto; padding: 2rem 1.5rem; }
@@ -239,7 +258,9 @@ tr:hover td { background: #fafaf8; }
 /* ── Mobile ── */
 @media (max-width: 600px) {
   .body { padding: 1rem; }
-  header { padding: 0 1rem; }
+  header { padding: 10px 1rem 0; }
+  .sd-strip { margin: 0 -1rem; padding: 8px 1rem; }
+  #sd-store { min-width: 0; width: 100%; }
   .logo-text { font-size: 14px; }
   .nav-btn { padding: 5px 8px; font-size: 11px; }
   .stats-row { gap: 8px; }
@@ -385,6 +406,7 @@ tr:hover td { background: #fafaf8; }
   <div class="logo">
     <div class="logo-mark">SD</div>
     <span class="logo-text">ShipDesk</span>
+    <span class="sd-badge">DHL</span>
   </div>
   <nav id="main-nav">
     <!-- Primary nav buttons injected by buildNav() after login -->
@@ -401,12 +423,13 @@ tr:hover td { background: #fafaf8; }
     <span id="followup-badge" style="display:none;position:absolute;top:4px;right:4px;background:#ef4444;color:#fff;font-size:10px;font-weight:800;border-radius:999px;min-width:17px;height:17px;line-height:17px;text-align:center;padding:0 4px;box-sizing:border-box;"></span>
     <span id="tasks-badge"    style="display:none;position:absolute;top:-6px;right:-6px;background:#fff;color:#d71736;font-size:10px;font-weight:800;border-radius:999px;min-width:17px;height:17px;line-height:17px;text-align:center;padding:0 4px;box-sizing:border-box;box-shadow:0 0 0 2px #f5c518;"></span>
   </nav>
-  <div style="display:flex;align-items:center;gap:8px;margin-left:12px;">
-    <a id="pos-switch" href="counter.html" target="shipdesk-pos" onclick="return openOtherApp('counter.html', 'shipdesk-pos')" title="Open ShipDesk Counter (opens in its own tab, you stay signed in)"
-     style="display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:8px;background:#1a1a1a;color:#ffca05;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap;flex:none;">
-    <i class="ti ti-cash-register"></i> Counter ↗</a>
-    <span id="header-user" style="font-size:12px;color:rgba(0,0,0,0.5);font-weight:500;"></span>
-    <button onclick="doLogout()" style="background:#d71736;border:none;color:#fff;font-size:12px;padding:6px 14px;border-radius:6px;cursor:pointer;font-family:inherit;font-weight:600;">Sign Out</button>
+  <div class="sd-user">
+    <span class="sd-name"><b id="header-user"></b><span id="header-role"></span></span>
+    <button class="sd-signout" onclick="doLogout()">Sign out</button>
+  </div>
+  <div class="sd-strip">
+    <a id="pos-switch" href="counter.html" target="shipdesk-pos" onclick="return openOtherApp(sdCounterUrl(), 'shipdesk-pos')" title="Open ShipDesk Counter on this store (opens in its own tab, you stay signed in)"><i class="ti ti-cash-register"></i> Counter ↗</a>
+    <span id="sd-store-wrap"></span>
   </div>
 </header>
 
@@ -419,9 +442,9 @@ tr:hover td { background: #fafaf8; }
       <p class="page-sub" style="margin-bottom:1.25rem;">Compare your DHL report against the store log to verify every shipment and drop-off.</p>
 
       <div class="card">
-        <p class="section-label">1. Select store &amp; period</p>
+        <p class="section-label">1. Select period <span style="font-weight:500;opacity:.6;">(store: the one picked in the top bar)</span></p>
         <div class="row">
-          <div class="col">
+          <div class="col sel-store-col">
             <label class="field-label">Store</label>
             <select id="sel-store">
               <!-- Populated dynamically from STORES by rebuildStoreDropdowns() -->
@@ -1960,6 +1983,8 @@ async function onSignedIn(user) {
         var role = _currentProfile.role;
         var name = (_currentProfile.first_name || '') + ' ' + (_currentProfile.last_name || '');
         if (headerUser) headerUser.textContent = name.trim() || user.email;
+        var headerRole = document.getElementById('header-role'); if (headerRole) headerRole.textContent = role;
+        SD_STORE = null; sdApplyStore(); sdRenderStorePicker();
         console.log('Profile loaded:', role);
 
         // Build role-specific nav
@@ -1971,6 +1996,7 @@ async function onSignedIn(user) {
         if (role === 'associate') {
           _activeDashStore = _currentProfile.store_id;
           _customersStoreId = _currentProfile.store_id;
+          sdApplyStore();
           buildCustomersStoreTiles();
           var lastTab = 'dashboard';
           try { lastTab = localStorage.getItem('dhl_active_tab') || 'dashboard'; } catch(e) {}
@@ -2008,6 +2034,7 @@ async function onSignedIn(user) {
           STORES[s.id] = { name: s.name, entity_name: s.entity_name || '', location: s.location, address: s.address || '', timezone: s.timezone || 'America/Denver' };
         });
         rebuildStoreDropdowns();
+        sdApplyStore(); sdRenderStorePicker();
         buildStoreTiles();
         buildCustomersStoreTiles();
         // Reset overview init flag so it picks up all stores when opened
@@ -2250,7 +2277,7 @@ function getLogStoreId() {
   if (_currentProfile && _currentProfile.role === 'associate') {
     return _currentProfile.store_id;
   }
-  return _logStoreId || (_currentProfile ? _currentProfile.store_id : Object.keys(STORES)[0]);
+  return sdStore() || _logStoreId || (_currentProfile ? _currentProfile.store_id : Object.keys(STORES)[0]);
 }
 
 function updateLogStoreLabel() {
@@ -2872,7 +2899,7 @@ async function onCfFirstInput(val) {
   clearTimeout(_cfAutoTimer);
   if (val.length < 2) { hideCfDropdown(); return; }
   _cfAutoTimer = setTimeout(async function() {
-    var storeId = (_currentProfile && _currentProfile.store_id) || null;
+    var storeId = window._cfPrefillStore || _customersStoreId || sdStore() || (_currentProfile && _currentProfile.store_id) || null;
     if (!storeId) return;
     var res = await withTimeout(
       getSB().from('customer_log')
@@ -4528,7 +4555,7 @@ async function showTab(tab) {
     _tabInitialized.dashboard = true;
   }
   if (tab === 'customers') {
-    if (!_customersStoreId) _customersStoreId = _currentProfile ? _currentProfile.store_id : Object.keys(STORES)[0];
+    _customersStoreId = sdStore() || _customersStoreId || (_currentProfile ? _currentProfile.store_id : Object.keys(STORES)[0]);
     buildCustomersStoreTiles();
     // Always refresh data when opening the tab so follow-up state is current
     await renderCustomers();
@@ -5789,6 +5816,52 @@ try { window.name = 'shipdesk'; } catch (e) {}
 // switching between ShipDesk and the Counter: bring the other one forward if it's open, open it once if not.
 // Browsers only bring a tab to the front when it's opened by name during the click, so an open tab gets
 // window.open(its own address + '#sd…', name): a jump within the page, no reload, nothing lost.
+// ── One store for the whole app: picked in the top bar, used by every page and by the Counter ──
+var SD_STORE = null;
+function sdRole() { return (_currentProfile && _currentProfile.role) || 'associate'; }
+function sdStores() {
+  var ids = Object.keys(STORES || {});
+  if (sdRole() === 'associate' && _currentProfile && _currentProfile.store_id) return ids.indexOf(_currentProfile.store_id) > -1 ? [_currentProfile.store_id] : [];
+  return ids;
+}
+function sdStore() {
+  var ok = sdStores();
+  if (SD_STORE && ok.indexOf(SD_STORE) > -1) return SD_STORE;
+  var saved = null; try { saved = localStorage.getItem('sd_store'); } catch (e) {}
+  var mine = _currentProfile && _currentProfile.store_id;
+  SD_STORE = ok.indexOf(saved) > -1 ? saved : ok.indexOf(mine) > -1 ? mine : (ok[0] || mine || null);
+  return SD_STORE;
+}
+// point every page's store at the top-bar store
+function sdApplyStore() {
+  var sid = sdStore(); if (!sid) return;
+  _activeDashStore = sid; _customersStoreId = sid; _logStoreId = sid; _vaultStoreId = sid;
+  var rs = document.getElementById('sel-store'); if (rs && rs.querySelector('option[value="' + sid + '"]')) rs.value = sid;
+}
+function sdRenderStorePicker() {
+  var wrap = document.getElementById('sd-store-wrap'); if (!wrap) return;
+  var ids = sdStores(), sid = sdStore();
+  if (ids.length <= 1) { wrap.innerHTML = sid && STORES[sid] ? '<span class="sd-store-one">' + escHtml(STORES[sid].name + ' · ' + STORES[sid].location) + '</span>' : ''; return; }
+  wrap.innerHTML = '<select id="sd-store" aria-label="Store" onchange="sdSetStore(this.value)">' + ids.map(function (id) {
+    return '<option value="' + id + '"' + (id === sid ? ' selected' : '') + '>' + escHtml(STORES[id].name + ' · ' + STORES[id].location) + '</option>';
+  }).join('') + '</select>';
+}
+function sdSetStore(sid) {
+  if (sdStores().indexOf(sid) < 0) return;
+  SD_STORE = sid;
+  try { localStorage.setItem('sd_store', sid); localStorage.setItem('counter_store', sid); } catch (e) {}
+  sdApplyStore(); sdRenderStorePicker();
+  var tab = 'dashboard'; try { tab = localStorage.getItem('dhl_active_tab') || 'dashboard'; } catch (e) {}
+  if (tab === 'log' && typeof selectLogStore === 'function') { selectLogStore(sid); return; }
+  if (tab === 'customers' && typeof selectCustomersStore === 'function') { selectCustomersStore(sid); return; }
+  if (tab === 'dashboard' && typeof selectDashStore === 'function') { selectDashStore(sid); return; }
+  if (tab === 'goals' && typeof renderGoals === 'function') { renderGoals(_goalsYm); return; }
+  if (_tabInitialized) _tabInitialized[tab] = false;
+  showTab(tab);
+}
+// the Counter opens on the same store (a Counter tab that is already open keeps its own store and is just brought forward)
+function sdCounterUrl() { var sid = sdStore(); return 'counter.html' + (sid ? '?store=' + encodeURIComponent(sid) : ''); }
+
 function openOtherApp(url, name) {
   var w = null;
   try { w = window.open('', name); } catch (e) {}
@@ -7793,7 +7866,7 @@ function selectDashStore(storeId) {
 // ── Store Dashboard ───────────────────────────────────────────────────────────
 async function renderDashboard() {
   var storeIds = Object.keys(STORES);
-  if (!_activeDashStore) _activeDashStore = storeIds[0];
+  _activeDashStore = sdStore() || _activeDashStore || storeIds[0];
   var storeId = _activeDashStore;
   buildStoreTiles();
   var store   = STORES[storeId];
@@ -8734,6 +8807,8 @@ async function renderGoals(ymParam) {
   var storeOrder = myStore && STORES[myStore]
     ? [myStore].concat(allStoreKeys.filter(function(s) { return s !== myStore; }))
     : allStoreKeys;
+  // the store picked in the top bar
+  var _sdGoal = sdStore(); if (_sdGoal && STORES[_sdGoal]) storeOrder = [_sdGoal];
 
   // Load goals from Supabase for this month
   await Promise.all([loadAllGoals(ym), loadCounterSales(ym), loadCashGate(ym)]);
@@ -10150,7 +10225,7 @@ var _vaultRows = {}; // cache rows by id for safe edit access
 async function loadVault() {
   var profile = _currentProfile || {};
   var storeIds = Object.keys(STORES);
-  if (!_vaultStoreId) _vaultStoreId = profile.store_id || storeIds[0];
+  _vaultStoreId = sdStore() || _vaultStoreId || profile.store_id || storeIds[0];
 
   // Build store tabs
   var tabsEl = document.getElementById('vault-store-tabs');
@@ -11925,7 +12000,7 @@ async function deleteTask(id) {
 ══════════════════════════════════════════════ */
 async function loadStoreInfo() {
   var profile = _currentProfile || {};
-  var storeId = profile.store_id;
+  var storeId = sdStore() || profile.store_id;
   if (!storeId) return;
 
   var listEl = document.getElementById('storeinfo-list');
