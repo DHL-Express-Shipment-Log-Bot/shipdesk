@@ -525,6 +525,8 @@ function role() { return S.profile ? S.profile.role : 'associate'; }
 function isOwner() { return role() === 'owner'; }
 function isAdmin() { return role() === 'owner' || role() === 'manager'; }
 function canEditStore() { return isOwner() || (role() === 'manager' && (S.myStores || [S.profile.store_id]).indexOf(S.store) > -1); }
+// associates can add new products and departments at their own store (changing existing ones stays with managers)
+function canAddProducts() { return isAdmin() || (role() === 'associate' && (S.myStores || [S.profile && S.profile.store_id]).indexOf(S.store) > -1); }
 function multiStore() { return S.stores.length > 1; }
 function storeName(id) { var s = S.stores.find(function (x) { return x.id === id; }); return s ? (s.name || s.id) : (id || ''); }
 function storeLabel(id) {
@@ -704,7 +706,7 @@ function renderProducts() {
   $('view').innerHTML =
     '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Products and prices</h1>' +
     '<div class="sub">Prices and tax for <b>' + esc(storeLabel(S.store)) + '</b> · one product list for all stores · ' + S.prods.length + ' products in ' + S.depts.length + ' departments</div></div>' +
-    (admin ? '<div style="margin-left:auto"><button class="btn y" data-act="newProduct">+ New product</button></div>' : '') + '</div>' +
+    (canAddProducts() ? '<div style="margin-left:auto"><button class="btn y" data-act="newProduct">+ New product</button></div>' : '') + '</div>' +
     '<div id="pbar"></div>' +
     '<div class="layout"><nav class="side" id="deptNav" aria-label="Departments"></nav>' +
     '<section class="content">' +
@@ -725,7 +727,9 @@ function renderBar() {
   var bad = d.filter(function (id) { var n = num(S.edits[id]); return n !== null && (isNaN(n) || n < 0); });
   var priced = S.prods.filter(function (p) { return priceOf(p) !== ''; }).length;
   if (!isAdmin()) {
-    el.innerHTML = '<div class="bar"><div><div class="t">Read only</div><div class="sub">Only owners and managers can change prices, products or departments.</div></div></div>';
+    el.innerHTML = canAddProducts()
+      ? '<div class="bar"><div><div class="t">You can add new products and departments</div><div class="sub">Changing or deleting existing products, prices, departments and tax is for owners and managers.</div></div></div>'
+      : '<div class="bar"><div><div class="t">Read only</div><div class="sub">Only owners and managers can change prices, products or departments.</div></div></div>';
     return;
   }
   el.innerHTML = '<div class="bar' + (d.length ? ' dirty' : '') + '"><div style="flex:1 1 420px;min-width:0">' +
@@ -741,7 +745,7 @@ function renderDeptNav() {
   var stock = S.depts.filter(function (d) { return c[d.id]; }), svc = S.depts.filter(function (d) { return !c[d.id]; });
   $('deptNav').innerHTML = '<div class="hd">Departments with products</div>' + stock.map(btn).join('') +
     '<div class="hd" style="margin-top:8px">Services and carriers (no stock)</div>' + svc.map(btn).join('') +
-    (isAdmin() ? (S.addingDept
+    (canAddProducts() ? (S.addingDept
       ? '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 4px 4px"><span class="fld"><input id="newDept" aria-label="New department name" placeholder="Department name"></span><div class="row" style="gap:6px"><button class="btn" style="flex:1" data-act="cancelNewDept">Cancel</button><button class="btn y" style="flex:1" data-act="addDept">Add</button></div></div>'
       : '<button class="btn" style="margin-top:8px;border-style:dashed" data-act="startNewDept">+ New department</button>') : '');
   if (S.addingDept && $('newDept')) $('newDept').focus();
@@ -813,8 +817,8 @@ function renderTable() {
 function renderDrawer() {
   var el = $('drawer'); if (!el) return;
   var h = '';
-  if (S.drawer && isAdmin()) {
-    var f = S.drawer, isNew = f.id == null, edit = canEditStore();
+  if (S.drawer && (isAdmin() || (S.drawer.id == null && canAddProducts()))) {
+    var f = S.drawer, isNew = f.id == null, edit = canEditStore() || (isNew && canAddProducts());
     h += '<section class="card edit"><div class="row" style="justify-content:space-between"><h2>' + (isNew ? 'New product' : 'Edit product') + '</h2><span class="sub">' + esc(storeLabel(S.store)) + '</span></div>' +
       '<label class="lb"><span>Product name</span><span class="fld"><input id="f_name" value="' + esc(f.name) + '"></span></label>' +
       '<label class="lb"><span>SKU or barcode</span><span class="fld"><input id="f_sku" value="' + esc(f.sku) + '" placeholder="Scan or type"></span></label>' +
@@ -825,7 +829,7 @@ function renderDrawer() {
       '<label class="lb"><span>Reorder level</span><span class="fld"><input id="f_ro" value="' + esc(f.reorder_level) + '" inputmode="numeric"></span></label>' +
       '<div class="lb" style="display:flex;flex-direction:column;gap:6px"><span style="font-size:12px;font-weight:600;color:var(--mute)">On hand here</span><b style="height:44px;display:flex;align-items:center;font-size:15px">' + (isNew ? 0 : (S.stock[f.id] || 0)) + '</b></div></div>' +
       '<div class="sub">The product list is shared by all stores. Price and counter button are for this store only. On hand changes through receiving stock or an adjustment with a reason.</div>' +
-      (edit ? '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="f_pin"' + (f.pinned ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Counter button at this store</span></label>' : '') +
+      (canEditStore() ? '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="f_pin"' + (f.pinned ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Counter button at this store</span></label>' : '') +
       '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="closeDrawer">Cancel</button><button class="btn y" style="flex:1" data-act="saveProduct"' + (S.busy ? ' disabled' : '') + '>' + (isNew ? 'Add product' : 'Save product') + '</button></div>' +
       (!isNew ? (S.confirmDel
         ? '<div class="danger"><b>Delete ' + esc(f.name) + '?</b><div class="sub">It comes off the product list and counter buttons at every store. Past sales keep their record. The deletion is logged.</div><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="keepProduct">Keep it</button><button class="btn redf" style="flex:1" data-act="deleteProduct">Delete</button></div></div>'
@@ -911,6 +915,16 @@ async function saveProduct() {
   var pin = $('f_pin') ? $('f_pin').checked : f.pinned;
   var rec = { name: name, sku: sku || null, department_id: dept, cost: cost === null ? 0 : Math.round(cost * 100) / 100, reorder_level: ro === null ? 0 : ro };
   S.busy = true; renderDrawer();
+  if (isNew && !isAdmin()) {
+    try {
+      await run(sb.rpc('pos_add_product', { p_store: S.store, p_name: name, p_sku: sku || null, p_department: dept, p_cost: rec.cost, p_reorder: rec.reorder_level,
+        p_price: price === null ? null : Math.round(price * 100) / 100 }));
+      await loadCatalog(); await reloadStoreKeepEdits();
+      S.drawer = null; S.dept = dept; S.q = ''; if ($('search')) $('search').value = '';
+      toast('Product added');
+    } catch (e) { fail(e); }
+    S.busy = false; return renderProducts();
+  }
   try {
     var id = f.id;
     if (isNew) { var ins = await run(sb.from('pos_products').insert(rec).select('id').single()); id = ins.id; }
@@ -971,9 +985,8 @@ async function addDept() {
   var name = ($('newDept').value || '').trim(); if (!name) return;
   if (S.depts.some(function (d) { return d.name.toLowerCase() === name.toLowerCase(); })) return toast('That department already exists', true);
   try {
-    var sort = S.depts.reduce(function (m, d) { return Math.max(m, d.sort || 0); }, 0) + 1;
-    var row = await run(sb.from('pos_departments').insert({ name: name, sort: sort }).select('id').single());
-    S.addingDept = false; await loadCatalog(); S.dept = row.id; S.q = '';
+    var id = await run(sb.rpc('pos_add_department', { p_name: name }));
+    S.addingDept = false; await loadCatalog(); S.dept = Number(id); S.q = '';
     toast('Department added'); renderProducts();
   } catch (e) { fail(e); }
 }
@@ -3147,6 +3160,16 @@ function planCalc(level, term, names, biz, isOpen) {
   return { ok: !missing.length, missing: missing, monthly: monthly || 0, addons: addons, paid: paid, covered: covered, amount: ((monthly || 0) + addons) * paid };
 }
 
+// a new box's term starts on the 1st: from today to the month end is charged per day (today included)
+function mbProrate(today, monthly) {
+  var d = new Date(today + 'T12:00:00'), dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  var iso = function (x) { return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+  if (d.getDate() === 1) return { days: 0, amount: 0, termStart: today };
+  var days = dim - d.getDate() + 1, last = new Date(d.getFullYear(), d.getMonth(), dim, 12), next = new Date(d.getFullYear(), d.getMonth() + 1, 1, 12);
+  return { days: days, dim: dim, from: today, to: iso(last), amount: Math.round(monthly * days / dim), termStart: iso(next) };
+}
+function prorateLabel(pr) { var a = new Date(pr.from + 'T12:00:00'), b = new Date(pr.to + 'T12:00:00'); return a.toLocaleDateString([], { month: 'short', day: 'numeric' }) + '–' + b.getDate() + ' (' + pr.days + (pr.days === 1 ? ' day' : ' days') + ')'; }
+
 async function loadBoard() {
   var r = await run(sb.rpc('pos_mailbox_board', { p_store: S.store }));
   MB.boxes = r.boxes || []; MB.today = r.today;
@@ -3449,9 +3472,10 @@ function planModal(mode) {
   var pc = planCalc(M.level, M.term, M.names, M.biz, isOpen);
   var setup = isOpen ? mbSetupFee(M.level) : 0;
   var late = !isOpen && b.status === 'late' ? (setC('mb_late_fee') || 0) : 0;
-  var start = isOpen ? MB.today : nextDayISO(b.paid_through);
+  var pr = isOpen ? mbProrate(MB.today, pc.monthly + pc.addons) : null;
+  var start = isOpen ? pr.termStart : nextDayISO(b.paid_through);
   var through = addMonthsISO(start, pc.covered);
-  var total = pc.amount + setup + (M.waive ? 0 : late);
+  var total = pc.amount + (pr ? pr.amount : 0) + setup + (M.waive ? 0 : late);
   var cust = isOpen ? T.customer : { id: b.customer_id, first_name: b.first_name, last_name: b.last_name, business_name: b.business_name, phone: b.phone, email: b.email };
   var seg = function (act, items, cur) { return '<div class="seg">' + items.map(function (x) { return '<button data-act="' + act + '" data-v="' + x[0] + '" class="' + (x[0] === cur ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>'; };
   var free = setN('mb_free_months', 2);
@@ -3471,10 +3495,11 @@ function planModal(mode) {
     '<div class="row" style="gap:8px;justify-content:space-between"><span>Additional mail names</span><div class="qty"><button data-act="planAdd" data-k="names" data-d="-1" aria-label="One less name">−</button><span>' + M.names + '</span><button data-act="planAdd" data-k="names" data-d="1" aria-label="One more name">+</button></div></div>' +
     '<div class="row" style="gap:8px;justify-content:space-between"><span>Additional business</span><div class="qty"><button data-act="planAdd" data-k="biz" data-d="-1" aria-label="One less business">−</button><span>' + M.biz + '</span><button data-act="planAdd" data-k="biz" data-d="1" aria-label="One more business">+</button></div></div>' +
     (pc.ok ? '<div>' +
+      (pr && pr.days ? '<div class="kv"><span>This month, prorated ' + esc(prorateLabel(pr)) + '</span><b>' + $c(pr.amount) + '</b></div>' : '') +
       '<div class="kv"><span>' + esc(levelName(M.level)) + ' ' + $c(pc.monthly) + (pc.addons ? ' + add-ons ' + $c(pc.addons) : '') + ' × ' + pc.paid + ' months</span><b>' + $c(pc.amount) + '</b></div>' +
       (setup ? '<div class="kv"><span>Setup fee</span><b>' + $c(setup) + '</b></div>' : '') +
       (late ? '<div class="kv"><span' + (M.waive ? ' style="text-decoration:line-through"' : '') + '>Late fee</span><b' + (M.waive ? ' style="text-decoration:line-through;color:var(--dim)"' : ' style="color:var(--pink)"') + '>' + $c(late) + '</b></div>' : '') +
-      '<div class="kv"><span>Covers</span><span>' + esc(fmtD(start)) + ' – ' + esc(fmtD(through)) + '</span></div>' +
+      '<div class="kv"><span>' + (pr && pr.days ? 'Term' : 'Covers') + '</span><span>' + esc(fmtD(start)) + ' – ' + esc(fmtD(through)) + '</span></div>' +
       '<div class="kv" style="font-size:18px"><b>Adds to the ticket</b><b style="color:var(--y)">' + $c(total) + '</b></div></div>'
       : '<div class="danger"><b>Set these prices for this store first</b><div class="sub">' + esc(pc.missing.join(', ')) + '. ' + (isAdmin() ? 'Settings > Mailboxes.' : 'Ask a manager to set them in Settings.') + '</div></div>') +
     (late ? (M.waive ? '<label class="lb"><span>Reason for waiving the late fee</span><span class="fld"><input id="waiveWhy" value="' + esc(M.waiveWhy) + '"></span></label><button class="btn" data-act="planWaive">Charge the late fee</button>'
@@ -3528,8 +3553,11 @@ function planOk() {
       months_covered: pc.covered, monthly_rate: pc.monthly / 100, amount: pc.amount / 100, late_fee: M.waive ? 0 : late / 100,
       late_fee_waived: !!(late && M.waive), waived_amount: late && M.waive ? late / 100 : 0, waive_reason: late && M.waive ? M.waiveWhy.trim() : null };
     if (isOpen && M.agreement) action.agreement = M.agreement;
+    var pr = isOpen ? mbProrate(MB.today, pc.monthly + pc.addons) : null;
+    if (pr && pr.days) { action.prorated_days = pr.days; action.prorated_amount = pr.amount / 100; action.term_start = pr.termStart; }
     T.mode = 'sale';
     T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · ' + levelName(M.level) + ' Box · ' + termName(M.term, pc.covered) + (M.names || M.biz ? ' · add-ons' : ''), qty: 1, price: pc.amount, disc: null, mbGroup: g, mbAction: action });
+    if (pr && pr.days) T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · ' + prorateLabel(pr) + ' prorated', qty: 1, price: pr.amount, disc: null, mbGroup: g });
     if (isOpen && mbSetupFee(M.level)) T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · Setup fee', qty: 1, price: mbSetupFee(M.level), disc: null, mbGroup: g });
     if (late && !M.waive) T.lines.push({ key: ++_lineKey, product_id: null, department_id: md, description: 'Box ' + b.number + ' · Late fee', qty: 1, price: late, disc: null, mbGroup: g });
     closeModal(); toast('Box ' + b.number + ' added to the ticket');
@@ -3604,7 +3632,9 @@ async function agrData(src) {
   if (src.mode === 'open') {
     var M = src.M, pc = planCalc(M.level, M.term, M.names, M.biz, true);
     d.cust = T.customer; d.level = M.level; d.term = M.term; d.box = boxById(M.box).number;
-    d.months = pc.covered; d.start = MB.today; d.end = addMonthsISO(MB.today, pc.covered); d.price = pc.amount;
+    var pr = mbProrate(MB.today, pc.monthly + pc.addons);
+    d.months = pc.covered; d.start = MB.today; d.termStart = pr.termStart; d.end = addMonthsISO(pr.termStart, pc.covered); d.price = pc.amount;
+    if (pr.days) { d.prorate = pr.amount; d.prorateTxt = prorateLabel(pr); }
     d.people = M.people.map(function (n) { return n.name; }); d.biz = M.businesses.map(function (n) { return n.name; });
     d.extraNames = M.names; d.extraBiz = M.biz;
   } else {
@@ -3670,7 +3700,7 @@ function agreementHtml(d, f) {
      '<div class="a-hl"><span class="k">PLAN</span><strong>' + e(plan) + '</strong></div>' +
      '<div><span class="k">TERM</span><strong>' + (d.term === 'm2m' ? 'Month to month' : d.term + ' months' + (d.term === '12' ? ' (+' + (d.months - 12) + ' free)' : '')) + '</strong></div>' +
      '<div><span class="k">PLAN PRICE PAID</span><strong>' + (d.price == null ? '—' : agrMoney(d.price)) + '</strong></div>' +
-     '<div><span class="k">START</span><strong>' + e(agrLong(d.start)) + '</strong></div>' +
+     '<div><span class="k">START</span><strong>' + e(agrLong(d.start)) + '</strong>' + (d.prorate != null ? '<small style="display:block;font-size:10.5px;color:#555">' + e(d.prorateTxt) + ' prorated ' + agrMoney(d.prorate) + ' · term from ' + e(agrLong(d.termStart)) + '</small>' : '') + '</div>' +
      '<div><span class="k">SERVICE THROUGH</span><strong>' + e(agrLong(d.end)) + '</strong></div>' +
      '<div><span class="k">KEYS ISSUED</span><strong>' + keys + '</strong></div>' +
      '<div><span class="k">SETUP FEE</span><strong>' + (d.setup ? agrMoney(d.setup) : 'Waived') + '</strong></div>' +
