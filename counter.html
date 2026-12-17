@@ -240,6 +240,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .shc span{font-size:11px;color:var(--mute)}
 .sexp{display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:var(--panel);border:1px dashed var(--line2);border-radius:14px;padding:12px 16px}
 .linkbtn{background:none;border:0;color:#fff;font:inherit;font-weight:700;cursor:pointer;padding:0;text-align:left}
+.clubbar{display:flex;align-items:center;gap:8px;justify-content:space-between;margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(var(--y-rgb),0.08);font-size:13px}
 .comlist{display:flex;flex-direction:column;background:var(--field);border-radius:10px;padding:4px 12px}
 #comBody table.t{min-width:0;border:0;background:transparent;border-radius:0}
 #comBody table.t th,#comBody table.t td{padding:8px 10px}
@@ -487,6 +488,7 @@ var SECTIONS = [
       { label: 'Other payments', inputs: [{ k: 'qb_acct_other', type: 'text' }] },
       { label: 'Sales', help: 'Each department is its own line on this account', inputs: [{ k: 'qb_acct_sales', type: 'text' }] },
       { label: 'Sales tax', help: 'For example Sales Tax Payable', inputs: [{ k: 'qb_acct_tax', type: 'text' }] },
+      { label: 'Store credit', help: 'A liability account: store credit used is a debit, credit given on a refund is a credit', inputs: [{ k: 'qb_acct_credit', type: 'text' }] },
       { label: 'Differences', help: 'Only used if payments and sales don\u2019t match to the cent', inputs: [{ k: 'qb_acct_diff', type: 'text' }] },
       { label: 'Location', help: 'The QuickBooks location for this store. Leave empty to use the store name.', inputs: [{ k: 'qb_location', type: 'text' }] }] }] },
   { id: 'square', label: 'Square', groups: [] },
@@ -1376,7 +1378,7 @@ function perkLabel(l) {
   return l.perk === 'ship' || l.perk === 'print' ? lv + ' plan: ' + l.disc.value + '% off' : lv + ' plan: ' + l.perkQty + ' free';
 }
 function needsApproval(l) {
-  if (role() !== 'associate' || !l.disc || l.perk) return false;
+  if (role() !== 'associate' || !l.disc || l.perk || l.perksCode) return false;
   var c = lineCalc(l), lim = discLimit();
   if (c.disc === 0) return false;
   return lim === null || Math.abs(c.disc) * 100 > lim * Math.abs(c.gross);
@@ -1508,15 +1510,152 @@ function addProduct(id) {
   renderTicket();
 }
 
+// ---------- Perks: the customer's points, rewards and offers, and points added when the ticket is paid ----------
+function clubCall(body) {
+  return sb.functions.invoke('perks', { body: Object.assign({ store: S.store }, body) }).then(async function (r) { var e = await fnError(r); if (e) throw new Error(e); return r.data; });
+}
+function phone10(p) { var d = String(p || '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; }
+function clubSync() {
+  var cid = T.customer && T.customer.id, ph = phone10(T.customer && T.customer.phone);
+  if (T.club && T.club.manual) return;                          // a card scanned without a customer stays
+  if (!cid || !ph) { if (T.club && !T.lines.some(function (l) { return l.perksCode; })) T.club = null; return; }
+  if (T.club && T.club.cid === cid) return;
+  T.club = { cid: cid, loading: true };
+  clubCall({ action: 'lookup', phone: ph, customer_id: cid }).then(function (d) {
+    if (!T.club || T.club.cid !== cid) return; T.club = { cid: cid, member: d.member || null }; renderTicket();
+  }, function (e) { if (!T.club || T.club.cid !== cid) return; T.club = { cid: cid, error: e.message }; renderTicket(); });
+}
+function clubHtml() {
+  var c = T.club;
+  if (!c) return T.customer && T.customer.id ? '' : '<button class="linkbtn" style="margin-top:8px;font-size:13px" data-act="clubFind">Perks card or phone number</button>';
+  if (c.loading) return '<div class="clubbar sub">Perks…</div>';
+  if (c.error) return '<div class="clubbar sub">Perks unavailable: ' + esc(c.error) + '</div>';
+  if (!c.member) return '<div class="clubbar"><span class="sub">Not in Perks yet</span><button class="btn sm" data-act="clubJoin">Join Perks</button></div>';
+  var m = c.member, can = (m.rewards || []).some(function (r) { return r.ok; }) || (m.monthly && !m.monthly.used && !m.monthly.double) || m.cross;
+  return '<div class="clubbar"><span><b>Perks</b> ' + esc(m.id) + ' · ' + esc((m.tier && m.tier.short) || '') + ' · <b>' + Number(m.points).toLocaleString() + ' pts</b>' + (m.promo ? ' · ' + esc(m.promo) : '') + '</span>' +
+    '<button class="btn sm' + (can ? ' y' : '') + '" data-act="clubOpen">' + (can ? 'Rewards' : 'Perks') + '</button></div>';
+}
+function clubModal() {
+  var m = T.club && T.club.member; if (!m) return;
+  S.modal = { type: 'club' };
+  var rw = (m.rewards || []).map(function (r) {
+    return '<div class="kv"><span><b>' + esc(r.name) + '</b> <span class="sub">' + r.pts + ' points</span></span><button class="btn sm' + (r.ok ? ' y' : '') + '" data-act="clubRedeem" data-i="' + r.index + '"' + (r.ok ? '' : ' disabled') + '>Use</button></div>';
+  }).join('');
+  var mo = m.monthly, x = m.cross;
+  modal('<h2>Perks · ' + esc(m.name) + '</h2><div class="sub">' + esc(m.id) + ' · ' + esc((m.tier && m.tier.name) || '') + ' · ' + Number(m.points).toLocaleString() + ' points' + (m.visits ? ' · ' + m.visits + ' visits' : '') + '</div>' +
+    '<section class="card" style="display:flex;flex-direction:column;gap:4px;background:var(--field)"><b>Points rewards</b>' + rw + (m.redeemedToday ? '<div class="sub">One reward per visit: they already used one today.</div>' : '') + '</section>' +
+    (mo ? '<section class="card" style="display:flex;flex-direction:column;gap:6px;background:var(--field)"><b>This month</b><div class="kv"><span>' + esc(mo.name) + '</span>' +
+      (mo.double ? '<span class="sub">Added to the points</span>' : mo.used ? '<span class="sub">Used</span>' : '<button class="btn sm y" data-act="clubOffer" data-k="monthly">' + (mo.giveaway ? 'Enter' : 'Use') + '</button>') + '</div></section>' : '') +
+    (x ? '<section class="card" style="display:flex;flex-direction:column;gap:6px;background:var(--field)"><b>Personal offer</b><div class="kv"><span>' + esc(x.name) + ' <span class="sub">' + esc(x.why || '') + '</span></span><button class="btn sm y" data-act="clubOffer" data-k="cross">Use</button></div></section>' : '') +
+    '<div class="sub">Points for this sale go on their card when it\u2019s paid.</div><div class="row"><button class="btn" style="flex:1" data-act="closeModal">Close</button></div>');
+}
+// a points reward: $ off, spread over the lines that have no discount yet (largest first)
+function clubApplyReward(code, label, valueCents) {
+  var left = valueCents, eligible = T.lines.filter(function (l) { return l.qty > 0 && !l.disc && !l.mbGroup; }).sort(function (a, b) { return lineCalc(b).net - lineCalc(a).net; });
+  eligible.forEach(function (l) { if (left <= 0) return; var take = Math.min(left, lineCalc(l).net); if (take <= 0) return; l.disc = { type: 'amt', value: take / 100 }; l.perksCode = code; l.perksLabel = label; left -= take; });
+  return valueCents - left;
+}
+// what a monthly or personal offer likely applies to: { type, value, free, re }
+function offerGuess(label) {
+  var t = String(label || '').toLowerCase(), g = { type: 'pct', value: '', free: 0, re: null, min: 0 }, m;
+  if ((m = /(\d+)%\s*off\s+(.+)/.exec(t))) { g.type = 'pct'; g.value = m[1]; t = m[2]; }
+  else if ((m = /\$(\d+)\s*off\s+(.+?)(?:\s+of\s+\$(\d+)\+)?$/.exec(t))) { g.type = 'amt'; g.value = m[1]; g.min = Number(m[3] || 0) * 100; t = m[2]; }
+  else if (/no setup fee/.test(t)) { g.type = 'pct'; g.value = '100'; g.re = /setup/; return g; }
+  else if ((m = /(\d+)\s*(?:lbs? of )?free\s+(.+)/.exec(t))) { g.type = 'free'; g.free = Number(m[1]); t = m[2]; }
+  g.re = /international/.test(t) ? /international/ : /professional packing|pro packing/.test(t) ? /pro\s*pack|packing service/ : /packing supplies/.test(t) ? /packing material|supplies|box/ :
+    /business card/.test(t) ? /business card/ : /banner|poster/.test(t) ? /banner|poster/ : /cop(y|ies)/.test(t) ? /cop(y|ies)/ : /shred/.test(t) ? /shred/ :
+    /shipping/.test(t) ? /usps|ups|fedex|dhl|ship|ground|express|priority|postage/ : /mailbox/.test(t) ? /mailbox/ : null;
+  return g;
+}
+function lineText(l) { return ((deptById(l.department_id) || {}).name + ' ' + l.description).toLowerCase(); }
+function offerModal(code, label) {
+  var g = offerGuess(label);
+  var cand = T.lines.filter(function (l) { return l.qty > 0 && !l.disc; });
+  S.modal = { type: 'clubOffer', code: code, label: label, g: g };
+  modal('<h2>Apply the offer</h2><div class="sub"><b>' + esc(label) + '</b> · code ' + esc(code) + '</div>' +
+    (cand.length ? '<div class="sub">Tick the items it applies to.</div><div style="display:flex;flex-direction:column;gap:4px">' + cand.map(function (l) {
+      var on = g.re && g.re.test(lineText(l));
+      return '<label class="kv" style="cursor:pointer"><span><input type="checkbox" data-ol="' + l.key + '"' + (on ? ' checked' : '') + '> ' + esc(l.description) + ' <span class="sub">' + Math.abs(l.qty) + ' × ' + $c(l.price) + '</span></span><b>' + $c(lineCalc(l).net) + '</b></label>';
+    }).join('') + '</div>' +
+      '<div class="row" style="gap:8px"><div class="seg" role="group" aria-label="Kind of discount" style="width:auto"><button data-act="offType" data-t="pct" class="' + (g.type === 'pct' ? 'on' : '') + '">% off</button><button data-act="offType" data-t="amt" class="' + (g.type === 'amt' ? 'on' : '') + '">$ off</button><button data-act="offType" data-t="free" class="' + (g.type === 'free' ? 'on' : '') + '">Free items</button></div>' +
+      '<span class="fld" style="width:120px"><input id="offVal" inputmode="decimal" value="' + esc(g.type === 'free' ? g.free : g.value) + '" aria-label="Amount"></span></div>' +
+      (g.min ? '<div class="sub">For ' + $c(g.min) + ' or more on those items.</div>' : '')
+      : '<div class="empty">Add the items to the ticket first.</div>') +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="offCancel">Don\u2019t use it</button><button class="btn y" style="flex:2" data-act="offOk"' + (cand.length ? '' : ' disabled') + '>Apply</button></div>');
+}
+function offerApply() {
+  var M = S.modal, g = M.g, v = num($('offVal').value), keys = Array.prototype.map.call(document.querySelectorAll('[data-ol]:checked'), function (x) { return Number(x.dataset.ol); });
+  var lines = T.lines.filter(function (l) { return keys.indexOf(l.key) > -1; });
+  if (!lines.length) return toast('Tick at least one item', true);
+  if (v === null || isNaN(v) || v <= 0) return toast('Enter the amount', true);
+  if (g.type === 'pct' && v > 100) return toast('A discount can\u2019t be over 100%', true);
+  var total = lines.reduce(function (a, l) { return a + lineCalc(l).net; }, 0);
+  if (g.min && total < g.min) return toast('This offer needs ' + $c(g.min) + ' or more on those items', true);
+  if (g.type === 'pct') lines.forEach(function (l) { l.disc = { type: 'pct', value: v }; });
+  else if (g.type === 'amt') { var left = Math.round(v * 100); lines.sort(function (a, b) { return lineCalc(b).net - lineCalc(a).net; }).forEach(function (l) { var take = Math.min(left, lineCalc(l).net); if (take > 0) { l.disc = { type: 'amt', value: take / 100 }; left -= take; } }); }
+  else { var n = Math.floor(v); lines.forEach(function (l) { var q = Math.min(n, l.qty); if (q > 0) { l.disc = { type: 'amt', value: q * l.price / 100 }; n -= q; } }); }
+  lines.forEach(function (l) { if (l.disc) { l.perksCode = M.code; l.perksLabel = M.label; } });
+  closeModal(); renderTicket(); toast('Perks offer applied');
+}
+function clubUndo(code) {
+  var m = T.club && T.club.member; if (!m || !code) return Promise.resolve();
+  return clubCall({ action: 'undo', memberId: m.id, code: code }).then(function (d) { if (T.club && T.club.member && d.member) { T.club.member = d.member; renderTicket(); } toast('Perks reward given back'); }, function (e) { toast('Perks: ' + e.message, true); });
+}
+// lines just removed from the ticket: give back any reward or offer no other line still uses
+function clubReleased(gone) {
+  var codes = []; gone.forEach(function (l) { if (l.perksCode && codes.indexOf(l.perksCode) < 0 && !T.lines.some(function (x) { return x.perksCode === l.perksCode; })) codes.push(l.perksCode); });
+  codes.forEach(function (c) { clubUndo(c); });
+}
+function clubJoinModal() {
+  var c = T.customer || {};
+  S.modal = { type: 'clubJoin' };
+  modal('<h2>Join Perks</h2><div class="sub">' + (S.store === 'shiputah' ? 'Ship Utah Perks' : 'Express Service Point Perks') + ': points on every sale, rewards and monthly offers. The welcome bonus is added right away.</div>' +
+    '<label class="lb"><span>Name</span><span class="fld"><input id="cjName" value="' + esc(custName(c) || '') + '"></span></label>' +
+    '<label class="lb"><span>Mobile number</span><span class="fld"><input id="cjPhone" type="tel" value="' + esc(c.phone || '') + '"></span></label>' +
+    '<label class="lb"><span>Email (optional)</span><span class="fld"><input id="cjEmail" type="email" value="' + esc(c.email || '') + '"></span></label>' +
+    '<label class="row" style="gap:8px"><input type="checkbox" id="cjOpt"> <span class="sub">They agree to get offers by text and email</span></label>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:2" data-act="clubJoinGo">Join Perks</button></div>');
+}
+async function clubJoinGo() {
+  var b = document.querySelector('[data-act="clubJoinGo"]'); if (b) { b.disabled = true; b.textContent = 'Joining…'; }
+  try {
+    var d = await clubCall({ action: 'join', name: $('cjName').value, phone: $('cjPhone').value, email: $('cjEmail').value, optIn: $('cjOpt').checked, customer_id: T.customer && T.customer.id || null });
+    T.club = Object.assign({}, T.club || {}, { cid: T.customer && T.customer.id, member: d.member, loading: false, error: null });
+    renderTicket();
+    S.modal = { type: 'clubJoined' };
+    modal('<h2>' + (d.existed ? 'Already a member' : 'Welcome to Perks') + '</h2><div class="sub">' + esc(d.member.name) + ' · ' + esc(d.member.id) + ' · ' + Number(d.member.points) + ' points</div>' +
+      (d.card ? '<div style="display:flex;flex-direction:column;align-items:center;gap:8px;background:#fff;border-radius:12px;padding:14px">' + qrSvg(d.card, 180) + '<div style="color:#111;font-size:13px;text-align:center">Scan with their phone to save the card to Apple or Google Wallet</div></div>' : '') +
+      '<div class="row"><button class="btn y" style="flex:1" data-act="closeModal">Done</button></div>');
+  } catch (e) { if (b) { b.disabled = false; b.textContent = 'Join Perks'; } toast(e.message, true); }
+}
+function clubFindModal() {
+  S.modal = { type: 'clubFind' };
+  modal('<h2>Perks</h2><div class="sub">Scan their Perks card, or type their phone number.</div><span class="fld" style="height:50px"><input id="cfQ" placeholder="Card number or phone" autocomplete="off"></span>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:2" data-act="clubFindGo">Find</button></div>');
+  $('cfQ').addEventListener('keydown', function (e) { if (e.key === 'Enter') ACT.clubFindGo(); });
+}
+// ---------- store credit: belongs to the customer's phone number, shared by the stores in the same Perks program ----------
+function payName(m) { return m === 'cash' ? 'Cash' : m === 'card' ? 'Card' : m === 'credit' ? 'Store credit' : 'Other'; }
+function creditSync() {
+  var cid = T.customer && T.customer.id;
+  if (!cid) { T.credit = null; return; }
+  if (T.credit && (T.credit.cid === cid)) return;
+  T.credit = { cid: cid, data: null };
+  sb.rpc('pos_credit_info', { p_store: S.store, p_customer: cid }).then(function (r) {
+    if (!T.credit || T.credit.cid !== cid) return;
+    T.credit.data = r.error ? null : r.data; renderTicket(); if (S.modal && S.modal.type === 'pay' && S.modal.step !== 'receipt') payModal();
+  }, function () {});
+}
+function creditBal() { return T.credit && T.credit.data ? Math.round(Number(T.credit.data.balance || 0) * 100) : 0; }
 function renderTicket() {
   var el = $('ticket'); if (!el) return;
-  perkSync();
+  perkSync(); creditSync(); clubSync();
   var t = ticketTotals(), rate = taxRate(), anyRet = T.lines.some(function (l) { return l.qty < 0; });
   var lines = T.lines.map(function (l) {
     var c = lineCalc(l);
     return '<div class="tl' + (l.qty < 0 ? ' ret' : '') + '"><div class="d"><b>' + esc(l.description) + '</b><span>' + $c(l.price) + ' each' +
       (l.product_id ? '' : ' · ' + esc((deptById(l.department_id) || {}).name || '')) + (c.taxable ? '' : ' · no tax') +
-      (l.disc ? ' · ' + (l.perk ? '<b style="color:var(--y)">' + esc(perkLabel(l)) + '</b>' : esc(l.disc.type === 'pct' ? l.disc.value + '% off' : '$' + Number(l.disc.value).toFixed(2) + ' off')) + ' (' + $c(-c.disc) + ')' : '') +
+      (l.disc ? ' · ' + (l.perk ? '<b style="color:var(--y)">' + esc(perkLabel(l)) + '</b>' : l.perksCode ? '<b style="color:var(--y)">Perks: ' + esc(l.perksLabel || 'reward') + '</b>' : esc(l.disc.type === 'pct' ? l.disc.value + '% off' : '$' + Number(l.disc.value).toFixed(2) + ' off')) + ' (' + $c(-c.disc) + ')' : '') +
       (l.qty < 0 ? ' · Return: ' + esc(l.return_reason) : '') + '</span></div>' +
       (l.mbGroup ? '<div class="qty"><span>' + Math.abs(l.qty) + '</span></div>' : '<div class="qty"><button data-act="qty" data-key="' + l.key + '" data-d="-1" aria-label="One less">−</button><span>' + Math.abs(l.qty) + '</span><button data-act="qty" data-key="' + l.key + '" data-d="1" aria-label="One more">+</button></div>') +
       '<span class="amt">' + $c(c.net) + '</span>' +
@@ -1529,9 +1668,10 @@ function renderTicket() {
     '<div class="tk-head"><h2 style="flex:1">Ticket</h2><div class="seg" role="group" aria-label="Sale or return" style="width:200px"><button class="' + (T.mode === 'sale' ? 'on' : '') + '" data-act="mode" data-m="sale">Sale</button><button class="' + (T.mode === 'return' ? 'on' : '') + '" data-act="mode" data-m="return">Return</button></div></div>' +
     '<div class="custbox">' + (cust.id || cust.name
       ? '<div class="row" style="gap:10px;flex-wrap:nowrap"><span class="avatar">' + esc(initials(cust)) + '</span><div style="flex:1;min-width:0"><b>' + esc(custName(cust)) + '</b>' +
-        '<div class="psub">' + esc([cust.business_name && custPerson(cust) ? cust.business_name : '', cust.phone, cust.email].filter(Boolean).join(' · ') || 'No phone or email on file') + '</div></div>' +
+        '<div class="psub">' + esc([cust.business_name && custPerson(cust) ? cust.business_name : '', cust.phone, cust.email].filter(Boolean).join(' · ') || 'No phone or email on file') + '</div>' +
+        (creditBal() > 0 ? '<span class="tag g" style="margin-top:4px;display:inline-block">Store credit ' + $c(creditBal()) + '</span>' : '') + '</div>' +
         (cust.id ? '<button class="btn sm" data-act="editCustomer">Edit</button>' : '') + '<button class="btn sm" data-act="findCustomer">Change</button><button class="icon x" data-act="removeCustomer" aria-label="Remove customer from ticket">×</button></div>'
-      : '<button class="btn y" style="width:100%;height:48px;font-size:15px" data-act="findCustomer">+ Add customer</button>') + ctrPkHtml() + '</div>' +
+      : '<button class="btn y" style="width:100%;height:48px;font-size:15px" data-act="findCustomer">+ Add customer</button>') + clubHtml() + ctrPkHtml() + '</div>' +
     (T.mode === 'return' ? '<div style="padding:8px 16px;background:rgba(215,23,54,0.14);font-size:13px;color:#ffb3bf;font-weight:600">Return mode: items you add come off the ticket' + (T.returnReason ? ' · reason: ' + esc(T.returnReason) : '') + '</div>' : '') +
     '<div class="tk-lines">' + (lines || '<div class="sub" style="padding:24px 8px;text-align:center">Scan or tap a product to start.</div>') + '</div>' +
     '<div class="tots"><div><span class="sub">Subtotal</span><b>' + $c(t.sub + t.disc) + '</b></div>' +
@@ -1702,7 +1842,7 @@ function payModal() {
   var nexts = [], d = Math.abs(due);
   if (!refund) { [500, 1000, 2000, 5000, 10000].forEach(function (b) { var v = Math.ceil(d / b) * b; if (v > d && nexts.indexOf(v) < 0) nexts.push(v); }); }
   modal('<h2>' + (refund ? 'Refund ' : 'Amount due ') + $c(Math.abs(due)) + '</h2>' +
-    (M.pays.length ? '<div>' + M.pays.map(function (p, i) { return '<div class="kv"><span>' + esc(p.method === 'card' ? 'Card' : p.method === 'cash' ? 'Cash' : 'Other') + (p.reference ? ' · ' + esc(p.reference) : '') + '</span><span><b>' + $c(p.amount) + '</b> <button class="icon x" data-act="rmPay" data-i="' + i + '" aria-label="Remove payment">×</button></span></div>'; }).join('') + '</div>' : '') +
+    (M.pays.length ? '<div>' + M.pays.map(function (p, i) { return '<div class="kv"><span>' + esc(payName(p.method)) + (p.reference ? ' · ' + esc(p.reference) : '') + '</span><span><b>' + $c(p.amount) + '</b> <button class="icon x" data-act="rmPay" data-i="' + i + '" aria-label="Remove payment">×</button></span></div>'; }).join('') + '</div>' : '') +
     '<div class="sub">' + (refund ? 'Cash refund' : 'Cash') + '</div>' +
     '<div class="tender"><button data-act="cash" data-v="' + d + '">' + (refund ? 'Refund ' : 'Exact ') + $c(d) + '</button>' + nexts.slice(0, 5).map(function (v) { return '<button data-act="cash" data-v="' + v + '">' + $c(v) + '</button>'; }).join('') + '</div>' +
     (refund ? '' : '<div class="row" style="gap:8px"><span class="fld" style="flex:1"><span class="pre">$</span><input id="cashIn" inputmode="decimal" placeholder="Cash given"></span><button class="btn" data-act="cashOther">Take cash</button></div>') +
@@ -1710,7 +1850,20 @@ function payModal() {
     (sqReady() && !refund ? '<button class="btn y" style="height:52px;font-size:16px" data-act="sqCharge">Card on Square Terminal · ' + $c(d) + '</button><div class="sub">To split the payment, change the amount below first. Or record a card run another way with the last 4 digits.</div>' : '') +
     '<div class="row" style="gap:8px"><span class="fld" style="flex:1"><input id="cardAmt" inputmode="decimal" value="' + (d / 100).toFixed(2) + '" aria-label="Card amount"></span><span class="fld" style="width:120px"><input id="cardRef" maxlength="4" inputmode="numeric" placeholder="Last 4" aria-label="Card last 4 digits"></span><button class="btn y" data-act="card">' + (refund ? 'Card refund' : 'Card') + '</button></div>' +
     (refund ? '<div class="sub">Refund card payments in the Square Dashboard, then record the refund here.</div>' : sqReady() ? '' : '<div class="sub">Run the card on the store’s Square reader, then record it here.' + (isAdmin() ? ' Pair the Square Terminal in Settings > Square to send amounts to it.' : '') + '</div>') +
+    creditPayHtml(due, refund) +
     '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Back to ticket</button></div>');
+}
+function creditPayHtml(due, refund) {
+  if (!T.customer || !T.customer.id) return '';
+  var info = T.credit && T.credit.data, used = (S.modal.pays || []).filter(function (p) { return p.method === 'credit'; }).reduce(function (a, p) { return a + p.amount; }, 0);
+  if (!info) return '';
+  if (refund) return '<div class="sub" style="margin-top:4px">Store credit</div>' + (info.phone
+    ? '<button class="btn" data-act="creditPay" data-v="' + due + '">Refund to store credit · ' + $c(Math.abs(due)) + '</button><div class="sub">Goes on ' + esc(custName(T.customer)) + '\u2019s phone number' + (creditBal() ? ' (now ' + $c(creditBal()) + ')' : '') + '. Usable at ' + (info.program === 'shiputah' ? 'Ship Utah' : 'any of the DHL Express stores') + '.</div>'
+    : '<div class="sub">Add a phone number to the customer to refund to store credit.</div>');
+  var left = creditBal() - used;
+  if (left <= 0) return '';
+  var amt = Math.min(left, due);
+  return '<div class="sub" style="margin-top:4px">Store credit · ' + $c(left) + ' available</div><button class="btn y" data-act="creditPay" data-v="' + amt + '">Use store credit · ' + $c(amt) + '</button>';
 }
 
 function addPayment(method, amount, tendered, reference, extra) {
@@ -1744,7 +1897,7 @@ async function completeSale() {
     store_id: S.store, register_id: S.reg.id, customer_id: T.customer.id || null, customer_name: T.customer.name, customer_email: T.customer.email, customer_phone: T.customer.phone,
     receipt: M.receipt, tax_exempt: T.exempt, tax_exempt_reason: T.exemptReason, approval_pin: T.pin,
     lines: T.lines.map(function (l) { return { product_id: l.product_id, department_id: l.department_id, description: l.description, qty: l.qty, unit_price: l.price / 100,
-      discount_type: l.disc ? l.disc.type : null, discount_value: l.disc ? Number(l.disc.value) : null, return_reason: l.return_reason, perk: l.perk || null, perk_qty: l.perkQty || null }; }),
+      discount_type: l.disc ? l.disc.type : null, discount_value: l.disc ? Number(l.disc.value) : null, return_reason: l.return_reason, perk: l.perk || null, perk_qty: l.perkQty || null, perks_code: l.perksCode || null }; }),
     mailbox_actions: T.lines.filter(function (l) { return l.mbAction; }).map(function (l) { return l.mbAction; }),
     package_actions: T.lines.filter(function (l) { return l.pkAction; }).map(function (l) { return l.pkAction; }),
     payments: M.pays.map(function (p) { return { method: p.method, amount: p.amount / 100, tendered: p.tendered != null ? p.tendered / 100 : null, reference: p.reference }; })
@@ -1754,9 +1907,11 @@ async function completeSale() {
   S.busy = false;
   if (r.error) { receiptStep(t); return fail(r.error); }
   var res = r.data;
+  T.credit = null;
   var sqPays = M.pays.filter(function (p) { return p.sq; });
   if (sqPays.length) sb.rpc('pos_ticket_square', { p_ticket: res.id, p_payments: sqPays.map(function (p) { return { amount: p.amount / 100, reference: p.reference, payment_id: p.sq.payment_id, checkout_id: p.sq.checkout_id, brand: p.sq.brand }; }) }).then(function () {}, function () {});
-  var sale = { res: res, lines: T.lines.map(function (l) { var c = lineCalc(l); return { description: l.description, qty: l.qty, price: l.price, disc: c.disc, net: c.net, label: l.disc ? (l.disc.type === 'pct' ? l.disc.value + '% off' : '$' + Number(l.disc.value).toFixed(2) + ' off') : '', ret: l.return_reason }; }),
+  var clubM = T.club && T.club.member;
+  var sale = { res: res, lines: T.lines.map(function (l) { var c = lineCalc(l); return { description: l.description, qty: l.qty, price: l.price, disc: c.disc, net: c.net, label: l.disc ? (l.perksCode ? 'Perks: ' + (l.perksLabel || 'reward') : l.disc.type === 'pct' ? l.disc.value + '% off' : '$' + Number(l.disc.value).toFixed(2) + ' off') : '', ret: l.return_reason }; }),
     pays: M.pays.slice(), customer: Object.assign({}, T.customer), exempt: T.exempt ? T.exemptReason : null, receipt: M.receipt };
   S.lastSale = sale;
   var paidFees = T.lines.some(function (l) { return l.pkAction && (l.pkAction.type === 'fees' || l.pkAction.type === 'hold_open'); });
@@ -1768,10 +1923,12 @@ async function completeSale() {
     '<div class="kv"><span>Total</span><b>' + $c(Math.round(Number(res.total) * 100)) + '</b></div>' +
     (paidFees && PK.afterPay ? '<div class="card" style="display:flex;flex-direction:column;gap:8px;background:var(--field)"><b>Package fees paid</b><div class="sub">Going back to release the packages…</div><button class="btn y" data-act="goRelease">Release packages now</button></div>' : '') +
     (holdOpened ? '<div class="card" id="holdDone" style="display:flex;flex-direction:column;gap:4px;background:var(--field)"><b>Package Hold set up</b><div class="sub">Getting the hold number…</div></div>' : '') +
+    (clubM ? '<div class="card" id="clubDone" style="display:flex;flex-direction:column;gap:4px;background:var(--field)"><b>Perks · ' + esc(clubM.id) + '</b><div class="sub">Adding points…</div></div>' : '') +
     '<div id="emailStatus"></div>' +
     '<div class="row"><button class="btn" style="flex:1" data-act="reprint">Print receipt</button><button class="btn" style="flex:1" data-act="emailAgain">Email receipt</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="newSale">New sale</button></div>');
   renderTicket();
   if (sale.receipt === 'email' || sale.receipt === 'both') emailReceipt(res.id, sale.customer.email).catch(fail);
+  if (clubM) clubEarn(res, clubM);
   if (holdOpened) PK.holds = null;
   if (holdOpened) sb.rpc('pos_hold_info', { p_customer: holdOpened.customer_id }).then(async function (r) {
     var el = $('holdDone'); if (!el || !r.data) return;
@@ -1790,6 +1947,14 @@ async function completeSale() {
   if (paidFees && PK.afterPay) { S.releaseFromSale = { number: res.number, change: change }; setTimeout(function () { if (S.modal === null && $('modalRoot').innerHTML && PK.afterPay) ACT.goRelease(); }, 900); }
 }
 
+// points for the paid ticket go to Perks (Retry if Perks couldn't be reached)
+function clubEarn(res, m) {
+  var box = function (h) { var el = $('clubDone'); if (el) el.innerHTML = '<b>Perks · ' + esc(m.id) + '</b>' + h; };
+  return clubCall({ action: 'earn', ticket_id: res.id, memberId: m.id }).then(function (d) {
+    box('<div class="sub" style="color:var(--green)">' + (d.skipped ? esc(d.skipped) : '+' + Number(d.points || 0) + ' points' + (d.member ? ' · now ' + Number(d.member.points).toLocaleString() + ' points' : '') + (d.already ? ' (already added)' : '')) + '</div>' +
+      ((d.messages || []).slice(1).length ? '<div class="sub">' + esc(d.messages.slice(1).join(' · ')) + '</div>' : ''));
+  }, function (e) { box('<div class="sub" style="color:var(--pink)">Points not added: ' + esc(e.message) + '</div><button class="btn sm" data-act="clubRetry" data-t="' + res.id + '" data-m="' + esc(m.id) + '">Retry</button>'); });
+}
 // ---------- emailed receipts (Supabase function send-receipt, sent through Resend from the store's address) ----------
 async function emailReceipt(ticketId, to) {
   var box = function (h) { var el = $('emailStatus'); if (el) el.innerHTML = h; };
@@ -1846,7 +2011,7 @@ function printReceipt(sale) {
     (Number(r.discount_total) ? '<div class="r"><span>Discounts</span><span>' + $c(-Math.round(Number(r.discount_total) * 100)) + '</span></div>' : '') +
     '<div class="r"><span>' + (sale.exempt ? 'Tax (exempt)' : 'Tax ' + Number(r.tax_rate) + '%') + '</span><span>' + $c(Math.round(Number(r.tax_total) * 100)) + '</span></div>' +
     '<div class="r b"><span>TOTAL</span><span>' + $c(Math.round(Number(r.total) * 100)) + '</span></div><hr>' +
-    sale.pays.map(function (p) { return '<div class="r"><span>' + (p.method === 'cash' ? 'Cash' : p.method === 'card' ? 'Card' + (p.reference ? ' ****' + esc(p.reference) : '') : 'Other') + '</span><span>' + $c(p.tendered || p.amount) + '</span></div>'; }).join('') +
+    sale.pays.map(function (p) { return '<div class="r"><span>' + (p.method === 'card' ? 'Card' + (p.reference ? ' ****' + esc(p.reference) : '') : payName(p.method)) + '</span><span>' + $c(p.tendered || p.amount) + '</span></div>'; }).join('') +
     (Number(r.change) ? '<div class="r"><span>Change</span><span>' + $c(Math.round(Number(r.change) * 100)) + '</span></div>' : '') +
     '<hr><div class="c">Thank you!</div>' + receiptExtrasPrint();
   printHtml(h);
@@ -2026,7 +2191,7 @@ async function printZReport(regId) {
     row('Opened', when(sm.opened_at) + ' · ' + (sm.opened_by || '')) + row('Closed', when(sm.closed_at) + (sm.closed_by ? ' · ' + sm.closed_by : '')) +
     sec('Sales') + row('Gross sales', c(sm.gross_sales)) + row('Discounts', c(-(sm.discounts || 0))) + row('Returns', c(sm.returns)) + row('Net sales', c(sm.net_sales), true) +
       row('Tax', c(sm.tax)) + row('Collected', c(sm.total), true) + row('Tickets', String(sm.tickets || 0)) +
-    sec('Payments') + (sm.by_method || []).map(function (m) { return row((m.method === 'cash' ? 'Cash' : m.method === 'card' ? 'Card' : 'Other') + ' (' + m.count + ')', c(m.amount)); }).join('') +
+    sec('Payments') + (sm.by_method || []).map(function (m) { return row(payName(m.method) + ' (' + m.count + ')', c(m.amount)); }).join('') +
     (deps.length ? sec('Departments') + deps.map(function (d) { return row(d.department + ' (' + d.qty + ')', c(d.net)); }).join('') : '') +
     sec('Drawer') + row('Starting float', c(sm.opening_float)) + row('Cash sales', c(sm.cash_sales)) + row('Paid outs', c(-(sm.paid_outs || 0))) + row('Expected', $c(exp), true) +
       (cnt !== null ? row('Counted', $c(cnt), true) + row(diff === 0 ? 'Even' : diff > 0 ? 'OVER' : 'SHORT', $c(Math.abs(diff)), true) + (Math.abs(diff) > osLimit() ? '<div class="c b">** Over the ' + esc($c(osLimit())) + ' limit **</div>' : '') + row('Deposit', c(sm.deposit)) : '<div class="c">Not closed yet</div>') +
@@ -2068,7 +2233,7 @@ function summaryHtml(s, compact) {
     '<div class="stat"><div>Collected</div><div>' + c(s.total) + '</div></div><div class="stat"><div>Tickets</div><div>' + (s.tickets || 0) + '</div></div></div>' +
     '<div><div class="kv"><span>Gross sales</span><span>' + c(s.gross_sales) + '</span></div><div class="kv"><span>Discounts</span><span>' + c(-(s.discounts || 0)) + '</span></div>' +
     '<div class="kv"><span>Returns</span><span>' + c(s.returns) + '</span></div><div class="kv"><span>Taxable sales</span><span>' + c(s.taxable_sales) + '</span></div><div class="kv"><span>Non-taxable sales</span><span>' + c(s.nontaxable_sales) + '</span></div>' +
-    (s.by_method || []).map(function (m) { return '<div class="kv"><span>' + esc(m.method === 'cash' ? 'Cash' : m.method === 'card' ? 'Card' : 'Other') + ' (' + m.count + ')</span><span>' + c(m.amount) + '</span></div>'; }).join('') +
+    (s.by_method || []).map(function (m) { return '<div class="kv"><span>' + esc(payName(m.method)) + ' (' + m.count + ')</span><span>' + c(m.amount) + '</span></div>'; }).join('') +
     '<div class="kv"><span>Paid outs</span><span>' + c(-(s.paid_outs || 0)) + '</span></div>' +
     '<div class="kv"><span>Voided items · cancelled sales · no sales</span><span>' + (counts.void_item || 0) + ' · ' + (counts.cancel_sale || 0) + ' · ' + (counts.no_sale || 0) + '</span></div></div>' +
     (compact ? '' : '');
@@ -2304,16 +2469,28 @@ function renderCusPanel() {
     (!CUS.isNew ? '<section class="card"><h2 style="margin-bottom:8px">Recent sales</h2>' + (CUS.sales.length ? CUS.sales.map(function (t) {
       return '<div class="kv"><span>Ticket ' + esc(t.number) + ' · ' + esc(new Date(t.completed_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + '</span><b>' + $c(Math.round(Number(t.total) * 100)) + '</b></div>'; }).join('')
       : '<div class="sub">No sales yet.</div>') + (CUS.sel && CUS.sel.sales ? '<div class="kv"><span>All time · ' + CUS.sel.sales + ' sales</span><b>' + $c(Math.round(Number(CUS.sel.spent) * 100)) + '</b></div>' : '') + '</section>' +
+      creditCardHtml() +
       '<section class="card"><h2 style="margin-bottom:4px">Authorized to pick up packages</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(CUS.pickups, 'cuPu') + '</section>' + (CUS.hold || '') : '');
 }
+function creditCardHtml() {
+  var cr = CUS.credit; if (!cr) return '';
+  var c2 = function (v) { return $c(Math.round(Number(v || 0) * 100)); };
+  var kinds = { refund: 'Refund', manual: 'Added by staff', payment: 'Spent' };
+  return '<section class="card" style="display:flex;flex-direction:column;gap:6px"><div class="row"><h2>Store credit</h2><b style="margin-left:auto;font-size:18px">' + c2(cr.balance) + '</b></div>' +
+    (!cr.phone ? '<div class="sub">Store credit goes with the customer\u2019s phone number. Add a phone number to give credit.</div>' :
+      '<div class="sub">Usable at ' + (cr.program === 'shiputah' ? 'Ship Utah' : 'any of the DHL Express stores') + ' with this phone number.</div>' +
+      (cr.history || []).slice(0, 6).map(function (h) { return '<div class="kv"><span>' + esc(new Date(h.at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + ' · ' + esc(kinds[h.kind] || h.kind) + (h.ticket_no ? ' · ticket ' + esc(h.ticket_no) : '') + (h.reason && h.kind === 'manual' ? ' · ' + esc(h.reason) : '') + ' <span class="psub">' + esc([h.store, h.user_name].filter(Boolean).join(' · ')) + '</span></span><b style="color:' + (Number(h.amount) > 0 ? 'var(--green)' : 'inherit') + '">' + (Number(h.amount) > 0 ? '+' : '') + c2(h.amount) + '</b></div>'; }).join('') +
+      (isAdmin() ? '<div class="row" style="gap:6px;margin-top:6px"><span class="fld" style="width:120px"><span class="pre">$</span><input id="crAmt" inputmode="decimal" placeholder="Amount" aria-label="Store credit amount"></span><span class="fld" style="flex:1"><input id="crWhy" placeholder="Reason" aria-label="Reason"></span></div>' +
+        '<div class="row" style="gap:6px"><button class="btn y" style="flex:1" data-act="crAdd" data-s="1">Add credit</button><button class="btn" style="flex:1" data-act="crAdd" data-s="-1"' + (Number(cr.balance) > 0 ? '' : ' disabled') + '>Take off</button></div>' : '')) + '</section>';
+}
 async function cusPick(id) {
-  CUS.sel = CUS.list.find(function (c) { return c.id === id; }) || null; CUS.isNew = false; CUS.confirmDel = false; CUS.sales = []; CUS.pickups = []; CUS.hold = '';
+  CUS.sel = CUS.list.find(function (c) { return c.id === id; }) || null; CUS.isNew = false; CUS.confirmDel = false; CUS.sales = []; CUS.pickups = []; CUS.hold = ''; CUS.credit = null;
   renderCusTable(); renderCusPanel();
   if (CUS.sel) {
     var res = await Promise.all([run(sb.from('pos_tickets').select('number,completed_at,total').eq('customer_id', id).order('completed_at', { ascending: false }).limit(10)), listPickups(id).catch(function () { return []; }),
-      holdCard(id).catch(function () { return ''; })]);
+      holdCard(id).catch(function () { return ''; }), sb.rpc('pos_credit_info', { p_store: S.store, p_customer: id }).then(function (r) { return r.error ? null : r.data; }, function () { return null; })]);
     if (!CUS.sel || CUS.sel.id !== id) return;
-    CUS.sales = res[0] || []; CUS.pickups = res[1] || []; CUS.hold = res[2] || ''; renderCusPanel();
+    CUS.sales = res[0] || []; CUS.pickups = res[1] || []; CUS.hold = res[2] || ''; CUS.credit = res[3]; renderCusPanel();
   }
 }
 // ---------------------------------------------------------------------------
@@ -2663,6 +2840,14 @@ Object.assign(ACT, {
     setTicketCustomer(r); closeModal(); renderTicket(); afterCustomer();
   },
   saveCustomer: saveCustomer,
+  crAdd: async function (el) {
+    var amt = num($('crAmt').value), why = ($('crWhy').value || '').trim();
+    if (amt === null || isNaN(amt) || amt <= 0) return toast('Enter an amount', true);
+    if (!why) return toast('Give a reason', true);
+    await run(sb.rpc('pos_credit_adjust', { p_store: S.store, p_customer: CUS.sel.id, p_amount: Number(el.dataset.s) * amt, p_reason: why }));
+    toast(Number(el.dataset.s) > 0 ? 'Store credit added' : 'Store credit taken off');
+    CUS.credit = await run(sb.rpc('pos_credit_info', { p_store: S.store, p_customer: CUS.sel.id })); if (T.credit && T.credit.cid === CUS.sel.id) T.credit = null; renderCusPanel();
+  },
   cusNew: function () { CUS.sel = null; CUS.isNew = true; CUS.confirmDel = false; renderCusTable(); renderCusPanel(); if ($('cuFirst')) $('cuFirst').focus(); },
   cusPick: function (el) { return cusPick(Number(el.dataset.id)); },
   cusView: function (el) { CUS.view = el.dataset.v; renderCusTable(); },
@@ -2710,13 +2895,53 @@ Object.assign(ACT, {
     var gone = l.mbGroup ? T.lines.filter(function (x) { return x.mbGroup === l.mbGroup; }) : [l];
     T.lines = T.lines.filter(function (x) { return gone.indexOf(x) < 0; });
     renderTicket();
+    clubReleased(gone);
     if (!S.reg) return;
     for (var i = 0; i < gone.length; i++) {
       var c = lineCalc(gone[i]);
       try { await logEvent('void_item', c.net / 100, Math.abs(gone[i].qty) + ' x ' + gone[i].description, null); } catch (e) { fail(e); }
     }
   },
-  discount: function (el) { discountModal(Number(el.dataset.key)); },
+  discount: function (el) { var l = lineByKey(el); if (l && l.perksCode) return toast('This is a Perks reward. Remove it with × to give it back.', true); discountModal(Number(el.dataset.key)); },
+  clubOpen: clubModal,
+  clubJoin: clubJoinModal,
+  clubJoinGo: clubJoinGo,
+  clubFind: clubFindModal,
+  clubFindGo: async function () {
+    var q = ($('cfQ').value || '').trim(), id = q.toUpperCase().replace(/\s/g, ''), ph = phone10(q);
+    if (!/^[A-Z]{2}\d{6}$/.test(id) && !ph) return toast('Scan the card or type a 10-digit phone number', true);
+    try {
+      var d = await clubCall(/^[A-Z]{2}\d{6}$/.test(id) ? { action: 'lookup', memberId: id } : { action: 'lookup', phone: ph });
+      if (!d.member) return toast('No Perks member with that ' + (ph ? 'phone number' : 'card'), true);
+      T.club = { manual: true, member: d.member }; closeModal(); renderTicket(); clubModal();
+    } catch (e) { toast(e.message, true); }
+  },
+  clubRedeem: async function (el) {
+    var m = T.club.member, t = ticketTotals();
+    if (t.total <= 0) return toast('Add the items to the ticket first', true);
+    el.disabled = true;
+    try {
+      var d = await clubCall({ action: 'redeem', memberId: m.id, rewardIndex: Number(el.dataset.i) });
+      T.club.member = d.member;
+      var used = clubApplyReward(d.code, d.label, Math.round(Number(d.value) * 100));
+      closeModal(); renderTicket();
+      toast(used < Math.round(Number(d.value) * 100) ? d.label + ' applied: ' + $c(used) + ' of it fits this ticket' : d.label + ' applied');
+    } catch (e) { el.disabled = false; toast(e.message, true); }
+  },
+  clubOffer: async function (el) {
+    var m = T.club.member; el.disabled = true;
+    try {
+      var d = await clubCall({ action: el.dataset.k, memberId: m.id });
+      T.club.member = d.member || T.club.member;
+      if (!d.code) { closeModal(); renderTicket(); return toast(m.name + ' is entered in the ' + d.label); }
+      offerModal(d.code, d.label);
+    } catch (e) { el.disabled = false; toast(e.message, true); }
+  },
+  offType: function (el) { S.modal.g.type = el.dataset.t; document.querySelectorAll('[data-act="offType"]').forEach(function (b) { b.classList.toggle('on', b === el); }); },
+  offOk: offerApply,
+  offCancel: function () { var code = S.modal.code; closeModal(); clubUndo(code); },
+  clubRetry: function (el) { clubEarn({ id: Number(el.dataset.t) }, { id: el.dataset.m }); },
+
   dtype: function (el) { S.modal.dtype = el.dataset.t; var l = T.lines.find(function (x) { return x.key === S.modal.key; }); var v = $('dVal').value; discountModal(S.modal.key); S.modal.dtype = el.dataset.t; $('dVal').value = v; $('dPre').textContent = el.dataset.t === 'amt' ? '$' : ''; $('dSuf').textContent = el.dataset.t === 'pct' ? '%' : 'off'; document.querySelectorAll('.seg button[data-act=dtype]').forEach(function (b) { b.classList.toggle('on', b.dataset.t === el.dataset.t); }); void l; },
   dquick: function (el) { S.modal.dtype = 'pct'; $('dVal').value = el.dataset.v; ACT.dOk(); },
   setDept: function (el) {
@@ -2774,8 +2999,9 @@ Object.assign(ACT, {
     modal('<h2>Cancel this sale?</h2><div class="sub">All items come off the ticket. This is logged.</div><div class="row"><button class="btn" style="flex:1" data-act="closeModal">Keep ticket</button><button class="btn redf" style="flex:1" data-act="cancelOk">Cancel sale</button></div>');
   },
   cancelOk: async function () {
-    var t = ticketTotals(), n = T.lines.reduce(function (a, l) { return a + Math.abs(l.qty); }, 0);
+    var t = ticketTotals(), n = T.lines.reduce(function (a, l) { return a + Math.abs(l.qty); }, 0), was = T.lines, club = T.club;
     T = newTicket(); closeModal(); renderTicket();
+    if (club && club.member) { var keep = T; T = { lines: [], club: club }; clubReleased(was); T = keep; }
     await logEvent('cancel_sale', t.total / 100, n + (n === 1 ? ' item' : ' items'), null);
   },
   noSale: function () {
@@ -2817,6 +3043,7 @@ Object.assign(ACT, {
     if (ticketTotals().total < 0) c = -Math.abs(c);
     addPayment('card', c, null, ref);
   },
+  creditPay: function (el) { addPayment('credit', Number(el.dataset.v)); },
   rmPay: function (el) { S.modal.pays.splice(Number(el.dataset.i), 1); S.modal.step = 'pay'; payModal(); },
   rcpt: function (el) { if ($('rcptEmail')) T.customer.email = $('rcptEmail').value; S.modal.receipt = el.dataset.r; receiptStep(ticketTotals()); },
   payBack: function () { S.modal.pays = []; S.modal.step = 'pay'; payModal(); },

@@ -33,7 +33,7 @@ export function money(n: number | string | null | undefined) {
   return (v < 0 ? '-$' : '$') + Math.abs(v).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 function method(p: Payment) {
-  return p.method === 'cash' ? 'Cash' : p.method === 'card' ? 'Card' + (p.reference ? ' ending ' + p.reference : '') : 'Other';
+  return p.method === 'cash' ? 'Cash' : p.method === 'card' ? 'Card' + (p.reference ? ' ending ' + p.reference : '') : p.method === 'credit' ? 'Store credit' : 'Other';
 }
 function when(r: Receipt) {
   try {
@@ -413,7 +413,7 @@ ${where || d.phone ? `<div style="color:#666;font-size:13px;margin-top:16px">${e
 // Bookkeeping: sales downloads (CSV / Excel / QuickBooks Online journal) and the month-end email
 // ---------------------------------------------------------------------------
 type BookDay = { store_id: string; day: string; tickets: number; gross: number; discounts: number; returns: number; net: number; taxable: number; nontaxable: number;
-  tax: number; total: number; cash: number; card: number; other: number; cost: number; paid_outs: number; departments: Record<string, number> };
+  tax: number; total: number; cash: number; card: number; other: number; credit?: number; cost: number; paid_outs: number; departments: Record<string, number> };
 export type SalesReport = {
   from: string; to: string; stores: { id: string; name: string; location: string | null; timezone: string }[];
   totals: { tickets: number; gross: number; discounts: number; returns: number; net: number; taxable: number; nontaxable: number; tax: number; total: number; cost: number; paid_outs: number; sale_days: number };
@@ -424,7 +424,7 @@ export type SalesReport = {
 };
 export type SaleLine = { store_id: string; day: string; time: string; number: number; line_no: number; associate: string | null; customer: string | null; department: string;
   description: string; qty: number; unit_price: number; discount: number; net: number; taxable: boolean; tax_rate: number; cost: number; paid_with: string | null; return_reason: string | null };
-export type BookConfig = { store_name: string; location: string | null; bookkeeper_email: string | null; cash: string; card: string; other: string; sales: string; tax: string; diff: string;
+export type BookConfig = { store_name: string; location: string | null; bookkeeper_email: string | null; cash: string; card: string; other: string; credit?: string; sales: string; tax: string; diff: string;
   qb_location: string; from_email: string | null; from_name: string | null };
 
 const r2 = (v: unknown) => Math.round(Number(v || 0) * 100) / 100;
@@ -434,8 +434,8 @@ const mdy = (d: string) => `${d.slice(5, 7)}/${d.slice(8, 10)}/${d.slice(0, 4)}`
 const storeLabel = (r: SalesReport, id: string) => { const s = r.stores.find((x) => x.id === id); return s ? [s.name, s.location].filter(Boolean).join(' - ') : id; };
 
 export function dailyRows(r: SalesReport) {
-  const head = ['Store', 'Date', 'Tickets', 'Gross sales', 'Discounts', 'Returns', 'Net sales', 'Taxable sales', 'Non-taxable sales', 'Sales tax', 'Total collected', 'Cash', 'Card', 'Other', 'Paid outs', 'Cost of products'];
-  return [head, ...r.by_day.map((d) => [storeLabel(r, d.store_id), d.day, Number(d.tickets), r2(d.gross), r2(-d.discounts), r2(d.returns), r2(d.net), r2(d.taxable), r2(d.nontaxable), r2(d.tax), r2(d.total), r2(d.cash), r2(d.card), r2(d.other), r2(d.paid_outs), r2(d.cost)])];
+  const head = ['Store', 'Date', 'Tickets', 'Gross sales', 'Discounts', 'Returns', 'Net sales', 'Taxable sales', 'Non-taxable sales', 'Sales tax', 'Total collected', 'Cash', 'Card', 'Other', 'Store credit', 'Paid outs', 'Cost of products'];
+  return [head, ...r.by_day.map((d) => [storeLabel(r, d.store_id), d.day, Number(d.tickets), r2(d.gross), r2(-d.discounts), r2(d.returns), r2(d.net), r2(d.taxable), r2(d.nontaxable), r2(d.tax), r2(d.total), r2(d.cash), r2(d.card), r2(d.other), r2(d.credit), r2(d.paid_outs), r2(d.cost)])];
 }
 export function lineRows(r: SalesReport, lines: SaleLine[]) {
   const head = ['Store', 'Date', 'Time', 'Ticket', 'Line', 'Associate', 'Customer', 'Department', 'Description', 'Qty', 'Unit price', 'Discount', 'Net', 'Taxable', 'Tax rate %', 'Cost', 'Paid with', 'Return reason'];
@@ -449,7 +449,7 @@ export function journalRows(r: SalesReport, cfg: Record<string, BookConfig>) {
     const c = cfg[d.store_id]; if (!c) continue;
     const no = (d.store_id.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) + '-' + d.day.replace(/-/g, '')).slice(0, 21);
     const lines: [string, number, string][] = [];   // account, amount (+ debit / - credit), description
-    lines.push([c.cash, r2(d.cash), 'Cash'], [c.card, r2(d.card), 'Card'], [c.other, r2(d.other), 'Other payments']);
+    lines.push([c.cash, r2(d.cash), 'Cash'], [c.card, r2(d.card), 'Card'], [c.other, r2(d.other), 'Other payments'], [c.credit || 'Store Credit', r2(d.credit), 'Store credit used (or given on a refund)']);
     Object.keys(d.departments || {}).sort().forEach((k) => lines.push([c.sales, -r2(d.departments[k]), 'Net sales: ' + k]));
     lines.push([c.tax, -r2(d.tax), 'Sales tax']);
     const gap = r2(lines.reduce((s, l) => s + l[1], 0));
@@ -462,10 +462,10 @@ export function journalRows(r: SalesReport, cfg: Record<string, BookConfig>) {
   return out;
 }
 export function summaryRows(r: SalesReport) {
-  const head = ['Store', 'Tickets', 'Gross sales', 'Discounts', 'Returns', 'Net sales', 'Taxable sales', 'Non-taxable sales', 'Sales tax', 'Total collected', 'Cash', 'Card', 'Other', 'Paid outs', 'Cost of products', 'Gross profit'];
+  const head = ['Store', 'Tickets', 'Gross sales', 'Discounts', 'Returns', 'Net sales', 'Taxable sales', 'Non-taxable sales', 'Sales tax', 'Total collected', 'Cash', 'Card', 'Other', 'Store credit', 'Paid outs', 'Cost of products', 'Gross profit'];
   const sum = (id: string | null) => {
     const ds = r.by_day.filter((d) => id === null || d.store_id === id), a = (k: keyof BookDay) => r2(ds.reduce((s, d) => s + Number(d[k] || 0), 0));
-    return [id === null ? 'All stores' : storeLabel(r, id), a('tickets'), a('gross'), r2(-a('discounts')), a('returns'), a('net'), a('taxable'), a('nontaxable'), a('tax'), a('total'), a('cash'), a('card'), a('other'), a('paid_outs'), a('cost'), r2(a('net') - a('cost'))];
+    return [id === null ? 'All stores' : storeLabel(r, id), a('tickets'), a('gross'), r2(-a('discounts')), a('returns'), a('net'), a('taxable'), a('nontaxable'), a('tax'), a('total'), a('cash'), a('card'), a('other'), a('credit'), a('paid_outs'), a('cost'), r2(a('net') - a('cost'))];
   };
   const rows: unknown[][] = [head, ...r.stores.map((s) => sum(s.id))];
   if (r.stores.length > 1) rows.push(sum(null));
@@ -486,12 +486,12 @@ export async function bookWorkbook(r: SalesReport, lines: SaleLine[], cfg: Recor
     XLSX.utils.book_append_sheet(wb, ws, name);
   };
   const stores = r.stores.map((s) => [s.name, s.location].filter(Boolean).join(' - ')).join(', ');
-  add('Summary', summaryRows(r), [28, 9, 13, 11, 11, 13, 13, 15, 11, 15, 12, 12, 11, 11, 15, 13],
+  add('Summary', summaryRows(r), [28, 9, 13, 11, 11, 13, 13, 15, 11, 15, 12, 12, 11, 12, 11, 15, 13],
     [['ShipDesk Counter sales'], ['Period', periodLabel(r) + ` (${r.from} to ${r.to})`], ['Stores', stores], ['Made', new Date().toISOString().slice(0, 10)], []]);
-  add('Daily totals', dailyRows(r), [28, 12, 9, 13, 11, 11, 13, 13, 15, 11, 15, 12, 12, 11, 11, 15]);
+  add('Daily totals', dailyRows(r), [28, 12, 9, 13, 11, 11, 13, 13, 15, 11, 15, 12, 12, 11, 12, 11, 15]);
   add('Departments', [['Department', 'Qty', 'Net sales', 'Cost of products', 'Gross profit'], ...r.by_department.map((d) => [d.name, Number(d.qty), r2(d.net), r2(d.cost), r2(d.net - d.cost)])], [34, 8, 13, 15, 13]);
   add('Associates', [['Associate', 'Tickets', 'Net sales', 'Returns', 'Average ticket'], ...r.by_associate.map((a) => [a.name, Number(a.tickets), r2(a.net), r2(a.returns), a.tickets ? r2(a.net / a.tickets) : 0])], [24, 9, 13, 11, 14]);
-  add('Payments', [['Type', 'Card brand', 'Count', 'Amount'], ...r.by_method.map((m) => [m.method === 'card' ? 'Card' : m.method === 'cash' ? 'Cash' : 'Other', m.brand || '', Number(m.count), r2(m.amount)])], [10, 16, 8, 13]);
+  add('Payments', [['Type', 'Card brand', 'Count', 'Amount'], ...r.by_method.map((m) => [m.method === 'card' ? 'Card' : m.method === 'cash' ? 'Cash' : m.method === 'credit' ? 'Store credit' : 'Other', m.brand || '', Number(m.count), r2(m.amount)])], [12, 16, 8, 13]);
   add('Ticket lines', lineRows(r, lines), [28, 11, 7, 8, 6, 16, 20, 22, 34, 6, 11, 10, 11, 8, 10, 10, 16, 20]);
   add('QuickBooks journal', journalRows(r, cfg), [22, 12, 24, 11, 11, 48, 28]);
   return XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }) as string;
@@ -508,8 +508,8 @@ export async function bookFile(format: string, r: SalesReport, lines: SaleLine[]
 }
 export function booksEmail(r: SalesReport, c: BookConfig) {
   const t = r.totals, p = periodLabel(r), where = [c.store_name, c.location].filter(Boolean).join(' - ');
-  const cash = r2(r.by_day.reduce((s, d) => s + Number(d.cash), 0)), card = r2(r.by_day.reduce((s, d) => s + Number(d.card), 0)), other = r2(r.by_day.reduce((s, d) => s + Number(d.other), 0));
-  const rows: [string, string][] = [['Net sales', money(t.net)], ['Sales tax', money(t.tax)], ['Total collected', money(t.total)], ['Cash', money(cash)], ['Card', money(card)], ...(other ? [['Other', money(other)] as [string, string]] : []),
+  const cash = r2(r.by_day.reduce((s, d) => s + Number(d.cash), 0)), card = r2(r.by_day.reduce((s, d) => s + Number(d.card), 0)), other = r2(r.by_day.reduce((s, d) => s + Number(d.other), 0)), credit = r2(r.by_day.reduce((s, d) => s + Number(d.credit || 0), 0));
+  const rows: [string, string][] = [['Net sales', money(t.net)], ['Sales tax', money(t.tax)], ['Total collected', money(t.total)], ['Cash', money(cash)], ['Card', money(card)], ...(other ? [['Other', money(other)] as [string, string]] : []), ...(credit ? [['Store credit', money(credit)] as [string, string]] : []),
     ['Paid outs from the drawer', money(t.paid_outs)], ['Tickets', String(t.tickets)]];
   const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:24px 0"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:10px;overflow:hidden"><tr><td style="background:#1a1a1a;padding:16px 24px;font-size:17px;font-weight:700;color:#fff">Sales for ${esc(p)} · ${esc(where)}</td></tr>
