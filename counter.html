@@ -239,6 +239,10 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .shb{width:100%;background:var(--y);border-radius:6px 6px 0 0}
 .shc span{font-size:11px;color:var(--mute)}
 .sexp{display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:var(--panel);border:1px dashed var(--line2);border-radius:14px;padding:12px 16px}
+.linkbtn{background:none;border:0;color:#fff;font:inherit;font-weight:700;cursor:pointer;padding:0;text-align:left}
+.comlist{display:flex;flex-direction:column;background:var(--field);border-radius:10px;padding:4px 12px}
+#comBody table.t{min-width:0;border:0;background:transparent;border-radius:0}
+#comBody table.t th,#comBody table.t td{padding:8px 10px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06)}
 .stat{flex:1 1 150px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
@@ -469,6 +473,11 @@ var SECTIONS = [
       { label: 'Logo for the POS header', help: 'A white or light version, shown on the dark header.', inputs: [{ k: 'brand_logo_dark_url', type: 'text' }] },
       { label: 'Logo for printed receipts', help: 'A black version; receipt printers print black only.', inputs: [{ k: 'brand_logo_print_url', type: 'text' }] },
       { label: 'Small icon', help: 'Shown on the browser tab.', inputs: [{ k: 'brand_icon_url', type: 'text' }] }] }] },
+  { id: 'commission', label: 'Commission', owner: true, groups: [
+    { title: 'Associate commission', note: 'Recorded by itself for the cashier when the ticket is paid. Leave an amount empty for no commission. A change applies from now on; what was already earned stays. Everyone sees their own under My commission on the Counter; the owner sees everyone in Reports > Commission.', cols: ['Amount'], rows: [
+      { label: 'New mailbox', help: 'Each box opened on a paid ticket', inputs: [money('commission_new_box')] },
+      { label: 'Plan upgrade', help: 'A renewal that moves the box up a plan (Personal to Business or Corporate, Business to Corporate)', inputs: [money('commission_upgrade')] },
+      { label: 'Package Hold setup', help: 'The first time a customer\u2019s Package Hold is set up', inputs: [money('commission_hold_setup')] }] }] },
   { id: 'books', label: 'Bookkeeping', owner: true, groups: [
     { title: 'Bookkeeper', note: 'On the 1st of each month, last month\u2019s sales for this store are emailed here: an Excel workbook and a QuickBooks Online journal to import. Sent from this store\u2019s receipt address (Settings > Receipts). Leave empty to turn it off.', cols: ['Value'], rows: [
       { label: 'Bookkeeper email', inputs: [{ k: 'bookkeeper_email', type: 'text' }] }] },
@@ -1402,7 +1411,7 @@ function renderCounter() {
     '<div class="regbar"><span class="dot"></span><b>Register open</b><span class="sub">' + esc(store) + ' · since ' + esc(opened.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) +
     (opened.toDateString() !== new Date().toDateString() ? ' ' + esc(opened.toLocaleDateString()) : '') + ' by ' + esc(S.reg.opened_by_name || '') + ' · float ' + m2(S.reg.opening_float) + '</span>' +
     (taxRate() === 0 ? '<span class="tag o">Sales tax rate not set for this store</span>' : '<span class="tag">Tax ' + taxRate() + '%</span>') +
-    '<div style="margin-left:auto" class="row"><button class="btn" data-act="noSale">No sale</button><button class="btn" data-act="paidOut">Paid out</button><button class="btn" data-act="closeRegister">Close register</button></div></div>' +
+    '<div style="margin-left:auto" class="row"><button class="btn" data-act="myComm">My commission</button><button class="btn" data-act="noSale">No sale</button><button class="btn" data-act="paidOut">Paid out</button><button class="btn" data-act="closeRegister">Close register</button></div></div>' +
     '<div class="pos"><section class="left">' +
     '<label class="fld" style="height:50px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="ctrSearch" type="search" aria-label="Search or scan a product" placeholder="Scan a barcode, or search by name or SKU" value="' + esc(CTR.q) + '" autocomplete="off"></label>' +
@@ -2314,10 +2323,104 @@ function todayLocal() { var d = new Date(); return d.getFullYear() + '-' + Strin
 // ---------------------------------------------------------------------------
 // Reports > Sales (owners): any range of days, one store or all, with downloads for the bookkeeper
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Commission: new boxes, upgrades and Package Hold setups, recorded for the cashier when the ticket is paid
+// ---------------------------------------------------------------------------
+var COMM_KIND = { new_box: 'New box', upgrade: 'Upgrade', hold_setup: 'Package Hold' };
+function commWhat(e) { return e.kind === 'hold_setup' && /^Package Hold/.test(e.item || '') ? e.item : (COMM_KIND[e.kind] || e.kind) + (e.item ? ' · ' + e.item : ''); }
+function monthRange(off) { var d = new Date(todayLocal() + 'T12:00:00'), a = new Date(d.getFullYear(), d.getMonth() + off, 1), b = new Date(d.getFullYear(), d.getMonth() + off + 1, 0); return { from: ymd(a), to: off === 0 ? todayLocal() : ymd(b), label: a.toLocaleDateString([], { month: 'long', year: 'numeric' }) }; }
+function commErr(e) { var m = String((e && e.message) || e); return /pos_(my_)?commission|Could not find the function/i.test(m) ? 'Run 32_counter_commission.sql in Supabase to turn on commission.' : m; }
+// everyone: my own commission, this month and last month
+async function myCommission() {
+  S.modal = { type: 'myComm' };
+  modal('<h2>My commission</h2><div id="myCommBody"><div class="spin">Loading…</div></div><div class="row" style="justify-content:flex-end"><button class="btn" data-act="closeModal">Close</button></div>');
+  var c = function (v) { return $c(Math.round(Number(v || 0) * 100)); };
+  try {
+    var t = monthRange(0), l = monthRange(-1);
+    var both = await Promise.all([run(sb.rpc('pos_my_commission', { p_from: t.from, p_to: t.to })), run(sb.rpc('pos_my_commission', { p_from: l.from, p_to: l.to }))]);
+    if (!$('myCommBody')) return;
+    var part = function (r, lab) {
+      var bits = [r.new_boxes ? r.new_boxes + (r.new_boxes === 1 ? ' new box' : ' new boxes') : '', r.upgrades ? r.upgrades + (r.upgrades === 1 ? ' upgrade' : ' upgrades') : '', r.hold_setups ? r.hold_setups + ' Package Hold' + (r.hold_setups === 1 ? '' : 's') : ''].filter(Boolean).join(' · ');
+      return '<section class="card" style="display:flex;flex-direction:column;gap:6px"><div class="row"><h2>' + esc(lab) + '</h2><b style="margin-left:auto;font-size:20px">' + c(r.total) + '</b></div>' +
+        '<div class="sub">' + (bits || 'Nothing yet') + '</div>' +
+        (r.entries || []).map(function (e) {
+          return '<div class="kv"' + (e.voided ? ' style="opacity:.55"' : '') + '><span>' + esc(fmtD(e.day)) + ' · ' + esc(commWhat(e)) + (e.customer ? ' <span class="sub">' + esc(e.customer) + '</span>' : '') +
+            (e.voided ? ' <span class="tag o">Removed' + (e.void_reason ? ': ' + esc(e.void_reason) : '') + '</span>' : '') + '</span><span>' + (e.voided ? '<s>' + c(e.amount) + '</s>' : c(e.amount)) + '</span></div>';
+        }).join('') + '</section>';
+    };
+    $('myCommBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:12px">' + part(both[0], t.label + ' so far') + part(both[1], l.label) +
+      '<div class="sub">You earn commission on new mailboxes, plan upgrades and Package Hold setups you ring up.</div></div>';
+  } catch (e) { if ($('myCommBody')) $('myCommBody').innerHTML = '<div class="empty">' + esc(commErr(e)) + '</div>'; }
+}
+// owner: Reports > Commission
+var COMM_PRESETS = [['month', 'This month'], ['lastmonth', 'Last month'], ['custom', 'Custom']];
+async function renderCommission() {
+  S.com = S.com || { preset: 'month', all: true, from: todayLocal(), to: todayLocal(), open: {} };
+  var R = salRange(S.com.preset, S.com.from, S.com.to); S.com.range = R;
+  $('view').innerHTML = '<div class="row" style="align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><div class="row" style="gap:14px"><h1>Reports</h1>' + repTabs() + '</div>' +
+      '<div class="sub">' + (S.com.all ? 'All stores' : esc(storeLabel(S.store))) + ' · ' + esc(salDates(R.from, R.to)) + '</div></div>' +
+    '<div style="margin-left:auto;display:flex;flex-direction:column;gap:8px;align-items:flex-end"><div class="seg salseg" role="group" aria-label="Period">' + COMM_PRESETS.map(function (p) {
+      return '<button data-act="comPreset" data-v="' + p[0] + '" class="' + (S.com.preset === p[0] ? 'on' : '') + '" aria-pressed="' + (S.com.preset === p[0]) + '">' + p[1] + '</button>'; }).join('') + '</div>' +
+    '<div class="row" style="gap:8px">' + (S.com.preset === 'custom' ? '<label class="fld" style="width:auto"><input id="comFrom" type="date" value="' + esc(R.from) + '" aria-label="From" style="color-scheme:dark"></label><span class="sub">to</span><label class="fld" style="width:auto"><input id="comTo" type="date" value="' + esc(R.to) + '" aria-label="To" style="color-scheme:dark"></label>' : '') +
+      (S.myStores.length > 1 ? '<div class="seg salstores" role="group" aria-label="Stores"><button data-act="comAll" data-v="0" class="' + (!S.com.all ? 'on' : '') + '" aria-pressed="' + !S.com.all + '">This store</button><button data-act="comAll" data-v="1" class="' + (S.com.all ? 'on' : '') + '" aria-pressed="' + S.com.all + '">All stores</button></div>' : '') +
+    '</div></div></div><div id="comBody"><div class="spin">Loading…</div></div>';
+  if ($('comFrom')) ['comFrom', 'comTo'].forEach(function (id) { $(id).addEventListener('change', function () { S.com.from = $('comFrom').value; S.com.to = $('comTo').value; if (S.com.from && S.com.to) renderCommission(); }); });
+  var stores = S.com.all ? S.myStores.slice() : [S.store], want = JSON.stringify([stores, R.from, R.to]); S.com.want = want;
+  try {
+    var r = await run(sb.rpc('pos_commission_report', { p_stores: stores, p_from: R.from, p_to: R.to }));
+    if (S.com.want !== want || !$('comBody')) return;
+    S.com.data = r; drawCommission();
+  } catch (e) { if ($('comBody')) $('comBody').innerHTML = '<div class="empty">' + esc(commErr(e)) + '</div>'; }
+}
+function drawCommission() {
+  var r = S.com.data, c = function (v) { return $c(Math.round(Number(v || 0) * 100)); };
+  var rates = ['new_box', 'upgrade', 'hold_setup'].map(function (k) { var v = setVal('commission_' + k); return COMM_KIND[k] + ' ' + (v !== '' ? c(v) : 'not set'); }).join(' · ');
+  var rows = (r.by_associate || []).map(function (a) {
+    var open = !!S.com.open[a.user_id], mine = (r.entries || []).filter(function (e) { return e.user_id === a.user_id; });
+    return '<tr class="' + (open ? 'sel' : '') + '"><td><button class="linkbtn" data-act="comOpen" data-id="' + esc(a.user_id || '') + '" aria-expanded="' + open + '">' + (open ? '▾ ' : '▸ ') + esc(a.name) + '</button></td>' +
+      '<td class="r">' + Number(a.new_boxes) + '</td><td class="r">' + Number(a.upgrades) + '</td><td class="r">' + Number(a.hold_setups) + '</td><td class="r"><b>' + c(a.total) + '</b></td></tr>' +
+      (open ? '<tr><td colspan="5" style="padding:0 10px 10px"><div class="comlist">' + mine.map(function (e) {
+        return '<div class="kv"' + (e.voided ? ' style="opacity:.6"' : '') + '><span>' + esc(fmtD(e.day)) + ' ' + esc(e.time) + ' · ' + esc(commWhat(e)) + (e.customer ? ' · ' + esc(e.customer) : '') +
+          (e.ticket_no ? ' <span class="sub">Ticket ' + esc(e.ticket_no) + '</span>' : '') + (S.com.all ? ' <span class="sub">' + esc(e.store_name || '') + '</span>' : '') +
+          (e.voided ? ' <span class="tag o">Removed by ' + esc(e.voided_by || '') + (e.void_reason ? ': ' + esc(e.void_reason) : '') + '</span>' : '') + '</span>' +
+          '<span class="row" style="gap:8px">' + (e.voided ? '<s>' + c(e.amount) + '</s><button class="btn sm" data-act="comUndo" data-id="' + e.id + '">Put back</button>' : c(e.amount) + '<button class="btn sm" data-act="comVoid" data-id="' + e.id + '">Remove</button>') + '</span></div>';
+      }).join('') + '</div></td></tr>' : '');
+  }).join('');
+  $('comBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' +
+    '<div class="skpis"><div class="skpi"><span class="sub">Commission earned</span><b>' + c(r.total) + '</b></div>' +
+      '<div class="skpi"><span class="sub">New boxes</span><b>' + (r.by_associate || []).reduce(function (s, a) { return s + Number(a.new_boxes); }, 0) + '</b></div>' +
+      '<div class="skpi"><span class="sub">Upgrades</span><b>' + (r.by_associate || []).reduce(function (s, a) { return s + Number(a.upgrades); }, 0) + '</b></div>' +
+      '<div class="skpi"><span class="sub">Package Hold setups</span><b>' + (r.by_associate || []).reduce(function (s, a) { return s + Number(a.hold_setups); }, 0) + '</b></div></div>' +
+    '<section class="card"><div class="row" style="margin-bottom:8px"><h2>By associate</h2><span class="sub" style="margin-left:auto">' + (S.com.all ? 'Amounts are set per store in Settings > Commission' : esc(storeLabel(S.store)) + ': ' + esc(rates)) + '</span></div>' +
+      (rows ? '<div class="tablebox"><table class="t"><thead><tr><th scope="col">Associate</th><th scope="col" class="r">New boxes</th><th scope="col" class="r">Upgrades</th><th scope="col" class="r">Package Hold</th><th scope="col" class="r">Commission</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="empty">No commission for ' + esc(salDates(S.com.range.from, S.com.range.to)) + '.' + (S.com.all ? '' : ' Amounts: ' + esc(rates) + '.') + '</div>') + '</section>' +
+    '<section class="sexp"><div style="display:flex;flex-direction:column;gap:2px;flex:1 1 260px;min-width:0"><b>For payroll</b><span class="sub">Every entry for ' + esc(salDates(S.com.range.from, S.com.range.to)) + (S.com.all ? ', all stores' : '') + ', with a total per associate. Removed entries are left out.</span></div>' +
+      '<button class="btn y" data-act="comCsv">Download (CSV)</button></section></div>';
+  $('comBody').classList.add('salbody');
+}
+function comCsv() {
+  var r = S.com.data, R = S.com.range; if (!r) return;
+  var cell = function (v) { var s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  var rows = [['Associate', 'Store', 'Date', 'Time', 'Type', 'Item', 'Customer', 'Ticket', 'Commission']];
+  (r.entries || []).filter(function (e) { return !e.voided; }).slice().reverse().forEach(function (e) { rows.push([e.user_name || '', e.store_name || '', e.day, e.time, COMM_KIND[e.kind] || e.kind, e.item || '', e.customer || '', e.ticket_no || '', Number(e.amount).toFixed(2)]); });
+  rows.push([]); rows.push(['Total by associate']);
+  (r.by_associate || []).forEach(function (a) { rows.push([a.name, '', '', '', a.new_boxes + ' new boxes, ' + a.upgrades + ' upgrades, ' + a.hold_setups + ' Package Hold', '', '', '', Number(a.total).toFixed(2)]); });
+  var text = '\ufeff' + rows.map(function (x) { return x.map(cell).join(','); }).join('\r\n') + '\r\n';
+  var url = URL.createObjectURL(new Blob([text], { type: 'text/csv' })), a = document.createElement('a');
+  a.href = url; a.download = (S.com.all ? 'all-stores' : S.store) + '-commission-' + R.from + '-to-' + R.to + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 4000); toast('Downloaded commission');
+}
+function comVoidModal(id) {
+  S.modal = { type: 'comVoid', id: id };
+  modal('<h2>Remove this commission?</h2><div class="sub">For example a box that was refunded or rung up by mistake. You can put it back later.</div>' +
+    '<label class="lb"><span>Reason</span><span class="fld"><input id="comWhy" placeholder="Box refunded" autocomplete="off"></span></label>' +
+    '<div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" data-act="closeModal">Cancel</button><button class="btn y" data-act="comVoidOk">Remove</button></div>');
+}
 function repTabs() {
   if (!isOwner()) return '';
-  return '<div class="seg reptabs" role="tablist" aria-label="Report"><button role="tab" data-act="repView" data-v="day" class="' + (S.repView !== 'sales' ? 'on' : '') + '" aria-selected="' + (S.repView !== 'sales') + '">Day summary</button>' +
-    '<button role="tab" data-act="repView" data-v="sales" class="' + (S.repView === 'sales' ? 'on' : '') + '" aria-selected="' + (S.repView === 'sales') + '">Sales</button></div>';
+  return '<div class="seg reptabs" role="tablist" aria-label="Report"><button role="tab" data-act="repView" data-v="day" class="' + (S.repView !== 'sales' && S.repView !== 'commission' ? 'on' : '') + '" aria-selected="' + (S.repView !== 'sales' && S.repView !== 'commission') + '">Day summary</button>' +
+    '<button role="tab" data-act="repView" data-v="sales" class="' + (S.repView === 'sales' ? 'on' : '') + '" aria-selected="' + (S.repView === 'sales') + '">Sales</button>' +
+    '<button role="tab" data-act="repView" data-v="commission" class="' + (S.repView === 'commission' ? 'on' : '') + '" aria-selected="' + (S.repView === 'commission') + '">Commission</button></div>';
 }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function dAdd(s, n) { var d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return ymd(d); }
@@ -2455,6 +2558,7 @@ async function salEmailGo() {
 }
 async function renderReports() {
   if (isOwner() && S.repView === 'sales') return renderSales();
+  if (isOwner() && S.repView === 'commission') return renderCommission();
   S.repDay = S.repDay || todayLocal();
   $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px">' + (isOwner() ? '<div class="row" style="gap:14px"><h1>Reports</h1>' + repTabs() + '</div>' : '<h1>Day summary</h1>') + '<div class="sub">' + esc(storeLabel(S.store)) + (isOwner() ? ' · pick another store at the top' : '') + '</div></div>' +
     '<div style="margin-left:auto" class="row"><label class="fld" style="width:auto"><input id="repDay" type="date" value="' + esc(S.repDay) + '" aria-label="Day" style="color-scheme:dark"></label><button class="btn" data-act="printReport">Print</button></div></div><div id="repBody"><div class="spin">Loading…</div></div>';
@@ -2516,6 +2620,17 @@ async function renderPin() {
 function lineByKey(el) { return T.lines.find(function (l) { return l.key === Number(el.dataset.key); }); }
 Object.assign(ACT, {
   repView: function (el) { S.repView = el.dataset.v; renderReports(); },
+  myComm: myCommission,
+  comPreset: function (el) { S.com.preset = el.dataset.v; if (el.dataset.v === 'custom' && S.com.range) { S.com.from = S.com.range.from; S.com.to = S.com.range.to; } renderCommission(); },
+  comAll: function (el) { S.com.all = el.dataset.v === '1'; renderCommission(); },
+  comOpen: function (el) { var k = el.dataset.id; S.com.open[k] = !S.com.open[k]; drawCommission(); },
+  comCsv: comCsv,
+  comVoid: function (el) { comVoidModal(Number(el.dataset.id)); },
+  comVoidOk: async function () {
+    var why = ($('comWhy').value || '').trim(); if (!why) return toast('Give a reason', true);
+    await run(sb.rpc('pos_commission_void', { p_id: S.modal.id, p_reason: why, p_undo: false })); closeModal(); toast('Commission removed'); return renderCommission();
+  },
+  comUndo: async function (el) { await run(sb.rpc('pos_commission_void', { p_id: Number(el.dataset.id), p_reason: null, p_undo: true })); toast('Commission put back'); return renderCommission(); },
   salPreset: function (el) { S.sal.preset = el.dataset.v; if (el.dataset.v === 'custom' && S.sal.range) { S.sal.from = S.sal.range.from; S.sal.to = S.sal.range.to; } renderSales(); },
   salAll: function (el) { S.sal.all = el.dataset.v === '1'; renderSales(); },
   salFile: salFile,
