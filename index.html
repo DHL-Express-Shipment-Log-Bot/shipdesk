@@ -772,6 +772,152 @@ tr:hover td { background: #fafaf8; }
     </div>
   </div>
 
+  <!-- CUSTOMER FORM MODAL (top level so it can open from any tab) -->
+    <div id="customer-form-modal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.7);z-index:200;overflow-y:auto;padding:2rem 1rem;">
+      <div style="background:#fff;border-radius:16px;padding:2rem;width:100%;max-width:560px;margin:0 auto;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem;">
+          <h2 id="customer-form-title" style="font-size:18px;font-weight:700;color:#1a1a1a;margin:0;">Log Customer</h2>
+          <button onclick="closeCustomerForm()" style="background:none;border:none;font-size:22px;cursor:pointer;color:#aaa;">✕</button>
+        </div>
+
+        <button onclick="openDLScan('customer')" style="width:100%;margin-bottom:1.2rem;padding:11px;border-radius:8px;border:2px dashed #d71736;background:#fff5f5;color:#d71736;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:8px;">
+          🪪 Scan Driver's License
+        </button>
+
+        <!-- Personal Info -->
+        <div style="display:flex;gap:10px;margin-bottom:1rem;">
+          <div style="flex:1;position:relative;">
+            <label class="field-label">First Name <span style="color:#d71736;">*</span></label>
+            <input type="text" id="cf-first" class="log-input" placeholder="First name" autocomplete="off"
+              oninput="onCfFirstInput(this.value)" onblur="setTimeout(hideCfDropdown,180)">
+            <div id="cf-autocomplete-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:9999;background:#fff;border:1.5px solid #d1d5db;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,0.13);margin-top:2px;overflow:hidden;max-height:220px;overflow-y:auto;"></div>
+          </div>
+          <div style="flex:1;">
+            <label class="field-label">Last Name <span style="color:#d71736;">*</span></label>
+            <input type="text" id="cf-last" class="log-input" placeholder="Last name" autocomplete="off">
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;margin-bottom:1rem;">
+          <div style="flex:1;">
+            <label class="field-label">Phone <span style="color:#d71736;">*</span></label>
+            <input type="tel" id="cf-phone" class="log-input" placeholder="Phone number" autocomplete="off">
+          </div>
+          <div style="flex:1;">
+            <label class="field-label">Email <span style="color:#d71736;">*</span></label>
+            <input type="email" id="cf-email" class="log-input" placeholder="Email address" autocomplete="off">
+          </div>
+        </div>
+
+        <!-- Service Type -->
+        <div style="margin-bottom:1rem;">
+          <label class="field-label">Service Type <span style="color:#d71736;">*</span></label>
+          <select id="cf-service" class="log-input" onchange="updateCustomerFormFields()">
+            <option value="Shipping Quote">📦 Shipping Quote</option>
+            <option value="Drop-off">🔄 Drop-off</option>
+            <option value="Phone Call">📞 Phone Call</option>
+            <option value="SpeedX">⚡ SpeedX</option>
+            <option value="Mailbox">📬 Mailbox</option>
+            <option value="Printing">🖨 Printing</option>
+            <option value="Shredding">🗑 Shredding</option>
+            <option value="Notary">📝 Notary</option>
+            <option value="Freight">🚛 Freight</option>
+            <option value="Other">⬜ Other</option>
+          </select>
+        </div>
+        <div id="cf-service-other-row" style="display:none;margin-bottom:1rem;">
+          <label class="field-label">Describe Service</label>
+          <input type="text" id="cf-service-other" class="log-input" placeholder="Describe the service">
+        </div>
+
+        <!-- Did They Ship / Complete? -->
+        <div id="cf-outcome-row" style="margin-bottom:1rem;">
+          <label class="field-label" id="cf-outcome-label">Did They Ship? <span style="color:#d71736;">*</span></label>
+          <div style="display:flex;gap:8px;margin-top:6px;">
+            <button onclick="setCustomerOutcome(true)" id="cf-yes-btn" style="flex:1;padding:10px;border-radius:8px;border:2px solid #16a34a;background:#dcfce7;color:#166534;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit;">✅ Yes</button>
+            <button onclick="setCustomerOutcome(false)" id="cf-no-btn" style="flex:1;padding:10px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit;">❌ No</button>
+            <button onclick="setCustomerOutcome('noinfo')" id="cf-noinfo-btn" style="flex:1;padding:10px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit;">👤 No Info</button>
+          </div>
+        </div>
+
+        <!-- If No — Reason -->
+        <div id="cf-reason-row" style="display:none;margin-bottom:1rem;">
+          <label class="field-label">Reason They Didn't Complete</label>
+          <select id="cf-reason" class="log-input" onchange="updateReasonOther()">
+            <option value="Price Too High">💰 Price Too High</option>
+            <option value="Delivery Speed">⚡ Delivery Speed</option>
+            <option value="Can't Ship Item">🚫 Can't Ship Item</option>
+            <option value="Incomplete Info">📋 Incomplete Info</option>
+            <option value="Changed Mind">🔄 Changed Mind</option>
+            <option value="CRA Issues">💻 CRA Issues</option>
+            <option value="Suspended Country">🌍 Suspended Country</option>
+            <option value="Other">⬜ Other</option>
+          </select>
+        </div>
+        <div id="cf-reason-other-row" style="display:none;margin-bottom:1rem;">
+          <label class="field-label">Describe Reason</label>
+          <input type="text" id="cf-reason-other" class="log-input" placeholder="Describe reason">
+        </div>
+
+        <!-- Review Asked (only if completed) -->
+        <div id="cf-review-row" style="display:none;margin-bottom:1rem;">
+          <label class="field-label">Review Asked?</label>
+          <div style="display:flex;gap:8px;margin-top:6px;">
+            <button onclick="setReviewAsked(true)" id="cf-review-yes" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">⭐ Yes</button>
+            <button onclick="setReviewAsked(false)" id="cf-review-no" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">No</button>
+          </div>
+        </div>
+
+        <!-- Follow-up (only if didn't complete) -->
+        <div id="cf-followup-row" style="display:none;margin-bottom:1rem;">
+          <label class="field-label">Follow-up Done?</label>
+          <div style="display:flex;gap:8px;margin-top:6px;">
+            <button onclick="setFollowupDone(true)" id="cf-followup-yes" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">📞 Yes</button>
+            <button onclick="setFollowupDone(false)" id="cf-followup-no" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">Not Yet</button>
+          </div>
+        </div>
+        <div id="cf-followup-details-row" style="display:none;margin-bottom:1rem;">
+          <label class="field-label">Follow-up Method</label>
+          <select id="cf-followup-method" class="log-input">
+            <option value="Phone Call">📞 Phone Call</option>
+            <option value="Text">💬 Text</option>
+            <option value="Email">📧 Email</option>
+            <option value="In Person">🤝 In Person</option>
+            <option value="Left Voicemail">📱 Left Voicemail</option>
+          </select>
+          <label class="field-label" style="margin-top:8px;">Follow-up Notes</label>
+          <input type="text" id="cf-followup-notes" class="log-input" placeholder="What happened on follow-up?">
+        </div>
+
+        <!-- Converted (always visible for walk-outs) -->
+        <div id="cf-converted-row" style="display:none;margin-bottom:1rem;">
+          <label class="field-label">Did They Convert? <span style="font-size:11px;color:#aaa;">(came back and completed)</span></label>
+          <div style="display:flex;gap:8px;margin-top:6px;">
+            <button onclick="setConverted(true)" id="cf-converted-yes" style="flex:1;padding:10px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;">✓ Converted</button>
+            <button onclick="setConverted(false)" id="cf-converted-no" style="flex:1;padding:10px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;">Not Yet</button>
+          </div>
+        </div>
+        <!-- Perks Program -->
+        <div style="margin-bottom:1rem;">
+          <label class="field-label">Asked to Join Perks Program?</label>
+          <div style="display:flex;gap:8px;margin-top:6px;">
+            <button onclick="setPerksAsked(true)" id="cf-perks-yes" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">🎁 Yes</button>
+            <button onclick="setPerksAsked(false)" id="cf-perks-no" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">No</button>
+          </div>
+        </div>
+
+        <div style="margin-bottom:1.5rem;">
+          <label class="field-label">Notes</label>
+          <input type="text" id="cf-notes" class="log-input" placeholder="Any additional notes">
+        </div>
+
+        <!-- Save Button -->
+        <div style="display:flex;gap:8px;">
+          <button onclick="closeCustomerForm()" style="padding:12px 20px;border-radius:8px;border:none;background:#d71736;color:#fff;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;">Cancel</button>
+          <button onclick="saveCustomer()" style="flex:1;padding:12px;border-radius:8px;border:none;background:#ffca05;color:#1a1a1a;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;">Save Customer</button>
+        </div>
+      </div>
+    </div>
+
   <!-- SOP CATEGORIES MODAL -->
   <div id="sop-cat-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:1100;align-items:center;justify-content:center;padding:16px;">
     <div style="background:#1a1a2e;border:1.5px solid rgba(255,255,255,0.12);border-radius:14px;padding:1.5rem;width:100%;max-width:440px;max-height:90vh;overflow-y:auto;">
@@ -1209,150 +1355,7 @@ tr:hover td { background: #fafaf8; }
     <div id="customers-archive-section" style="margin-top:2rem;"></div>
 
     <!-- Customer Form Modal -->
-    <div id="customer-form-modal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.7);z-index:200;overflow-y:auto;padding:2rem 1rem;">
-      <div style="background:#fff;border-radius:16px;padding:2rem;width:100%;max-width:560px;margin:0 auto;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem;">
-          <h2 id="customer-form-title" style="font-size:18px;font-weight:700;color:#1a1a1a;margin:0;">Log Customer</h2>
-          <button onclick="closeCustomerForm()" style="background:none;border:none;font-size:22px;cursor:pointer;color:#aaa;">✕</button>
-        </div>
 
-        <button onclick="openDLScan('customer')" style="width:100%;margin-bottom:1.2rem;padding:11px;border-radius:8px;border:2px dashed #d71736;background:#fff5f5;color:#d71736;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:8px;">
-          🪪 Scan Driver's License
-        </button>
-
-        <!-- Personal Info -->
-        <div style="display:flex;gap:10px;margin-bottom:1rem;">
-          <div style="flex:1;position:relative;">
-            <label class="field-label">First Name <span style="color:#d71736;">*</span></label>
-            <input type="text" id="cf-first" class="log-input" placeholder="First name" autocomplete="off"
-              oninput="onCfFirstInput(this.value)" onblur="setTimeout(hideCfDropdown,180)">
-            <div id="cf-autocomplete-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:9999;background:#fff;border:1.5px solid #d1d5db;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,0.13);margin-top:2px;overflow:hidden;max-height:220px;overflow-y:auto;"></div>
-          </div>
-          <div style="flex:1;">
-            <label class="field-label">Last Name <span style="color:#d71736;">*</span></label>
-            <input type="text" id="cf-last" class="log-input" placeholder="Last name" autocomplete="off">
-          </div>
-        </div>
-        <div style="display:flex;gap:10px;margin-bottom:1rem;">
-          <div style="flex:1;">
-            <label class="field-label">Phone <span style="color:#d71736;">*</span></label>
-            <input type="tel" id="cf-phone" class="log-input" placeholder="Phone number" autocomplete="off">
-          </div>
-          <div style="flex:1;">
-            <label class="field-label">Email <span style="color:#d71736;">*</span></label>
-            <input type="email" id="cf-email" class="log-input" placeholder="Email address" autocomplete="off">
-          </div>
-        </div>
-
-        <!-- Service Type -->
-        <div style="margin-bottom:1rem;">
-          <label class="field-label">Service Type <span style="color:#d71736;">*</span></label>
-          <select id="cf-service" class="log-input" onchange="updateCustomerFormFields()">
-            <option value="Shipping Quote">📦 Shipping Quote</option>
-            <option value="Drop-off">🔄 Drop-off</option>
-            <option value="Phone Call">📞 Phone Call</option>
-            <option value="SpeedX">⚡ SpeedX</option>
-            <option value="Mailbox">📬 Mailbox</option>
-            <option value="Printing">🖨 Printing</option>
-            <option value="Shredding">🗑 Shredding</option>
-            <option value="Notary">📝 Notary</option>
-            <option value="Freight">🚛 Freight</option>
-            <option value="Other">⬜ Other</option>
-          </select>
-        </div>
-        <div id="cf-service-other-row" style="display:none;margin-bottom:1rem;">
-          <label class="field-label">Describe Service</label>
-          <input type="text" id="cf-service-other" class="log-input" placeholder="Describe the service">
-        </div>
-
-        <!-- Did They Ship / Complete? -->
-        <div id="cf-outcome-row" style="margin-bottom:1rem;">
-          <label class="field-label" id="cf-outcome-label">Did They Ship? <span style="color:#d71736;">*</span></label>
-          <div style="display:flex;gap:8px;margin-top:6px;">
-            <button onclick="setCustomerOutcome(true)" id="cf-yes-btn" style="flex:1;padding:10px;border-radius:8px;border:2px solid #16a34a;background:#dcfce7;color:#166534;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit;">✅ Yes</button>
-            <button onclick="setCustomerOutcome(false)" id="cf-no-btn" style="flex:1;padding:10px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit;">❌ No</button>
-            <button onclick="setCustomerOutcome('noinfo')" id="cf-noinfo-btn" style="flex:1;padding:10px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit;">👤 No Info</button>
-          </div>
-        </div>
-
-        <!-- If No — Reason -->
-        <div id="cf-reason-row" style="display:none;margin-bottom:1rem;">
-          <label class="field-label">Reason They Didn't Complete</label>
-          <select id="cf-reason" class="log-input" onchange="updateReasonOther()">
-            <option value="Price Too High">💰 Price Too High</option>
-            <option value="Delivery Speed">⚡ Delivery Speed</option>
-            <option value="Can't Ship Item">🚫 Can't Ship Item</option>
-            <option value="Incomplete Info">📋 Incomplete Info</option>
-            <option value="Changed Mind">🔄 Changed Mind</option>
-            <option value="CRA Issues">💻 CRA Issues</option>
-            <option value="Suspended Country">🌍 Suspended Country</option>
-            <option value="Other">⬜ Other</option>
-          </select>
-        </div>
-        <div id="cf-reason-other-row" style="display:none;margin-bottom:1rem;">
-          <label class="field-label">Describe Reason</label>
-          <input type="text" id="cf-reason-other" class="log-input" placeholder="Describe reason">
-        </div>
-
-        <!-- Review Asked (only if completed) -->
-        <div id="cf-review-row" style="display:none;margin-bottom:1rem;">
-          <label class="field-label">Review Asked?</label>
-          <div style="display:flex;gap:8px;margin-top:6px;">
-            <button onclick="setReviewAsked(true)" id="cf-review-yes" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">⭐ Yes</button>
-            <button onclick="setReviewAsked(false)" id="cf-review-no" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">No</button>
-          </div>
-        </div>
-
-        <!-- Follow-up (only if didn't complete) -->
-        <div id="cf-followup-row" style="display:none;margin-bottom:1rem;">
-          <label class="field-label">Follow-up Done?</label>
-          <div style="display:flex;gap:8px;margin-top:6px;">
-            <button onclick="setFollowupDone(true)" id="cf-followup-yes" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">📞 Yes</button>
-            <button onclick="setFollowupDone(false)" id="cf-followup-no" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">Not Yet</button>
-          </div>
-        </div>
-        <div id="cf-followup-details-row" style="display:none;margin-bottom:1rem;">
-          <label class="field-label">Follow-up Method</label>
-          <select id="cf-followup-method" class="log-input">
-            <option value="Phone Call">📞 Phone Call</option>
-            <option value="Text">💬 Text</option>
-            <option value="Email">📧 Email</option>
-            <option value="In Person">🤝 In Person</option>
-            <option value="Left Voicemail">📱 Left Voicemail</option>
-          </select>
-          <label class="field-label" style="margin-top:8px;">Follow-up Notes</label>
-          <input type="text" id="cf-followup-notes" class="log-input" placeholder="What happened on follow-up?">
-        </div>
-
-        <!-- Converted (always visible for walk-outs) -->
-        <div id="cf-converted-row" style="display:none;margin-bottom:1rem;">
-          <label class="field-label">Did They Convert? <span style="font-size:11px;color:#aaa;">(came back and completed)</span></label>
-          <div style="display:flex;gap:8px;margin-top:6px;">
-            <button onclick="setConverted(true)" id="cf-converted-yes" style="flex:1;padding:10px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;">✓ Converted</button>
-            <button onclick="setConverted(false)" id="cf-converted-no" style="flex:1;padding:10px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;">Not Yet</button>
-          </div>
-        </div>
-        <!-- Perks Program -->
-        <div style="margin-bottom:1rem;">
-          <label class="field-label">Asked to Join Perks Program?</label>
-          <div style="display:flex;gap:8px;margin-top:6px;">
-            <button onclick="setPerksAsked(true)" id="cf-perks-yes" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">🎁 Yes</button>
-            <button onclick="setPerksAsked(false)" id="cf-perks-no" style="flex:1;padding:8px;border-radius:8px;border:2px solid rgba(0,0,0,0.1);background:#f5f5f5;color:#555;font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;">No</button>
-          </div>
-        </div>
-
-        <div style="margin-bottom:1.5rem;">
-          <label class="field-label">Notes</label>
-          <input type="text" id="cf-notes" class="log-input" placeholder="Any additional notes">
-        </div>
-
-        <!-- Save Button -->
-        <div style="display:flex;gap:8px;">
-          <button onclick="closeCustomerForm()" style="padding:12px 20px;border-radius:8px;border:none;background:#d71736;color:#fff;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;">Cancel</button>
-          <button onclick="saveCustomer()" style="flex:1;padding:12px;border-radius:8px;border:none;background:#ffca05;color:#1a1a1a;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;">Save Customer</button>
-        </div>
-      </div>
-    </div>
   </div>
 
 
@@ -2902,7 +2905,14 @@ function fillCfFromMatch(jsonStr) {
 }
 // ────────────────────────────────────────────────────────────────────────────
 
-function openCustomerForm(data) {
+function openCustomerForm(data, prefill) {
+  // prefill (new customer only): { first_name, last_name, email, phone, service_type, store_id, did_ship }
+  window._cfPrefillStore = (!data && prefill && prefill.store_id) ? prefill.store_id : null;
+  var cfModal = document.getElementById('customer-form-modal');
+  if (cfModal) cfModal.style.zIndex = window._cfPrefillStore ? '500' : '200';
+  if (!data && prefill) {
+    data = null;
+  }
   _editingCustomerId = data ? data.id : null;
   _customerFormOutcome = data ? (data.no_contact_info ? 'noinfo' : data.did_ship) : null;
   _customerFormReview = data ? data.review_asked : null;
@@ -2911,12 +2921,13 @@ function openCustomerForm(data) {
   _customerFormConverted = data ? data.converted : null;
 
   hideCfDropdown();
+  var pf = (!data && prefill) ? prefill : null;
   document.getElementById('customer-form-title').textContent = data ? 'Edit Customer' : 'Log Customer';
-  document.getElementById('cf-first').value = data ? (data.first_name||'') : '';
-  document.getElementById('cf-last').value = data ? (data.last_name||'') : '';
-  document.getElementById('cf-phone').value = data ? (data.phone||'') : '';
-  document.getElementById('cf-email').value = data ? (data.email||'') : '';
-  document.getElementById('cf-service').value = data ? (data.service_type||'Shipping Quote') : 'Shipping Quote';
+  document.getElementById('cf-first').value = data ? (data.first_name||'') : (pf ? (pf.first_name||'') : '');
+  document.getElementById('cf-last').value = data ? (data.last_name||'') : (pf ? (pf.last_name||'') : '');
+  document.getElementById('cf-phone').value = data ? (data.phone||'') : (pf ? (pf.phone||'') : '');
+  document.getElementById('cf-email').value = data ? (data.email||'') : (pf ? (pf.email||'') : '');
+  document.getElementById('cf-service').value = data ? (data.service_type||'Shipping Quote') : (pf && pf.service_type ? pf.service_type : 'Shipping Quote');
   document.getElementById('cf-service-other').value = data ? (data.service_other||'') : '';
   document.getElementById('cf-reason').value = data ? (data.no_reason||'Price Too High') : 'Price Too High';
   document.getElementById('cf-reason-other').value = data ? (data.no_reason_other||'') : '';
@@ -2933,6 +2944,7 @@ function openCustomerForm(data) {
   document.getElementById('cf-service-other-row').style.display = 'none';
   document.getElementById('cf-converted-row').style.display = 'none';
 
+  if (pf && pf.did_ship === true) _customerFormOutcome = true; // they just shipped or dropped off
   updateCustomerFormFields();
   if (_customerFormOutcome !== null) setCustomerOutcome(_customerFormOutcome);
   updateOutcomeButtons();
@@ -2942,11 +2954,32 @@ function openCustomerForm(data) {
   updateConvertedButtons();
 
   document.getElementById('customer-form-modal').style.display = 'block';
-  document.getElementById('cf-first').focus();
+  // first empty field gets the cursor so the associate can just keep typing
+  var order = ['cf-first','cf-last','cf-phone','cf-email'];
+  var focusId = order.find(function(id){ return !document.getElementById(id).value; }) || 'cf-notes';
+  document.getElementById(focusId).focus();
+}
+
+// Pops the Log Customer form with what was just entered for a drop-off or package
+function openCustomerFormFromShipment(info) {
+  var name = String(info.name || '').trim();
+  if (/^pending sync$/i.test(name)) name = '';
+  var parts = name.split(/\s+/).filter(Boolean);
+  openCustomerForm(null, {
+    first_name: parts.length ? parts[0] : '',
+    last_name: parts.length > 1 ? parts.slice(1).join(' ') : '',
+    email: info.email || '',
+    phone: info.phone || '',
+    service_type: info.service_type || 'Shipping Quote',
+    store_id: info.store_id,
+    did_ship: true,
+  });
 }
 
 function closeCustomerForm() {
   document.getElementById('customer-form-modal').style.display = 'none';
+  document.getElementById('customer-form-modal').style.zIndex = '200';
+  window._cfPrefillStore = null;
   _editingCustomerId = null;
   _customerFormOutcome = null;
   _customerFormReview = null;
@@ -3074,7 +3107,7 @@ async function saveCustomer() {
   if (_customerFormOutcome === null) { alert('Please select if they completed the transaction.'); return; }
 
   var entry = {
-    store_id:         _customersStoreId,
+    store_id:         window._cfPrefillStore || _customersStoreId,
     logged_by:        _currentUser.id,
     log_date:         _editingCustomerId ?
       ((window._allCustomerData||[]).find(function(r){ return r.id === _editingCustomerId; })||{}).log_date || (function(){ var d=new Date(new Date().toLocaleString('en-US',{timeZone:'America/Denver'})); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })() :
@@ -3783,7 +3816,7 @@ async function submitShipmentID() {
   try {
     // Search ALL history for this AWB — no date window — so re-syncing an older date
     // never creates a duplicate record stamped with today's date.
-    var { data: existing } = await getSB().from('shipment_logs').select('id,dl_number,piece_count,log_date')
+    var { data: existing } = await getSB().from('shipment_logs').select('id,dl_number,piece_count,log_date,customer_name,customer_email')
       .eq('store_id', storeId).eq('awb', awb).limit(1);
 
     if (existing && existing.length > 0) {
@@ -3804,6 +3837,8 @@ async function submitShipmentID() {
 
     await loadTodaysShipments();
     resetLogForm();
+    var known = (existing && existing[0]) || {};
+    openCustomerFormFromShipment({ name: known.customer_name || '', email: known.customer_email || '', service_type: 'Shipping Quote', store_id: storeId });
   } catch(e) { alert('Error saving: ' + e.message); }
 }
 
@@ -3940,6 +3975,7 @@ async function submitLogEntry() {
     await loadTodaysLog();
     // Show receipt options
     showReceiptOptions({ awbs: awbs, customer: customer, email: email, storeId: storeId, logDate: logDate });
+    openCustomerFormFromShipment({ name: customer, email: email, service_type: 'Drop-off', store_id: storeId });
     // Clear form fields (but keep form open until they dismiss receipt)
     document.getElementById('log-customer').value = '';
     document.getElementById('log-email').value = '';
