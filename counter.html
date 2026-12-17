@@ -28,6 +28,12 @@ nav.tabs button{padding:9px 16px;border-radius:9px;border:0;background:transpare
 nav.tabs button.on{background:var(--y);color:var(--on-y);font-weight:700}
 nav.tabs button:disabled{opacity:0.45;cursor:default}
 .hright{margin-left:auto;display:flex;align-items:center;gap:12px;color:var(--mute);font-size:13px}
+/* header: logo with the store picker and ShipDesk switch under it, menus and the signed-in person on one row */
+.hleft{display:flex;flex-direction:column;align-items:flex-start;gap:8px;flex:none}
+.hctl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header .tabs{flex:1 1 auto;min-width:0}
+@media (min-width:1100px){header{flex-wrap:nowrap;gap:14px 20px}header .hright{flex:none}header nav.tabs{flex-wrap:nowrap;gap:2px}header nav.tabs button{padding:9px 12px;white-space:nowrap}header .hctl select.store{width:230px;max-width:230px;text-overflow:ellipsis}}
+.hname{display:flex;flex-direction:column;line-height:1.25;text-align:right}.hname b{color:#fff;font-weight:700;font-size:13px}
 .pill{padding:6px 12px;border-radius:8px;background:rgba(255,255,255,0.07);font-weight:600;color:#fff}
 select.store{height:40px;padding:0 10px;border-radius:10px;background:var(--field);color:#fff;border:1px solid var(--line2);font-weight:700}
 main{padding:20px 24px 32px;display:flex;flex-direction:column;gap:16px;max-width:1600px}
@@ -608,7 +614,8 @@ function renderShell() {
     ? '<select class="store" id="storeSel" aria-label="Store">' + S.stores.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === S.store ? ' selected' : '') + '>' + esc(storeLabel(s.id)) + '</option>'; }).join('') + '</select>'
     : '<span class="pill">' + esc(storeLabel(S.store)) + '</span>';
   $('root').innerHTML =
-    '<header><div class="logo">' + (brandSet('brand_logo_dark_url') ? '<img class="brandlogo" src="' + esc(S.settings.brand_logo_dark_url) + '" alt="' + esc(storeName(S.store)) + '">' : '<i>' + LOGO + '</i>ShipDesk') + '<span class="posbadge">POS</span></div>' +
+    '<header><div class="hleft"><div class="logo">' + (brandSet('brand_logo_dark_url') ? '<img class="brandlogo" src="' + esc(S.settings.brand_logo_dark_url) + '" alt="' + esc(storeName(S.store)) + '">' : '<i>' + LOGO + '</i>ShipDesk') + '<span class="posbadge">POS</span></div>' +
+    '<div class="hctl">' + storeCtl + '<a class="btn sm appswitch" href="./" target="shipdesk" onclick="return openOtherApp(\'./\', \'shipdesk\')" title="Open ShipDesk (opens in its own tab, you stay signed in)">ShipDesk ↗</a></div></div>' +
     '<nav class="tabs" aria-label="Sections">' +
     '<button data-act="tab" data-tab="counter" class="' + (S.tab === 'counter' ? 'on' : '') + '">Counter</button>' +
     '<button data-act="tab" data-tab="customers" class="' + (S.tab === 'customers' ? 'on' : '') + '">Customers</button>' +
@@ -617,7 +624,7 @@ function renderShell() {
     '<button data-act="tab" data-tab="products" class="' + (S.tab === 'products' ? 'on' : '') + '">Products</button>' +
     (isAdmin() ? '<button data-act="tab" data-tab="reports" class="' + (S.tab === 'reports' ? 'on' : '') + '">Reports</button>' : '') +
     (isAdmin() ? '<button data-act="tab" data-tab="settings" class="' + (S.tab === 'settings' ? 'on' : '') + '">Settings</button>' : '') +
-    '</nav><div class="hright"><a class="btn sm appswitch" href="./" target="shipdesk" onclick="return openOtherApp(\'./\', \'shipdesk\')" title="Open ShipDesk (opens in its own tab, you stay signed in)">ShipDesk ↗</a>' + storeCtl + '<span>' + esc(name) + ' · ' + esc(role()) + '</span><button class="btn sm" data-act="signout">Sign out</button></div></header>' +
+    '</nav><div class="hright"><span class="hname"><b>' + esc(name) + '</b><span>' + esc(role()) + '</span></span><button class="btn sm" data-act="signout">Sign out</button></div></header>' +
     '<main id="view"></main>';
   if ($('storeSel')) $('storeSel').addEventListener('change', async function (e) {
     if (T.lines.length) { toast('Finish, hold or cancel the current ticket before switching stores', true); e.target.value = S.store; return; }
