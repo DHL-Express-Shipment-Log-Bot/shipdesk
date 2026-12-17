@@ -4229,6 +4229,7 @@ function qrSvg(text, px) {
 function socialHandle(u) { var m = String(u || '').replace(/[?#].*$/, '').replace(/\/+$/, '').match(/\/([^\/]+)$/); return m ? m[1].replace(/^@/, '') : ''; }
 
 // Store receipt settings (Perks link, review link, social accounts) from the Counter's store settings
+function okUrl(v) { v = String(v || '').trim(); return /^https?:\/\/\S+$/i.test(v) ? v : ''; }
 async function getReceiptSettings(storeId) {
   try {
     var r = await getSB().from('pos_store_settings').select('settings').eq('store_id', storeId).limit(1);
@@ -4236,56 +4237,57 @@ async function getReceiptSettings(storeId) {
   } catch (e) { return {}; }
 }
 
-// Perks QR, review QR and social accounts for the printed drop-off receipt
+// Perks QR, review QR and social accounts, laid out as three columns at the bottom of the printed receipt
 function dropoffPrintExtras(st) {
   st = st || {};
-  var h = '', perks = String(st.receipt_perks_url || '').trim();
+  var cells = [];
+  var perks = String(st.receipt_perks_url || '').trim();
   if (/^https?:\/\/\S+$/i.test(perks)) {
-    try { h += '<div class="c" style="margin-top:8px;text-align:center">' + qrSvg(perks, 120) + '</div>'; } catch (e) {}
-    h += '<div class="c" style="text-align:center;font-weight:700;font-size:12px">' + escHtml(st.receipt_perks_text || 'Scan to join Perks for coupons and rewards') + '</div>';
-    h += '<div class="c" style="text-align:center;font-size:11px;margin-top:2px">Come back in and we will add this shipment to your Perks account.</div>';
+    var q1 = ''; try { q1 = qrSvg(perks, 110); } catch (e) {}
+    cells.push('<div style="font-weight:700;font-size:10.5pt">Join Perks</div>' + q1 + '<div style="font-size:9pt;color:#444">' + escHtml(st.receipt_perks_text || 'Scan for coupons and rewards') + '</div>');
   }
   var rev = String(st.receipt_review_url || st.delivery_review_url || '').trim();
   if (/^https?:\/\/\S+$/i.test(rev)) {
-    try { h += '<div class="c" style="margin-top:10px;text-align:center">' + qrSvg(rev, 110) + '</div>'; } catch (e) {}
-    h += '<div class="c" style="text-align:center;font-weight:700;font-size:12px">&#9733;&#9733;&#9733;&#9733;&#9733; Please leave us a 5-Star Review</div>';
-    h += '<div class="c" style="text-align:center;font-size:11px">It helps more than you know.</div>';
+    var q2 = ''; try { q2 = qrSvg(rev, 110); } catch (e) {}
+    cells.push('<div style="font-weight:700;font-size:10.5pt">&#9733;&#9733;&#9733;&#9733;&#9733; Review us</div>' + q2 + '<div style="font-size:9pt;color:#444">Please leave us a 5-Star Review.<br>It helps more than you know.</div>');
   }
   var soc = [['Instagram', st.delivery_instagram || st.receipt_instagram], ['Facebook', st.delivery_facebook || st.receipt_facebook]]
     .filter(function (x) { return /^https?:\/\//i.test(String(x[1] || '').trim()); })
-    .map(function (x) { return x[0] + ' @' + socialHandle(x[1]); });
-  if (soc.length) h += '<div style="text-align:center;font-size:12px;margin-top:10px;">Follow us for updates and specials<br><b>' + soc.map(escHtml).join('<br>') + '</b></div>';
-  return h ? '<hr>' + h : '';
+    .map(function (x) { return escHtml(x[0]) + '<br><b>@' + escHtml(socialHandle(x[1])) + '</b>'; });
+  if (soc.length) cells.push('<div style="font-weight:700;font-size:10.5pt">Follow us</div><div style="font-size:10pt;margin-top:34px;line-height:1.7">' + soc.join('<br>') + '</div><div style="font-size:9pt;color:#444;margin-top:30px">for updates and specials</div>');
+  if (!cells.length) return '';
+  return '<table style="width:100%;border-collapse:collapse;margin-top:18px;page-break-inside:avoid"><tr>' + cells.map(function (c) { return '<td style="width:' + Math.floor(100 / cells.length) + '%;text-align:center;vertical-align:top;padding:0 6px">' + c + '</td>'; }).join('') + '</tr></table>';
 }
 
+// Letter-size drop-off receipt in the same style as the Counter's invoices:
+// logo top left, big title top right, brand-color rules, details, legal text, then Perks / review / social.
 function generateReceiptHtml(opts) {
-  var awbLines = opts.awbs.map(function(a){ return '<div style="font-family:monospace;font-size:13px;padding:3px 0;">'+a+'</div>'; }).join('');
+  var br = opts.brand || {}, col = br.color || '#d40511', line2 = br.color || '#ffcc00';
+  var ex = 'print-color-adjust:exact;-webkit-print-color-adjust:exact;';
+  var name = escHtml((opts.fromName || '').trim() || (opts.store && opts.store.name) || 'DHL Express');
+  var addr = escHtml(opts.store.address || opts.store.location || '');
+  var n = opts.awbs.length;
+  var rows = opts.awbs.map(function (a, i) {
+    return '<tr style="border-bottom:1px solid #ddd"><td style="padding:7px 0;width:40px;color:#555">' + (i + 1) + '</td><td style="padding:7px 0;font-family:monospace;font-size:12pt;font-weight:700">' + escHtml(a) + '</td></tr>';
+  }).join('');
+  var first = String(opts.customer || '').trim();
   return '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>DHL Drop-off Receipt</title>' +
-    '<style>body{font-family:Arial,sans-serif;font-size:12px;margin:0;padding:20px;max-width:380px;} ' +
-    'h2{font-size:14px;font-weight:900;text-transform:uppercase;margin:0 0 2px;} ' +
-    '.sub{font-size:11px;color:#333;margin:0 0 12px;} ' +
-    '.block{margin:8px 0;} .label{font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;} ' +
-    '.val{font-size:13px;margin:1px 0 6px;} ' +
-    'hr{border:none;border-top:1px dashed #aaa;margin:12px 0;} ' +
-    '.legal{font-size:10px;color:#444;line-height:1.5;margin:10px 0;} ' +
-    '.footer{font-size:11px;text-align:center;margin-top:12px;font-weight:600;} ' +
-    '@media print{body{padding:10px;}}' +
-    '</style></head><body>' +
-    '<h2>' + escHtml((opts.fromName || '').trim() || 'DHL Express') + '</h2>' +
-    '<div style="font-size:13px;font-weight:900;text-transform:uppercase;margin:0 0 2px;">Drop-Off Receipt</div>' +
-    '<div class="sub">THIS IS NOT A SHIPPING LABEL</div>' +
-    '<hr>' +
-    '<div class="block"><div class="label">Location</div><div class="val">' + (opts.store.address || opts.store.location || '') + '</div></div>' +
-    '<div class="block"><div class="label">Date &amp; Time</div><div class="val">' + opts.dateFormatted + ' &nbsp;·&nbsp; ' + opts.timeStr + '</div></div>' +
-    '<div class="block"><div class="label">Drop-off Packages</div><div class="val">' + opts.awbs.length + '</div></div>' +
-    '<div class="block"><div class="label">Waybill Number' + (opts.awbs.length > 1 ? 's' : '') + '</div>' + awbLines + '</div>' +
-    '<hr>' +
-    '<div class="legal">When shipping, several regulations &amp; policies must be observed. Therefore, DHL reserves the right to physically inspect any item tendered for carriage. Shipments lodged by our cash or credit card paying customers require 100% physical inspection. This policy is aligned with the legal and regulatory requirements of numerous governments and other regulatory authorities for the express delivery industry to ensure only legitimate shipments are processed. Shipments may also be subject to other security control methods deemed necessary, such as Sniffer Dogs or X-ray without prior notice to the Shipper, Consignee and/or Payer.</div>' +
-    '<div class="legal">Please note: Items sent as gifts (Birthdays, Festive or Seasonal Celebrations etc.) are also subject to the same inspection(s) as noted above. Shippers are therefore advised not to wrap gifts or seal shipments upon tendering. We apologize for any inconvenience and thank you for your understanding and cooperation.</div>' +
-    '<hr>' +
-    '<div class="footer">Thank you for shipping with us.</div>' +
+    '<style>@page{size:letter;margin:0.6in} body{font-family:Arial,Helvetica,sans-serif;font-size:11pt;color:#111;margin:0;padding:0.2in 0.1in;' + ex + '} svg{display:inline-block}</style></head><body>' +
+    '<table style="width:100%;border-collapse:collapse"><tr><td style="vertical-align:top">' +
+      (br.logo ? '<img src="' + escHtml(br.logo) + '" alt="' + name + '" style="max-height:0.85in;max-width:3in;width:auto;display:block">' : '<div style="font-size:20pt;font-weight:700;color:' + col + '">' + name + '</div>') +
+      '<div style="margin-top:6px;color:#444">' + [br.logo ? name : '', addr, escHtml(opts.phone || '')].filter(Boolean).join('<br>') + '</div></td>' +
+      '<td style="vertical-align:top;text-align:right"><div style="font-size:20pt;font-weight:700;letter-spacing:2px;white-space:nowrap;color:' + col + '">DROP-OFF RECEIPT</div><div style="font-size:12pt">' + escHtml(opts.dateFormatted) + ' &nbsp;·&nbsp; ' + escHtml(opts.timeStr) + '</div></td></tr></table>' +
+    '<div style="height:4px;background:' + line2 + ';margin:16px 0 14px;' + ex + '"></div>' +
+    '<table style="width:100%;border-collapse:collapse;margin-bottom:14px"><tr>' +
+      (first ? '<td style="vertical-align:top"><div style="font-size:9pt;color:#555;letter-spacing:1px">DROPPED OFF BY</div><div style="font-size:13pt;font-weight:700">' + escHtml(first) + '</div></td>' : '') +
+      '<td style="vertical-align:top;text-align:right"><div style="font-size:9pt;color:#555;letter-spacing:1px">PACKAGES</div><div style="font-size:13pt;font-weight:700">' + n + '</div></td></tr></table>' +
+    '<table style="width:100%;border-collapse:collapse;font-size:11pt"><thead><tr style="border-bottom:1.5px solid #111"><th style="text-align:left;padding:6px 0;width:40px">#</th><th style="text-align:left;padding:6px 0">Waybill number' + (n > 1 ? 's' : '') + '</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<div style="margin-top:18px;padding:10px 12px;border-left:4px solid ' + line2 + ';background:#f6f6f6;font-weight:700;' + ex + '">THIS IS NOT A SHIPPING LABEL. Keep this receipt to track your shipment' + (n > 1 ? 's' : '') + ' at dhl.com.</div>' +
+    '<div style="height:1.5px;background:' + line2 + ';margin:22px 0 10px;' + ex + '"></div>' +
+    '<div style="font-size:8.5pt;color:#444;line-height:1.45"><p style="margin:0 0 6px">When shipping, several regulations &amp; policies must be observed. Therefore, DHL reserves the right to physically inspect any item tendered for carriage. Shipments lodged by our cash or credit card paying customers require 100% physical inspection. This policy is aligned with the legal and regulatory requirements of numerous governments and other regulatory authorities for the express delivery industry to ensure only legitimate shipments are processed. Shipments may also be subject to other security control methods deemed necessary, such as Sniffer Dogs or X-ray without prior notice to the Shipper, Consignee and/or Payer.</p><p style="margin:0">Please note: Items sent as gifts (Birthdays, Festive or Seasonal Celebrations etc.) are also subject to the same inspection(s) as noted above. Shippers are therefore advised not to wrap gifts or seal shipments upon tendering. We apologize for any inconvenience and thank you for your understanding and cooperation.</p></div>' +
     (opts.extrasHtml || '') +
-    '<div class="footer" style="font-weight:400;font-size:10px;margin-top:4px;">Customer Service 1-800-225-5345 (1-800-CALL-DHL)</div>' +
+    '<div style="height:1.5px;background:' + line2 + ';margin:18px 0 8px;' + ex + '"></div>' +
+    '<div style="font-size:10pt;color:#444;text-align:center">Thank you for shipping with us. &nbsp;·&nbsp; Customer Service 1-800-225-5345 (1-800-CALL-DHL)</div>' +
     '</body></html>';
 }
 
@@ -4309,7 +4311,7 @@ async function emailReceipt(data, btn) {
 
 async function printReceipt(data) {
   // open the window first (inside the click) so the browser doesn't block it, then fill it in
-  var win = window.open('', '_blank', 'width=440,height=700');
+  var win = window.open('', '_blank', 'width=860,height=900');
   var st = await getReceiptSettings(data.storeId);
   var store0 = STORES[data.storeId] || {};
   var now0 = new Date();
@@ -4317,12 +4319,13 @@ async function printReceipt(data) {
   var time0 = now0.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: tz0 });
   var p0 = data.logDate.split('-');
   var html0 = generateReceiptHtml({ store: store0, dateFormatted: p0[1] + '/' + p0[2] + '/' + p0[0], timeStr: time0, awbs: data.awbs, customer: data.customer,
-    fromName: st.receipt_from_name || store0.name || '', extrasHtml: dropoffPrintExtras(st) });
+    fromName: st.receipt_from_name || store0.name || '', extrasHtml: dropoffPrintExtras(st), phone: st.store_phone || '',
+    brand: { logo: okUrl(st.brand_logo_print_url) || okUrl(st.brand_logo_url), color: /^#[0-9a-f]{6}$/i.test(String(st.brand_color || '').trim()) ? String(st.brand_color).trim() : '' } });
   if (!win) { alert('Allow pop-ups for ShipDesk to print the receipt.'); return; }
-  win.document.write(html0.replace('</style>', '.c{margin:2px 0;} svg{display:inline-block;} </style>'));
+  win.document.write(html0);
   win.document.close();
   win.focus();
-  setTimeout(function(){ win.print(); }, 300);
+  setTimeout(function(){ win.print(); }, 900);
 }
 
 function printReceiptOld(data) {
@@ -4333,7 +4336,7 @@ function printReceiptOld(data) {
   var parts = data.logDate.split('-');
   var dateFormatted = parts[1] + '/' + parts[2] + '/' + parts[0];
   var html = generateReceiptHtml({ store: store, dateFormatted: dateFormatted, timeStr: timeStr, awbs: data.awbs, customer: data.customer });
-  var win = window.open('', '_blank', 'width=440,height=700');
+  var win = window.open('', '_blank', 'width=860,height=900');
   win.document.write(html);
   win.document.close();
   win.focus();
