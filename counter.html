@@ -222,6 +222,24 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .seg{display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--field)}
 .seg button{flex:1;height:40px;border-radius:9px;border:0;background:transparent;color:rgba(255,255,255,0.8);font-weight:700;cursor:pointer}
 .seg button.on{background:var(--y);color:var(--on-y)}
+/* Reports > Sales */
+.reptabs button,.salseg button,.salstores button{flex:none;height:36px;padding:0 14px;white-space:nowrap}
+#salBody table.t{min-width:0;border:0;background:transparent;border-radius:0}
+#salBody table.t th,#salBody table.t td{padding:8px 10px}
+#salBody .card .tablebox{margin:0 -6px}
+.skpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.skpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.skpi b{font-size:22px}
+.sdelta{font-size:12px;font-weight:700}.sdelta.up{color:var(--green)}.sdelta.down{color:var(--pink)}
+.sgrid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px}
+@media (max-width:1100px){.sgrid{grid-template-columns:minmax(0,1fr)}}
+.sbar{height:8px;border-radius:4px;background:var(--y);min-width:2px}
+.shours{display:flex;align-items:flex-end;gap:8px;height:172px;padding-top:8px}
+.shc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;height:100%;min-width:0}
+.shb{width:100%;background:var(--y);border-radius:6px 6px 0 0}
+.shc span{font-size:11px;color:var(--mute)}
+.sexp{display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:var(--panel);border:1px dashed var(--line2);border-radius:14px;padding:12px 16px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06)}
 .stat{flex:1 1 150px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
 .stat div:first-child{font-size:12px;font-weight:600;color:var(--mute)}
@@ -451,6 +469,17 @@ var SECTIONS = [
       { label: 'Logo for the POS header', help: 'A white or light version, shown on the dark header.', inputs: [{ k: 'brand_logo_dark_url', type: 'text' }] },
       { label: 'Logo for printed receipts', help: 'A black version; receipt printers print black only.', inputs: [{ k: 'brand_logo_print_url', type: 'text' }] },
       { label: 'Small icon', help: 'Shown on the browser tab.', inputs: [{ k: 'brand_icon_url', type: 'text' }] }] }] },
+  { id: 'books', label: 'Bookkeeping', owner: true, groups: [
+    { title: 'Bookkeeper', note: 'On the 1st of each month, last month\u2019s sales for this store are emailed here: an Excel workbook and a QuickBooks Online journal to import. Sent from this store\u2019s receipt address (Settings > Receipts). Leave empty to turn it off.', cols: ['Value'], rows: [
+      { label: 'Bookkeeper email', inputs: [{ k: 'bookkeeper_email', type: 'text' }] }] },
+    { title: 'QuickBooks Online accounts', note: 'The journal has one entry per day: payments as debits, net sales by department and the sales tax as credits. Use the account names exactly as they are in QuickBooks (for a sub-account, Parent:Sub).', cols: ['Account name'], rows: [
+      { label: 'Cash payments', help: 'For example Undeposited Funds', inputs: [{ k: 'qb_acct_cash', type: 'text' }] },
+      { label: 'Card payments', help: 'For example Square Clearing', inputs: [{ k: 'qb_acct_card', type: 'text' }] },
+      { label: 'Other payments', inputs: [{ k: 'qb_acct_other', type: 'text' }] },
+      { label: 'Sales', help: 'Each department is its own line on this account', inputs: [{ k: 'qb_acct_sales', type: 'text' }] },
+      { label: 'Sales tax', help: 'For example Sales Tax Payable', inputs: [{ k: 'qb_acct_tax', type: 'text' }] },
+      { label: 'Differences', help: 'Only used if payments and sales don\u2019t match to the cent', inputs: [{ k: 'qb_acct_diff', type: 'text' }] },
+      { label: 'Location', help: 'The QuickBooks location for this store. Leave empty to use the store name.', inputs: [{ k: 'qb_location', type: 'text' }] }] }] },
   { id: 'square', label: 'Square', groups: [] },
   { id: 'pin', label: 'My approval PIN', groups: [] },
   { id: 'log', label: 'Change log', groups: [] }
@@ -961,7 +990,7 @@ async function confirmDeleteDept() {
 function setStr(v) { return v == null ? '' : Array.isArray(v) ? v.map(Number).sort(function (a, b) { return a - b; }).join(',') : String(v); }
 function setVal(k) { if (k in S.setEdits) return S.setEdits[k]; if (FIELD[k] && FIELD[k].type === 'depts' && !Array.isArray(S.settings[k])) return setStr(perkDepts(k.replace(/^perk_|_depts$/g, ''))); return setStr(S.settings[k]); }
 function setDirty() { return Object.keys(S.setEdits).filter(function (k) { return S.setEdits[k] !== setStr(S.settings[k]); }); }
-function setBad(k) { var f = FIELD[k], v = setVal(k); if (f && (f.type === 'bool' || f.type === 'depts')) return false; if (f && (k === 'receipt_from_email' || k === 'receipt_reply_to') && v !== '') return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim()); if (f && /^(receipt_(perks_url|facebook|instagram|tiktok)|brand_(logo_url|logo_dark_url|logo_print_url|icon_url))$/.test(k) && v !== '') return !/^https?:\/\/\S+$/i.test(v.trim()); if (f && /^brand_(color|header)$/.test(k) && v !== '') return !/^#[0-9a-f]{6}$/i.test(v.trim()); if (!f || f.type === 'text' || v === '') return false; var n = num(v); return isNaN(n) || n < 0 || (f.type === 'int' && Math.floor(n) !== n); }
+function setBad(k) { var f = FIELD[k], v = setVal(k); if (f && (f.type === 'bool' || f.type === 'depts')) return false; if (f && (k === 'receipt_from_email' || k === 'receipt_reply_to' || k === 'bookkeeper_email') && v !== '') return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim()); if (f && /^(receipt_(perks_url|facebook|instagram|tiktok)|brand_(logo_url|logo_dark_url|logo_print_url|icon_url))$/.test(k) && v !== '') return !/^https?:\/\/\S+$/i.test(v.trim()); if (f && /^brand_(color|header)$/.test(k) && v !== '') return !/^#[0-9a-f]{6}$/i.test(v.trim()); if (!f || f.type === 'text' || v === '') return false; var n = num(v); return isNaN(n) || n < 0 || (f.type === 'int' && Math.floor(n) !== n); }
 function visibleSections() { return SECTIONS.filter(function (s) { return !s.owner || isOwner(); }); }
 
 function renderSettings() {
@@ -2282,9 +2311,152 @@ async function cusPick(id) {
 // Reports (owners and managers)
 // ---------------------------------------------------------------------------
 function todayLocal() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+// ---------------------------------------------------------------------------
+// Reports > Sales (owners): any range of days, one store or all, with downloads for the bookkeeper
+// ---------------------------------------------------------------------------
+function repTabs() {
+  if (!isOwner()) return '';
+  return '<div class="seg reptabs" role="tablist" aria-label="Report"><button role="tab" data-act="repView" data-v="day" class="' + (S.repView !== 'sales' ? 'on' : '') + '" aria-selected="' + (S.repView !== 'sales') + '">Day summary</button>' +
+    '<button role="tab" data-act="repView" data-v="sales" class="' + (S.repView === 'sales' ? 'on' : '') + '" aria-selected="' + (S.repView === 'sales') + '">Sales</button></div>';
+}
+function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function dAdd(s, n) { var d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return ymd(d); }
+function dDiff(a, b) { return Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000); }
+// the period picked and the one it's compared with
+var SAL_PRESETS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'This week'], ['month', 'This month'], ['lastmonth', 'Last month'], ['custom', 'Custom']];
+function salRange(p, from, to) {
+  var t = todayLocal(), d = new Date(t + 'T12:00:00'), r = {};
+  if (p === 'today') r = { from: t, to: t, pf: dAdd(t, -1), pt: dAdd(t, -1), vs: 'yesterday' };
+  else if (p === 'yesterday') r = { from: dAdd(t, -1), to: dAdd(t, -1), pf: dAdd(t, -2), pt: dAdd(t, -2), vs: 'the day before' };
+  else if (p === 'week') { var mon = dAdd(t, -((d.getDay() + 6) % 7)); r = { from: mon, to: t, pf: dAdd(mon, -7), pt: dAdd(t, -7), vs: 'the same days last week' }; }
+  else if (p === 'month') {
+    var m0 = t.slice(0, 8) + '01', pm = new Date(d.getFullYear(), d.getMonth() - 1, 1), pml = new Date(d.getFullYear(), d.getMonth(), 0).getDate();
+    r = { from: m0, to: t, pf: ymd(pm), pt: ymd(new Date(pm.getFullYear(), pm.getMonth(), Math.min(d.getDate(), pml))), vs: 'the same days last month' };
+  } else if (p === 'lastmonth') {
+    var a = new Date(d.getFullYear(), d.getMonth() - 1, 1), b = new Date(d.getFullYear(), d.getMonth(), 0), a2 = new Date(d.getFullYear(), d.getMonth() - 2, 1), b2 = new Date(d.getFullYear(), d.getMonth() - 1, 0);
+    r = { from: ymd(a), to: ymd(b), pf: ymd(a2), pt: ymd(b2), vs: 'the month before' };
+  } else {
+    var f = from || t, e = to || t; if (e < f) { var x = f; f = e; e = x; }
+    var n = dDiff(f, e) + 1; r = { from: f, to: e, pf: dAdd(f, -n), pt: dAdd(f, -1), vs: 'the ' + n + (n === 1 ? ' day' : ' days') + ' before' };
+  }
+  return r;
+}
+function salStores() { return S.sal.all ? S.myStores.slice() : [S.store]; }
+function salDates(a, b) { return a === b ? fmtD(a) : fmtD(a) + ' – ' + fmtD(b); }
+function hour12(h) { return (h % 12 || 12) + (h < 12 ? 'a' : 'p'); }
+async function renderSales() {
+  S.sal = S.sal || { preset: 'month', all: false, from: todayLocal(), to: todayLocal() };
+  var R = salRange(S.sal.preset, S.sal.from, S.sal.to); S.sal.range = R;
+  $('view').innerHTML = '<div class="row" style="align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><div class="row" style="gap:14px"><h1>Reports</h1>' + repTabs() + '</div>' +
+      '<div class="sub">' + (S.sal.all ? 'All stores' : esc(storeLabel(S.store))) + ' · ' + esc(salDates(R.from, R.to)) + ' · compared with ' + esc(R.vs) + '</div></div>' +
+    '<div style="margin-left:auto;display:flex;flex-direction:column;gap:8px;align-items:flex-end"><div class="seg salseg" role="group" aria-label="Period">' + SAL_PRESETS.map(function (p) {
+      return '<button data-act="salPreset" data-v="' + p[0] + '" class="' + (S.sal.preset === p[0] ? 'on' : '') + '" aria-pressed="' + (S.sal.preset === p[0]) + '">' + p[1] + '</button>'; }).join('') + '</div>' +
+    '<div class="row" style="gap:8px">' + (S.sal.preset === 'custom' ? '<label class="fld" style="width:auto"><input id="salFrom" type="date" value="' + esc(R.from) + '" aria-label="From" style="color-scheme:dark"></label><span class="sub">to</span><label class="fld" style="width:auto"><input id="salTo" type="date" value="' + esc(R.to) + '" aria-label="To" style="color-scheme:dark"></label>' : '') +
+      (S.myStores.length > 1 ? '<div class="seg salstores" role="group" aria-label="Stores"><button data-act="salAll" data-v="0" class="' + (!S.sal.all ? 'on' : '') + '" aria-pressed="' + !S.sal.all + '">This store</button><button data-act="salAll" data-v="1" class="' + (S.sal.all ? 'on' : '') + '" aria-pressed="' + S.sal.all + '">All stores</button></div>' : '') +
+    '</div></div></div><div id="salBody"><div class="spin">Loading…</div></div>';
+  if ($('salFrom')) ['salFrom', 'salTo'].forEach(function (id) { $(id).addEventListener('change', function () { S.sal.from = $('salFrom').value; S.sal.to = $('salTo').value; if (S.sal.from && S.sal.to) renderSales(); }); });
+  var stores = salStores(), want = JSON.stringify([stores, R.from, R.to]); S.sal.want = want;
+  try {
+    var both = await Promise.all([
+      run(sb.rpc('pos_sales_report', { p_stores: stores, p_from: R.from, p_to: R.to })),
+      run(sb.rpc('pos_sales_report', { p_stores: stores, p_from: R.pf, p_to: R.pt })).catch(function () { return null; }),
+      S.sal.all ? Promise.resolve(null) : sb.from('pos_books_sends').select('period_from,period_to,sent_to,ok,error,auto,created_at').eq('store_id', S.store).order('created_at', { ascending: false }).limit(1).then(function (x) { return (x.data || [])[0] || null; }, function () { return null; })]);
+    if (S.sal.want !== want || !$('salBody')) return;
+    drawSales(both[0], both[1], both[2]);
+  } catch (e) {
+    var m = String((e && e.message) || e);
+    $('salBody').innerHTML = '<div class="empty">' + (/pos_sales_report|Could not find the function/i.test(m) ? 'Run 31_counter_sales_reports.sql in Supabase to turn on Sales reports.' : 'Could not load sales: ' + esc(m)) + '</div>';
+  }
+}
+function drawSales(r, prev, last) {
+  var c = function (v) { return $c(Math.round(Number(v || 0) * 100)); }, T = r.totals, P = prev && prev.totals;
+  var delta = function (now, was) {
+    now = Number(now || 0); was = Number(was || 0); if (!P || !was) return '';
+    var pct = Math.round((now - was) / Math.abs(was) * 100);
+    return '<span class="sdelta ' + (pct >= 0 ? 'up' : 'down') + '">' + (pct >= 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '%</span>';
+  };
+  var avg = function (t) { return t && Number(t.tickets) ? Number(t.net) / Number(t.tickets) : 0; };
+  var kpi = function (label, val, d) { return '<div class="skpi"><span class="sub">' + label + '</span><b>' + val + '</b>' + (d || '') + '</div>'; };
+  var html = '<div class="skpis">' +
+    kpi('Net sales', c(T.net), delta(T.net, P && P.net)) + kpi('Tickets', Number(T.tickets).toLocaleString(), delta(T.tickets, P && P.tickets)) +
+    kpi('Average ticket', c(avg(T)), delta(avg(T), avg(P))) + kpi('Sales tax', c(T.tax)) + kpi('Collected (with tax)', c(T.total)) +
+    kpi('Gross profit', c(Number(T.net) - Number(T.cost)), '<span class="sub" style="font-size:11px">net sales less product cost</span>') + '</div>';
+  if (!Number(T.tickets)) html += '<div class="empty">No sales ' + esc(S.sal.all ? 'at any store' : 'at this store') + ' for ' + esc(salDates(r.from, r.to)) + '.</div>';
+  else {
+    var topD = Math.max.apply(null, (r.by_department || []).map(function (d) { return Number(d.net); }).concat([1]));
+    var deps = (r.by_department || []).map(function (d) {
+      return '<tr><td>' + esc(d.name) + '</td><td class="r">' + Number(d.qty) + '</td><td class="r">' + c(d.net) + '</td><td class="r">' + (Number(T.net) ? Math.round(Number(d.net) / Number(T.net) * 100) : 0) + '%</td>' +
+        '<td><div class="sbar" style="width:' + Math.max(0, Math.round(Number(d.net) / topD * 100)) + '%"></div></td></tr>';
+    }).join('');
+    var assoc = (r.by_associate || []).map(function (a) {
+      return '<tr><td>' + esc(a.name) + '</td><td class="r">' + Number(a.tickets) + '</td><td class="r">' + c(a.net) + '</td><td class="r">' + c(Number(a.tickets) ? Number(a.net) / Number(a.tickets) : 0) + '</td><td class="r">' + (Number(a.returns) ? c(a.returns) : '—') + '</td></tr>';
+    }).join('');
+    var meth = {}; (r.by_method || []).forEach(function (m) { var k = m.method; meth[k] = meth[k] || { count: 0, amount: 0, brands: [] }; meth[k].count += Number(m.count); meth[k].amount += Number(m.amount); if (m.brand && m.brand !== 'Card') meth[k].brands.push(m.brand + ' ' + c(m.amount)); });
+    var pays = ['card', 'cash', 'other'].filter(function (k) { return meth[k]; }).map(function (k) {
+      return '<tr><td>' + (k === 'card' ? 'Card' : k === 'cash' ? 'Cash' : 'Other') + (meth[k].brands.length ? '<div class="sub">' + esc(meth[k].brands.join(' · ')) + '</div>' : '') + '</td><td class="r">' + meth[k].count + '</td><td class="r">' + c(meth[k].amount) + '</td></tr>';
+    }).join('');
+    var days = Math.max(1, Number(T.sale_days) || 1), hrs = r.by_hour || [], hmax = 1, best = null;
+    hrs.forEach(function (h) { var v = Number(h.net) / days; if (v > hmax) hmax = v; if (!best || Number(h.net) > Number(best.net)) best = h; });
+    var h0 = hrs.length ? Math.min.apply(null, hrs.map(function (h) { return h.hour; })) : 9, h1 = hrs.length ? Math.max.apply(null, hrs.map(function (h) { return h.hour; })) : 18, bars = '';
+    for (var h = h0; h <= h1; h++) {
+      var x = hrs.find(function (y) { return y.hour === h; }), v = x ? Number(x.net) / days : 0;
+      bars += '<div class="shc" title="' + esc(hour12(h) + ': ' + c(v) + (days > 1 ? ' a day' : '') + (x ? ', ' + x.tickets + ' tickets' : '')) + '"><div class="shb" style="height:' + Math.max(v > 0 ? 3 : 0, Math.round(v / hmax * 140)) + 'px"></div><span>' + hour12(h) + '</span></div>';
+    }
+    html += (S.sal.all && (r.by_store || []).length > 1 ? '<section class="card"><h2 style="margin-bottom:8px">By store</h2><div class="tablebox"><table class="t"><thead><tr><th scope="col">Store</th><th scope="col" class="r">Tickets</th><th scope="col" class="r">Net sales</th><th scope="col" class="r">Sales tax</th><th scope="col" class="r">Collected</th></tr></thead><tbody>' +
+        r.by_store.map(function (s) { return '<tr><td>' + esc([s.name, s.location].filter(Boolean).join(' · ')) + '</td><td class="r">' + Number(s.tickets) + '</td><td class="r">' + c(s.net) + '</td><td class="r">' + c(s.tax) + '</td><td class="r">' + c(s.total) + '</td></tr>'; }).join('') + '</tbody></table></div></section>' : '') +
+      '<div class="sgrid"><section class="card"><h2 style="margin-bottom:8px">Sales by department</h2><div class="tablebox"><table class="t"><thead><tr><th scope="col">Department</th><th scope="col" class="r">Qty</th><th scope="col" class="r">Net sales</th><th scope="col" class="r">Share</th><th scope="col" style="width:26%"><span class="sr">Bar</span></th></tr></thead><tbody>' + deps + '</tbody></table></div></section>' +
+      '<div style="display:flex;flex-direction:column;gap:16px;min-width:0"><section class="card"><h2 style="margin-bottom:8px">Sales by associate</h2><div class="tablebox"><table class="t"><thead><tr><th scope="col">Associate</th><th scope="col" class="r">Tickets</th><th scope="col" class="r">Net sales</th><th scope="col" class="r">Avg ticket</th><th scope="col" class="r">Returns</th></tr></thead><tbody>' + assoc + '</tbody></table></div></section>' +
+      '<section class="card"><h2 style="margin-bottom:8px">Payment types</h2><div class="tablebox"><table class="t"><thead><tr><th scope="col">Type</th><th scope="col" class="r">Count</th><th scope="col" class="r">Amount</th></tr></thead><tbody>' + pays + '</tbody></table></div></section></div></div>' +
+      '<section class="card"><h2 style="margin-bottom:4px">Sales by hour <span class="sub">· ' + (days > 1 ? 'average day this period' : 'this day') + (best ? ' · busiest ' + hour12(best.hour) + '–' + hour12((best.hour + 1) % 24) : '') + '</span></h2><div class="shours" role="img" aria-label="Net sales by hour">' + bars + '</div></section>';
+  }
+  var lastTxt = '';
+  if (last) lastTxt = 'Last email: ' + esc(salDates(last.period_from, last.period_to)) + ' to ' + esc(last.sent_to || '') + ' on ' + esc(fmtD(last.created_at)) + ' · ' +
+    (last.ok === true ? '<span style="color:var(--green)">sent</span>' : last.ok === false ? '<span style="color:var(--pink)">not sent: ' + esc(last.error || '') + '</span>' : 'sending…');
+  var hasBk = !!String(setVal('bookkeeper_email') || '').trim();
+  html += '<section class="sexp"><div style="display:flex;flex-direction:column;gap:2px;flex:1 1 260px;min-width:0"><b>For your bookkeeper</b><span class="sub">Downloads cover ' + esc(salDates(r.from, r.to)) + (S.sal.all ? ', all stores' : '') + '. ' +
+      (S.sal.all ? '' : hasBk ? 'Last month is emailed to ' + esc(setVal('bookkeeper_email')) + ' on the 1st.' : 'Add the bookkeeper’s email in Settings > Bookkeeping to send last month on the 1st.') + '</span>' + (lastTxt ? '<span class="sub">' + lastTxt + '</span>' : '') + '</div>' +
+    '<div class="row" style="gap:8px;justify-content:flex-end"><button class="btn" data-act="salFile" data-f="daily">Daily totals (CSV)</button><button class="btn" data-act="salFile" data-f="lines">Every ticket line (CSV)</button><button class="btn" data-act="salFile" data-f="qbo">QuickBooks journal (CSV)</button><button class="btn y" data-act="salFile" data-f="xlsx">Excel workbook</button>' +
+    (!S.sal.all ? '<button class="btn" data-act="salEmail"' + (hasBk ? '' : ' disabled title="Add the bookkeeper’s email in Settings > Bookkeeping"') + '>Email to bookkeeper</button>' : '') + '</div></section>';
+  $('salBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' + html + '</div>';
+}
+async function salFile(el) {
+  var R = S.sal.range, btn = el; btn.disabled = true; var was = btn.textContent; btn.textContent = 'Making…';
+  try {
+    var res = await sb.functions.invoke('send-receipt', { body: { kind: 'books_file', stores: salStores(), from: R.from, to_date: R.to, format: el.dataset.f } });
+    var err = await fnError(res); if (err) throw new Error(err);
+    var f = res.data, bin = atob(f.content), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var url = URL.createObjectURL(new Blob([bytes], { type: f.mime })), a = document.createElement('a');
+    a.href = url; a.download = f.filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    toast('Downloaded ' + f.filename);
+  } catch (e) { toast(String((e && e.message) || e), true); }
+  btn.disabled = false; btn.textContent = was;
+}
+async function fnError(res) {
+  if (!res || !res.error) return res && res.data && res.data.error ? res.data.error : null;
+  try { var ctx = res.error.context; if (ctx && ctx.json) { var j = await ctx.json(); if (j && j.error) return j.error; } } catch (e) {}
+  return String(res.error.message || res.error);
+}
+function salEmailModal() {
+  var R = S.sal.range, to = String(setVal('bookkeeper_email') || '').trim();
+  S.modal = { type: 'salEmail' };
+  modal('<h2>Email to bookkeeper</h2><div class="sub">Sends the Excel workbook and the QuickBooks journal for ' + esc(storeLabel(S.store)) + ', ' + esc(salDates(R.from, R.to)) + '.</div>' +
+    '<label class="lb"><span>Send to</span><span class="fld"><input id="salTo2" type="email" value="' + esc(to) + '" autocomplete="off"></span></label>' +
+    '<div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" data-act="closeModal">Cancel</button><button class="btn y" data-act="salEmailGo">Send</button></div>');
+}
+async function salEmailGo() {
+  var R = S.sal.range, to = ($('salTo2').value || '').trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return toast('Enter an email', true);
+  var b = document.querySelector('[data-act="salEmailGo"]'); if (b) { b.disabled = true; b.textContent = 'Sending…'; }
+  var res; try { res = await sb.functions.invoke('send-receipt', { body: { kind: 'books_send', store: S.store, from: R.from, to_date: R.to, to: to } }); } catch (e) { res = { error: e }; }
+  var err = await fnError(res);
+  if (err) { if (b) { b.disabled = false; b.textContent = 'Send'; } return toast(err, true); }
+  closeModal(); toast('Sent to ' + to); renderSales();
+}
 async function renderReports() {
+  if (isOwner() && S.repView === 'sales') return renderSales();
   S.repDay = S.repDay || todayLocal();
-  $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Day summary</h1><div class="sub">' + esc(storeLabel(S.store)) + (isOwner() ? ' · pick another store at the top' : '') + '</div></div>' +
+  $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px">' + (isOwner() ? '<div class="row" style="gap:14px"><h1>Reports</h1>' + repTabs() + '</div>' : '<h1>Day summary</h1>') + '<div class="sub">' + esc(storeLabel(S.store)) + (isOwner() ? ' · pick another store at the top' : '') + '</div></div>' +
     '<div style="margin-left:auto" class="row"><label class="fld" style="width:auto"><input id="repDay" type="date" value="' + esc(S.repDay) + '" aria-label="Day" style="color-scheme:dark"></label><button class="btn" data-act="printReport">Print</button></div></div><div id="repBody"><div class="spin">Loading…</div></div>';
   $('repDay').addEventListener('change', function (e) { S.repDay = e.target.value; renderReports(); });
   try {
@@ -2343,6 +2515,12 @@ async function renderPin() {
 // ---------------------------------------------------------------------------
 function lineByKey(el) { return T.lines.find(function (l) { return l.key === Number(el.dataset.key); }); }
 Object.assign(ACT, {
+  repView: function (el) { S.repView = el.dataset.v; renderReports(); },
+  salPreset: function (el) { S.sal.preset = el.dataset.v; if (el.dataset.v === 'custom' && S.sal.range) { S.sal.from = S.sal.range.from; S.sal.to = S.sal.range.to; } renderSales(); },
+  salAll: function (el) { S.sal.all = el.dataset.v === '1'; renderSales(); },
+  salFile: salFile,
+  salEmail: salEmailModal,
+  salEmailGo: salEmailGo,
   openRegister: openRegister,
   closeRegister: closeRegisterModal,
   zReport: function (el) { return printZReport(Number(el.dataset.id)); },

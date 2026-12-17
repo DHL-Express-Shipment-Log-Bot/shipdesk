@@ -112,7 +112,7 @@ export function brandHeader(html: string, x: Extras | null, hasLogo: boolean) {
     ? `<tr><td align="center" style="background:#fcfcfa;padding:18px 24px;border-bottom:4px solid ${color || '#d40511'}"><img src="cid:store-logo" alt="${name}" width="240" style="display:block;border:0;width:240px;max-width:100%;height:auto"></td></tr>`
     : `<tr><td style="background:${color};padding:18px 24px;font-size:18px;font-weight:700;color:${lum(color!) > 0.42 ? '#1a1a1a' : '#ffffff'}">${name}</td></tr>`);
 }
-type Attachment = { filename: string; content: string; content_id: string };
+type Attachment = { filename: string; content: string; content_id?: string };
 
 // Small QR code maker (byte mode, error correction M, versions 1-20). Returns { size, dark(x, y) }.
 export function qrMatrix(text: string): { size: number; dark: (x: number, y: number) => boolean } {
@@ -409,13 +409,125 @@ ${where || d.phone ? `<div style="color:#666;font-size:13px;margin-top:16px">${e
   return { html, text, subject: `${title} · ${d.from_name || d.store_name}` };
 }
 
+// ---------------------------------------------------------------------------
+// Bookkeeping: sales downloads (CSV / Excel / QuickBooks Online journal) and the month-end email
+// ---------------------------------------------------------------------------
+type BookDay = { store_id: string; day: string; tickets: number; gross: number; discounts: number; returns: number; net: number; taxable: number; nontaxable: number;
+  tax: number; total: number; cash: number; card: number; other: number; cost: number; paid_outs: number; departments: Record<string, number> };
+export type SalesReport = {
+  from: string; to: string; stores: { id: string; name: string; location: string | null; timezone: string }[];
+  totals: { tickets: number; gross: number; discounts: number; returns: number; net: number; taxable: number; nontaxable: number; tax: number; total: number; cost: number; paid_outs: number; sale_days: number };
+  by_department: { name: string; qty: number; net: number; cost: number }[];
+  by_associate: { name: string; tickets: number; net: number; returns: number }[];
+  by_method: { method: string; brand: string | null; count: number; amount: number }[];
+  by_day: BookDay[];
+};
+export type SaleLine = { store_id: string; day: string; time: string; number: number; line_no: number; associate: string | null; customer: string | null; department: string;
+  description: string; qty: number; unit_price: number; discount: number; net: number; taxable: boolean; tax_rate: number; cost: number; paid_with: string | null; return_reason: string | null };
+export type BookConfig = { store_name: string; location: string | null; bookkeeper_email: string | null; cash: string; card: string; other: string; sales: string; tax: string; diff: string;
+  qb_location: string; from_email: string | null; from_name: string | null };
+
+const r2 = (v: unknown) => Math.round(Number(v || 0) * 100) / 100;
+const csvCell = (v: unknown) => { const s = v === null || v === undefined ? '' : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+export const toCsv = (rows: unknown[][]) => '\ufeff' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+const mdy = (d: string) => `${d.slice(5, 7)}/${d.slice(8, 10)}/${d.slice(0, 4)}`;
+const storeLabel = (r: SalesReport, id: string) => { const s = r.stores.find((x) => x.id === id); return s ? [s.name, s.location].filter(Boolean).join(' - ') : id; };
+
+export function dailyRows(r: SalesReport) {
+  const head = ['Store', 'Date', 'Tickets', 'Gross sales', 'Discounts', 'Returns', 'Net sales', 'Taxable sales', 'Non-taxable sales', 'Sales tax', 'Total collected', 'Cash', 'Card', 'Other', 'Paid outs', 'Cost of products'];
+  return [head, ...r.by_day.map((d) => [storeLabel(r, d.store_id), d.day, Number(d.tickets), r2(d.gross), r2(-d.discounts), r2(d.returns), r2(d.net), r2(d.taxable), r2(d.nontaxable), r2(d.tax), r2(d.total), r2(d.cash), r2(d.card), r2(d.other), r2(d.paid_outs), r2(d.cost)])];
+}
+export function lineRows(r: SalesReport, lines: SaleLine[]) {
+  const head = ['Store', 'Date', 'Time', 'Ticket', 'Line', 'Associate', 'Customer', 'Department', 'Description', 'Qty', 'Unit price', 'Discount', 'Net', 'Taxable', 'Tax rate %', 'Cost', 'Paid with', 'Return reason'];
+  return [head, ...lines.map((l) => [storeLabel(r, l.store_id), l.day, l.time, Number(l.number), Number(l.line_no), l.associate || '', l.customer || '', l.department, l.description, Number(l.qty), r2(l.unit_price), r2(-l.discount), r2(l.net), l.taxable ? 'Yes' : 'No', Number(l.tax_rate), r2(l.cost), l.paid_with || '', l.return_reason || ''])];
+}
+// QuickBooks Online journal entry import: one balanced entry per store per day.
+// Payments are debits (cash, card, other), each department's net sales and the sales tax are credits; any gap goes to the over/short account.
+export function journalRows(r: SalesReport, cfg: Record<string, BookConfig>) {
+  const out: unknown[][] = [['Journal No', 'Journal Date', 'Account Name', 'Debits', 'Credits', 'Description', 'Location']];
+  for (const d of r.by_day) {
+    const c = cfg[d.store_id]; if (!c) continue;
+    const no = (d.store_id.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) + '-' + d.day.replace(/-/g, '')).slice(0, 21);
+    const lines: [string, number, string][] = [];   // account, amount (+ debit / - credit), description
+    lines.push([c.cash, r2(d.cash), 'Cash'], [c.card, r2(d.card), 'Card'], [c.other, r2(d.other), 'Other payments']);
+    Object.keys(d.departments || {}).sort().forEach((k) => lines.push([c.sales, -r2(d.departments[k]), 'Net sales: ' + k]));
+    lines.push([c.tax, -r2(d.tax), 'Sales tax']);
+    const gap = r2(lines.reduce((s, l) => s + l[1], 0));
+    if (gap) lines.push([c.diff, -gap, 'Payments vs. sales difference']);
+    for (const [acct, amt, desc] of lines) {
+      if (!amt) continue;
+      out.push([no, mdy(d.day), acct, amt > 0 ? amt.toFixed(2) : '', amt < 0 ? (-amt).toFixed(2) : '', 'ShipDesk Counter sales · ' + desc, c.qb_location]);
+    }
+  }
+  return out;
+}
+export function summaryRows(r: SalesReport) {
+  const head = ['Store', 'Tickets', 'Gross sales', 'Discounts', 'Returns', 'Net sales', 'Taxable sales', 'Non-taxable sales', 'Sales tax', 'Total collected', 'Cash', 'Card', 'Other', 'Paid outs', 'Cost of products', 'Gross profit'];
+  const sum = (id: string | null) => {
+    const ds = r.by_day.filter((d) => id === null || d.store_id === id), a = (k: keyof BookDay) => r2(ds.reduce((s, d) => s + Number(d[k] || 0), 0));
+    return [id === null ? 'All stores' : storeLabel(r, id), a('tickets'), a('gross'), r2(-a('discounts')), a('returns'), a('net'), a('taxable'), a('nontaxable'), a('tax'), a('total'), a('cash'), a('card'), a('other'), a('paid_outs'), a('cost'), r2(a('net') - a('cost'))];
+  };
+  const rows: unknown[][] = [head, ...r.stores.map((s) => sum(s.id))];
+  if (r.stores.length > 1) rows.push(sum(null));
+  return rows;
+}
+const periodLabel = (r: SalesReport) => {
+  const f = new Date(r.from + 'T12:00:00Z'), t = new Date(r.to + 'T12:00:00Z'), o: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' };
+  const lastDay = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  if (r.from.slice(8) === '01' && r.from.slice(0, 7) === r.to.slice(0, 7) && Number(r.to.slice(8)) === lastDay) return f.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return r.from === r.to ? f.toLocaleDateString('en-US', o) : f.toLocaleDateString('en-US', o) + ' – ' + t.toLocaleDateString('en-US', o);
+};
+export async function bookWorkbook(r: SalesReport, lines: SaleLine[], cfg: Record<string, BookConfig>) {
+  const XLSX = await import('npm:xlsx@0.18.5');
+  const wb = XLSX.utils.book_new();
+  const add = (name: string, rows: unknown[][], widths: number[], top: unknown[][] = []) => {
+    const ws = XLSX.utils.aoa_to_sheet([...top, ...rows]);
+    ws['!cols'] = widths.map((w) => ({ wch: w }));
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  };
+  const stores = r.stores.map((s) => [s.name, s.location].filter(Boolean).join(' - ')).join(', ');
+  add('Summary', summaryRows(r), [28, 9, 13, 11, 11, 13, 13, 15, 11, 15, 12, 12, 11, 11, 15, 13],
+    [['ShipDesk Counter sales'], ['Period', periodLabel(r) + ` (${r.from} to ${r.to})`], ['Stores', stores], ['Made', new Date().toISOString().slice(0, 10)], []]);
+  add('Daily totals', dailyRows(r), [28, 12, 9, 13, 11, 11, 13, 13, 15, 11, 15, 12, 12, 11, 11, 15]);
+  add('Departments', [['Department', 'Qty', 'Net sales', 'Cost of products', 'Gross profit'], ...r.by_department.map((d) => [d.name, Number(d.qty), r2(d.net), r2(d.cost), r2(d.net - d.cost)])], [34, 8, 13, 15, 13]);
+  add('Associates', [['Associate', 'Tickets', 'Net sales', 'Returns', 'Average ticket'], ...r.by_associate.map((a) => [a.name, Number(a.tickets), r2(a.net), r2(a.returns), a.tickets ? r2(a.net / a.tickets) : 0])], [24, 9, 13, 11, 14]);
+  add('Payments', [['Type', 'Card brand', 'Count', 'Amount'], ...r.by_method.map((m) => [m.method === 'card' ? 'Card' : m.method === 'cash' ? 'Cash' : 'Other', m.brand || '', Number(m.count), r2(m.amount)])], [10, 16, 8, 13]);
+  add('Ticket lines', lineRows(r, lines), [28, 11, 7, 8, 6, 16, 20, 22, 34, 6, 11, 10, 11, 8, 10, 10, 16, 20]);
+  add('QuickBooks journal', journalRows(r, cfg), [22, 12, 24, 11, 11, 48, 28]);
+  return XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }) as string;
+}
+const b64 = (s: string) => { const bytes = new TextEncoder().encode(s); let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(bin); };
+const fullMonth = (r: SalesReport) => r.from.slice(8) === '01' && r.from.slice(0, 7) === r.to.slice(0, 7) && Number(r.to.slice(8)) === new Date(Date.UTC(Number(r.to.slice(0, 4)), Number(r.to.slice(5, 7)), 0)).getUTCDate();
+const fileStem = (r: SalesReport) => (r.stores.length === 1 ? r.stores[0].id : 'all-stores') + '-sales-' + (fullMonth(r) ? r.from.slice(0, 7) : r.from === r.to ? r.from : r.from + '-to-' + r.to);
+export async function bookFile(format: string, r: SalesReport, lines: SaleLine[], cfg: Record<string, BookConfig>) {
+  const stem = fileStem(r);
+  if (format === 'daily') return { filename: stem + '-daily.csv', mime: 'text/csv', content: b64(toCsv(dailyRows(r))) };
+  if (format === 'lines') return { filename: stem + '-lines.csv', mime: 'text/csv', content: b64(toCsv(lineRows(r, lines))) };
+  if (format === 'qbo') return { filename: stem + '-quickbooks-journal.csv', mime: 'text/csv', content: b64(toCsv(journalRows(r, cfg))) };
+  return { filename: stem + '.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', content: await bookWorkbook(r, lines, cfg) };
+}
+export function booksEmail(r: SalesReport, c: BookConfig) {
+  const t = r.totals, p = periodLabel(r), where = [c.store_name, c.location].filter(Boolean).join(' - ');
+  const cash = r2(r.by_day.reduce((s, d) => s + Number(d.cash), 0)), card = r2(r.by_day.reduce((s, d) => s + Number(d.card), 0)), other = r2(r.by_day.reduce((s, d) => s + Number(d.other), 0));
+  const rows: [string, string][] = [['Net sales', money(t.net)], ['Sales tax', money(t.tax)], ['Total collected', money(t.total)], ['Cash', money(cash)], ['Card', money(card)], ...(other ? [['Other', money(other)] as [string, string]] : []),
+    ['Paid outs from the drawer', money(t.paid_outs)], ['Tickets', String(t.tickets)]];
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:10px;overflow:hidden"><tr><td style="background:#1a1a1a;padding:16px 24px;font-size:17px;font-weight:700;color:#fff">Sales for ${esc(p)} · ${esc(where)}</td></tr>
+<tr><td style="padding:20px 24px"><div style="font-size:15px">Here are the sales from ShipDesk Counter for ${esc(where)}, ${esc(r.from)} to ${esc(r.to)}.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;font-size:14px">${rows.map(([k, v]) => `<tr><td style="padding:6px 0;border-top:1px solid #eee;color:#555">${esc(k)}</td><td style="padding:6px 0;border-top:1px solid #eee;text-align:right">${esc(v)}</td></tr>`).join('')}</table>
+<div style="font-size:13px;color:#333;margin-top:18px;line-height:1.5"><b>Attached</b><br>• The Excel workbook: summary, daily totals, departments, associates, payment types, every ticket line and the QuickBooks journal.<br>
+• The QuickBooks Online journal as a CSV: one balanced entry per day (payments as debits; net sales by department and sales tax as credits), with the store as the Location. To import it in QuickBooks Online: Settings, Import data, Journal entries. The account names come from Settings &gt; Bookkeeping in ShipDesk Counter and must exist in the chart of accounts.</div></td></tr></table></td></tr></table></body></html>`;
+  const text = [`Sales for ${p} · ${where}`, `${r.from} to ${r.to}`, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', 'Attached: the Excel workbook and the QuickBooks Online journal (CSV).'].join('\n');
+  return { html, text, subject: `Sales for ${p} · ${where}` };
+}
+
 export async function handle(req: Request, env: { url: string; key: string; resendKey: string; pauseMs?: number }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
-  let body: { ticket_id?: number; to?: string; kind?: string; package_ids?: number[]; again?: boolean; held_id?: number; register_id?: number; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
+  let body: { ticket_id?: number; to?: string; kind?: string; stores?: string[]; store?: string; from?: string; to_date?: string; format?: string; package_ids?: number[]; again?: boolean; held_id?: number; register_id?: number; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
   // the daily automatic mailbox notices come from the database schedule with the job's key instead of a signed-in user
-  const isAuto = body.kind === 'auto_notices';
+  const isAuto = body.kind === 'auto_notices' || body.kind === 'books_auto';
   const auth = req.headers.get('Authorization');
   if (!auth && !isAuto) return json(401, { error: 'Sign in first' });
   if (!env.resendKey) return json(500, { error: 'Email is not set up yet: add the RESEND_API_KEY secret in Supabase.' });
@@ -464,6 +576,56 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   };
   const branded = (m: { html: string; text: string; subject: string }, ex: { html: string; text: string; brand: Extras | null; hasLogo: boolean }) =>
     ({ ...addExtras(m, ex), html: brandHeader(addExtras(m, ex).html, ex.brand, ex.hasLogo) });
+
+  // ---- bookkeeping: downloads for the Reports page, Email now, and the monthly run on the 1st ----
+  const dbError = async (res: Response, file = '31_counter_sales_reports.sql') => {
+    const e = await res.json().catch(() => ({})) as { message?: string; code?: string };
+    const m = e.message || `database error ${res.status}`;
+    if (e.code === 'PGRST202' || /Could not find the function/i.test(m)) return json(500, { error: `The sales reports database update is missing. Run ${file} in Supabase.` });
+    return json(400, { error: m });
+  };
+  type BookItem = { send_id: number; store_id: string; to: string; report: SalesReport; lines: SaleLine[]; config: Record<string, BookConfig> };
+  const sendBooks = async (it: BookItem) => {
+    const c = it.config[it.store_id];
+    if (!c) return { ok: false as const, error: 'Store not found' };
+    if (!c.from_email || !EMAIL_RE.test(c.from_email)) return { ok: false as const, error: 'This store has no sender email. Set it in Settings > Receipts.' };
+    if (!EMAIL_RE.test(it.to || '')) return { ok: false as const, error: 'The bookkeeper email is not valid' };
+    const xlsx = await bookFile('xlsx', it.report, it.lines || [], it.config), qbo = await bookFile('qbo', it.report, it.lines || [], it.config);
+    return await sendMail(c.from_email, c.from_name || c.store_name, it.to, null, booksEmail(it.report, c),
+      [{ filename: xlsx.filename, content: xlsx.content }, { filename: qbo.filename, content: qbo.content }]);
+  };
+  if (body.kind === 'books_file') {
+    const args = { p_stores: body.stores || [], p_from: body.from, p_to: body.to_date };
+    const [rr, lr, cr] = await Promise.all([rpc('pos_sales_report', args), body.format === 'lines' || body.format === 'xlsx' ? rpc('pos_sales_lines', args) : Promise.resolve(null), rpc('pos_books_config', { p_stores: body.stores || [] })]);
+    if (!rr.ok) return await dbError(rr);
+    if (lr && !lr.ok) return await dbError(lr);
+    if (!cr.ok) return await dbError(cr);
+    const f = await bookFile(String(body.format || 'xlsx'), await rr.json() as SalesReport, lr ? await lr.json() as SaleLine[] : [], await cr.json() as Record<string, BookConfig>);
+    return json(200, { ok: true, ...f });
+  }
+  if (body.kind === 'books_send') {
+    const res = await rpc('pos_books_now', { p_store: body.store, p_from: body.from, p_to: body.to_date, p_to_email: body.to || null });
+    if (!res.ok) return await dbError(res);
+    const it = await res.json() as BookItem;
+    const r = await sendBooks(it);
+    await rpc('pos_books_mark', { p_send: it.send_id, p_ok: r.ok, p_error: r.ok ? null : r.error });
+    return r.ok ? json(200, { ok: true, to: it.to }) : json(502, { error: 'Email not sent: ' + r.error });
+  }
+  if (body.kind === 'books_auto') {
+    if (!body.secret) return json(401, { error: 'Missing key' });
+    const res = await rpc('pos_books_auto_take', { p_secret: body.secret });
+    if (!res.ok) return await dbError(res);
+    const items = await res.json() as BookItem[];
+    let sent = 0, failed = 0;
+    for (const it of items) {
+      let r: { ok: boolean; error?: string };
+      try { r = await sendBooks(it); } catch (e) { r = { ok: false, error: String((e as Error).message || e) }; }
+      if (r.ok) sent++; else failed++;
+      await rpc('pos_books_auto_done', { p_secret: body.secret, p_send: it.send_id, p_ok: r.ok, p_error: r.ok ? null : r.error });
+      await new Promise((ok) => setTimeout(ok, env.pauseMs ?? 600));
+    }
+    return json(200, { ok: true, sent, failed });
+  }
 
   if (isAuto) {
     if (!body.secret) return json(401, { error: 'Missing key' });
