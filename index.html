@@ -4115,7 +4115,7 @@ function showReceiptOptions(data) {
       '<p style="color:rgba(255,255,255,0.5);font-size:13px;margin:0 0 1.5rem;">' + pkgCount + ' package' + (pkgCount !== 1 ? 's' : '') + ' · ' + data.customer + '</p>' +
       '<p style="color:rgba(255,255,255,0.7);font-size:14px;font-weight:600;margin:0 0 1rem;">Send Receipt</p>' +
       '<div style="display:flex;flex-direction:column;gap:10px;margin-bottom:1.25rem;">' +
-        '<button onclick="emailReceipt(window._pendingReceiptData)" style="width:100%;padding:13px;border-radius:10px;border:none;background:#3b82f6;color:#fff;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:8px;">📧 Email to Customer</button>' +
+        '<button onclick="emailReceipt(window._pendingReceiptData, this)" style="width:100%;padding:13px;border-radius:10px;border:none;background:#3b82f6;color:#fff;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:8px;">📧 Email to Customer</button>' +
         '<button onclick="printReceipt(window._pendingReceiptData)" style="width:100%;padding:13px;border-radius:10px;border:none;background:#16a34a;color:#fff;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:8px;">🖨 Print Receipt</button>' +
       '</div>' +
       '<button onclick="dismissReceiptOverlay()" style="width:100%;padding:11px;border-radius:10px;border:1.5px solid rgba(255,255,255,0.2);background:transparent;color:rgba(255,255,255,0.6);font-size:14px;cursor:pointer;font-family:inherit;">Skip — Done</button>' +
@@ -4127,6 +4127,135 @@ function dismissReceiptOverlay() {
   var el = document.getElementById('receipt-overlay');
   if (el) el.remove();
   resetLogForm();
+}
+
+function qrMatrix(text) {
+  var ECC = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26];
+  var BLOCKS = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16];
+  var data = unescape(encodeURIComponent(String(text))).split('').map(function (c) { return c.charCodeAt(0); });
+  function rawModules(v) { var r = (16 * v + 128) * v + 64; if (v >= 2) { var n = Math.floor(v / 7) + 2; r -= (25 * n - 10) * n - 55; if (v >= 7) r -= 36; } return r; }
+  function dataCodewords(v) { return Math.floor(rawModules(v) / 8) - ECC[v] * BLOCKS[v]; }
+  var ver = 1;
+  for (; ver <= 20; ver++) if (4 + (ver < 10 ? 8 : 16) + 8 * data.length <= dataCodewords(ver) * 8) break;
+  if (ver > 20) throw new Error('Text too long for a QR code');
+  var size = ver * 4 + 17, mod = [], fn = [], i, j, x, y;
+  for (y = 0; y < size; y++) { mod.push(new Array(size).fill(false)); fn.push(new Array(size).fill(false)); }
+  function set(x, y, d) { mod[y][x] = d; fn[y][x] = true; }
+  // timing, finders, alignment
+  for (i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  [[3, 3], [size - 4, 3], [3, size - 4]].forEach(function (c) {
+    for (var dy = -4; dy <= 4; dy++) for (var dx = -4; dx <= 4; dx++) {
+      var xx = c[0] + dx, yy = c[1] + dy, d = Math.max(Math.abs(dx), Math.abs(dy));
+      if (xx >= 0 && xx < size && yy >= 0 && yy < size) set(xx, yy, d !== 2 && d !== 4);
+    }
+  });
+  var al = [];
+  if (ver > 1) {
+    var na = Math.floor(ver / 7) + 2, step = Math.ceil((ver * 4 + 4) / (na * 2 - 2)) * 2;
+    al = [6]; for (var pos = size - 7; al.length < na; pos -= step) al.splice(1, 0, pos);
+  }
+  al.forEach(function (ay, a) { al.forEach(function (ax, b) {
+    if ((a === 0 && b === 0) || (a === 0 && b === al.length - 1) || (a === al.length - 1 && b === 0)) return;
+    for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) set(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+  }); });
+  function drawFormat(mask) {
+    var d = (0 << 3) | mask, r = d; for (var k = 0; k < 10; k++) r = (r << 1) ^ ((r >>> 9) * 0x537);
+    var bits = ((d << 10) | r) ^ 0x5412, bit = function (n) { return ((bits >>> n) & 1) !== 0; };
+    for (var k2 = 0; k2 <= 5; k2++) set(8, k2, bit(k2));
+    set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
+    for (k2 = 9; k2 < 15; k2++) set(14 - k2, 8, bit(k2));
+    for (k2 = 0; k2 < 8; k2++) set(size - 1 - k2, 8, bit(k2));
+    for (k2 = 8; k2 < 15; k2++) set(8, size - 15 + k2, bit(k2));
+    set(8, size - 8, true);
+  }
+  drawFormat(0);
+  if (ver >= 7) {
+    var r = ver; for (i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1F25);
+    var vb = (ver << 12) | r;
+    for (i = 0; i < 18; i++) { var bt = ((vb >>> i) & 1) !== 0, a = size - 11 + i % 3, b = Math.floor(i / 3); set(a, b, bt); set(b, a, bt); }
+  }
+  // data bits
+  var bb = [];
+  function push(val, len) { for (var k = len - 1; k >= 0; k--) bb.push((val >>> k) & 1); }
+  push(4, 4); push(data.length, ver < 10 ? 8 : 16); data.forEach(function (c) { push(c, 8); });
+  var cap = dataCodewords(ver) * 8;
+  push(0, Math.min(4, cap - bb.length)); push(0, (8 - bb.length % 8) % 8);
+  for (var pad = 0xEC; bb.length < cap; pad ^= 0xEC ^ 0x11) push(pad, 8);
+  var cw = []; for (i = 0; i < bb.length; i += 8) { var v8 = 0; for (j = 0; j < 8; j++) v8 = (v8 << 1) | bb[i + j]; cw.push(v8); }
+  // Reed-Solomon
+  function gmul(a, b) { var z = 0; for (var k = 7; k >= 0; k--) { z = (z << 1) ^ ((z >>> 7) * 0x11D); z ^= ((b >>> k) & 1) * a; } return z & 0xFF; }
+  var deg = ECC[ver], div = new Array(deg).fill(0), root = 1; div[deg - 1] = 1;
+  for (i = 0; i < deg; i++) { for (j = 0; j < deg; j++) { div[j] = gmul(div[j], root); if (j + 1 < deg) div[j] ^= div[j + 1]; } root = gmul(root, 2); }
+  function rsRem(d) { var res = new Array(deg).fill(0); d.forEach(function (b) { var f = b ^ res.shift(); res.push(0); for (var k = 0; k < deg; k++) res[k] ^= gmul(div[k], f); }); return res; }
+  var nb = BLOCKS[ver], raw = Math.floor(rawModules(ver) / 8), nShort = nb - raw % nb, shortLen = Math.floor(raw / nb), blocks = [], k3 = 0;
+  for (i = 0; i < nb; i++) {
+    var dat = cw.slice(k3, k3 + shortLen - deg + (i < nShort ? 0 : 1)); k3 += dat.length;
+    var ecc = rsRem(dat); if (i < nShort) dat.push(0); blocks.push(dat.concat(ecc));
+  }
+  var all = [];
+  for (i = 0; i < blocks[0].length; i++) for (j = 0; j < nb; j++) if (i !== shortLen - deg || j >= nShort) all.push(blocks[j][i]);
+  var bi = 0;
+  for (var right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (var vert = 0; vert < size; vert++) for (j = 0; j < 2; j++) {
+      x = right - j; var up = ((right + 1) & 2) === 0; y = up ? size - 1 - vert : vert;
+      if (!fn[y][x] && bi < all.length * 8) { mod[y][x] = ((all[bi >>> 3] >>> (7 - (bi & 7))) & 1) !== 0; bi++; }
+    }
+  }
+  // pick the mask with the lowest penalty
+  var MASKS = [function (x, y) { return (x + y) % 2 === 0; }, function (x, y) { return y % 2 === 0; }, function (x) { return x % 3 === 0; }, function (x, y) { return (x + y) % 3 === 0; },
+    function (x, y) { return (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0; }, function (x, y) { return x * y % 2 + x * y % 3 === 0; },
+    function (x, y) { return (x * y % 2 + x * y % 3) % 2 === 0; }, function (x, y) { return ((x + y) % 2 + x * y % 3) % 2 === 0; }];
+  function applyMask(m) { for (var yy = 0; yy < size; yy++) for (var xx = 0; xx < size; xx++) if (!fn[yy][xx] && MASKS[m](xx, yy)) mod[yy][xx] = !mod[yy][xx]; }
+  function penalty() {
+    var p = 0, dark = 0, yy, xx;
+    for (yy = 0; yy < size; yy++) { var run = 1; for (xx = 1; xx < size; xx++) { if (mod[yy][xx] === mod[yy][xx - 1]) { run++; if (run === 5) p += 3; else if (run > 5) p++; } else run = 1; } }
+    for (xx = 0; xx < size; xx++) { var run2 = 1; for (yy = 1; yy < size; yy++) { if (mod[yy][xx] === mod[yy - 1][xx]) { run2++; if (run2 === 5) p += 3; else if (run2 > 5) p++; } else run2 = 1; } }
+    for (yy = 0; yy < size - 1; yy++) for (xx = 0; xx < size - 1; xx++) { var c = mod[yy][xx]; if (c === mod[yy][xx + 1] && c === mod[yy + 1][xx] && c === mod[yy + 1][xx + 1]) p += 3; }
+    for (yy = 0; yy < size; yy++) for (xx = 0; xx < size; xx++) if (mod[yy][xx]) dark++;
+    return p + Math.floor(Math.abs(dark * 20 - size * size * 10) / (size * size)) * 10;
+  }
+  var best = 0, bestP = Infinity;
+  for (var m = 0; m < 8; m++) { applyMask(m); drawFormat(m); var pp = penalty(); if (pp < bestP) { bestP = pp; best = m; } applyMask(m); }
+  applyMask(best); drawFormat(best);
+  return { size: size, dark: function (x, y) { return mod[y][x]; } };
+}
+// QR code as an SVG (for the printed receipt)
+function qrSvg(text, px) {
+  var q = qrMatrix(text), n = q.size + 8, d = '';
+  for (var y = 0; y < q.size; y++) for (var x = 0; x < q.size; x++) if (q.dark(x, y)) d += 'M' + (x + 4) + ' ' + (y + 4) + 'h1v1h-1z';
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + px + '" height="' + px + '" viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges"><rect width="' + n + '" height="' + n + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+}
+function socialHandle(u) { var m = String(u || '').replace(/[?#].*$/, '').replace(/\/+$/, '').match(/\/([^\/]+)$/); return m ? m[1].replace(/^@/, '') : ''; }
+
+// Store receipt settings (Perks link, review link, social accounts) from the Counter's store settings
+async function getReceiptSettings(storeId) {
+  try {
+    var r = await getSB().from('pos_store_settings').select('settings').eq('store_id', storeId).limit(1);
+    return (r.data && r.data[0] && r.data[0].settings) || {};
+  } catch (e) { return {}; }
+}
+
+// Perks QR, review QR and social accounts for the printed drop-off receipt
+function dropoffPrintExtras(st) {
+  st = st || {};
+  var h = '', perks = String(st.receipt_perks_url || '').trim();
+  if (/^https?:\/\/\S+$/i.test(perks)) {
+    try { h += '<div class="c" style="margin-top:8px;text-align:center">' + qrSvg(perks, 120) + '</div>'; } catch (e) {}
+    h += '<div class="c" style="text-align:center;font-weight:700;font-size:12px">' + escHtml(st.receipt_perks_text || 'Scan to join Perks for coupons and rewards') + '</div>';
+    h += '<div class="c" style="text-align:center;font-size:11px;margin-top:2px">Come back in and we will add this shipment to your Perks account.</div>';
+  }
+  var rev = String(st.receipt_review_url || st.delivery_review_url || '').trim();
+  if (/^https?:\/\/\S+$/i.test(rev)) {
+    try { h += '<div class="c" style="margin-top:10px;text-align:center">' + qrSvg(rev, 110) + '</div>'; } catch (e) {}
+    h += '<div class="c" style="text-align:center;font-weight:700;font-size:12px">&#9733;&#9733;&#9733;&#9733;&#9733; Please leave us a 5-Star Review</div>';
+    h += '<div class="c" style="text-align:center;font-size:11px">It helps more than you know.</div>';
+  }
+  var soc = [['Instagram', st.delivery_instagram || st.receipt_instagram], ['Facebook', st.delivery_facebook || st.receipt_facebook]]
+    .filter(function (x) { return /^https?:\/\//i.test(String(x[1] || '').trim()); })
+    .map(function (x) { return x[0] + ' @' + socialHandle(x[1]); });
+  if (soc.length) h += '<div style="text-align:center;font-size:12px;margin-top:10px;">Follow us for updates and specials<br><b>' + soc.map(escHtml).join('<br>') + '</b></div>';
+  return h ? '<hr>' + h : '';
 }
 
 function generateReceiptHtml(opts) {
@@ -4142,7 +4271,8 @@ function generateReceiptHtml(opts) {
     '.footer{font-size:11px;text-align:center;margin-top:12px;font-weight:600;} ' +
     '@media print{body{padding:10px;}}' +
     '</style></head><body>' +
-    '<h2>DHL Express Drop-Off</h2>' +
+    '<h2>' + escHtml((opts.fromName || '').trim() || 'DHL Express') + '</h2>' +
+    '<div style="font-size:13px;font-weight:900;text-transform:uppercase;margin:0 0 2px;">Drop-Off Receipt</div>' +
     '<div class="sub">THIS IS NOT A SHIPPING LABEL</div>' +
     '<hr>' +
     '<div class="block"><div class="label">Location</div><div class="val">' + (opts.store.address || opts.store.location || '') + '</div></div>' +
@@ -4154,11 +4284,48 @@ function generateReceiptHtml(opts) {
     '<div class="legal">Please note: Items sent as gifts (Birthdays, Festive or Seasonal Celebrations etc.) are also subject to the same inspection(s) as noted above. Shippers are therefore advised not to wrap gifts or seal shipments upon tendering. We apologize for any inconvenience and thank you for your understanding and cooperation.</div>' +
     '<hr>' +
     '<div class="footer">Thank you for shipping with us.</div>' +
+    (opts.extrasHtml || '') +
     '<div class="footer" style="font-weight:400;font-size:10px;margin-top:4px;">Customer Service 1-800-225-5345 (1-800-CALL-DHL)</div>' +
     '</body></html>';
 }
 
-function printReceipt(data) {
+async function emailReceipt(data, btn) {
+  if (!data || !data.email) { alert('No customer email on this drop-off.'); return; }
+  var label = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = 'Sending…'; }
+  try {
+    var r = await getSB().functions.invoke('send-dropoff-receipt', { body: { store_id: data.storeId, awbs: data.awbs, customer: data.customer, email: data.email, log_date: data.logDate } });
+    if (r.error) {
+      var msg = r.error.message || 'Could not send';
+      try { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } catch (e) {}
+      throw new Error(msg);
+    }
+    if (btn) { btn.innerHTML = '✓ Emailed to ' + escHtml(data.email); btn.style.background = '#16a34a'; }
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.innerHTML = label; }
+    if (confirm('The receipt could not be emailed automatically:\n' + e.message + '\n\nOpen your email app instead?')) emailReceiptMailto(data);
+  }
+}
+
+async function printReceipt(data) {
+  // open the window first (inside the click) so the browser doesn't block it, then fill it in
+  var win = window.open('', '_blank', 'width=440,height=700');
+  var st = await getReceiptSettings(data.storeId);
+  var store0 = STORES[data.storeId] || {};
+  var now0 = new Date();
+  var tz0 = store0.timezone || 'America/Denver';
+  var time0 = now0.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: tz0 });
+  var p0 = data.logDate.split('-');
+  var html0 = generateReceiptHtml({ store: store0, dateFormatted: p0[1] + '/' + p0[2] + '/' + p0[0], timeStr: time0, awbs: data.awbs, customer: data.customer,
+    fromName: st.receipt_from_name || store0.name || '', extrasHtml: dropoffPrintExtras(st) });
+  if (!win) { alert('Allow pop-ups for ShipDesk to print the receipt.'); return; }
+  win.document.write(html0.replace('</style>', '.c{margin:2px 0;} svg{display:inline-block;} </style>'));
+  win.document.close();
+  win.focus();
+  setTimeout(function(){ win.print(); }, 300);
+}
+
+function printReceiptOld(data) {
   var store = STORES[data.storeId] || {};
   var now = new Date();
   var storeTz2 = (STORES[data.storeId] || {}).timezone || 'America/Denver';
@@ -4173,7 +4340,7 @@ function printReceipt(data) {
   win.print();
 }
 
-async function emailReceipt(data) {
+function emailReceiptMailto(data) {
   var store = STORES[data.storeId] || {};
   var now = new Date();
   var storeTz3 = (STORES[data.storeId] || {}).timezone || 'America/Denver';
