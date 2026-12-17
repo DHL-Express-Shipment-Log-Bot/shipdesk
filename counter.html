@@ -115,6 +115,8 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 /* side panels (Customers, Mailboxes, Packages): follow the scroll on wide screens, slide in over the list on narrow ones */
 .popclose{display:none}
 @media (min-width:1000px){
+  /* Packages: the panel moves with the list, one scroll for the whole page */
+  .drawer.dock.flow{position:static !important;max-height:none !important;overflow:visible !important}
   .drawer.dock{position:sticky;top:calc(var(--stickH, 0px) + 12px);align-self:flex-start;max-height:calc(100vh - var(--stickH, 0px) - 24px);overflow-y:auto;overscroll-behavior:contain;padding-bottom:4px;scrollbar-gutter:stable}
 }
 @media (max-width:999.98px){
@@ -3896,7 +3898,13 @@ async function pkPrintSlips(boxes, newIds) {
 function pkAutoLabel() { try { return localStorage.getItem('counter_pk_label') !== '0'; } catch (e) { return true; } }
 function pkDept() { var d = deptByName('Pick Up') || deptByName('PickUp') || deptByName('Mailbox'); return d ? d.id : (S.depts[0] && S.depts[0].id); }
 
-function pkPanelIntoView() { /* the panel follows the scroll (wide) or slides in (narrow) */ }
+// wide screens: the panel scrolls with the list (one scroll for the page), so bring it into view when it opens; narrow: it slides in
+function pkPanelIntoView() {
+  var p = $('pkPanel'); if (!p || !window.matchMedia || !window.matchMedia('(min-width:1000px)').matches) return;
+  var t = $('pkTiles'), pinned = t && getComputedStyle(t).position === 'sticky' ? t.offsetHeight : 0;
+  var r = p.getBoundingClientRect();
+  if (r.top < pinned + 4 || r.top > window.innerHeight - 160) try { window.scrollTo({ top: Math.max(0, window.scrollY + r.top - pinned - 12), behavior: 'smooth' }); } catch (e) {}
+}
 async function loadPackages() { PK.data = await run(sb.rpc('pos_package_board', { p_store: S.store })); }
 function pkHeld() { return (PK.data && PK.data.packages) || []; }
 function pkShelves() { return (PK.data && PK.data.shelves) || []; }
@@ -3951,7 +3959,7 @@ function drawPackages() {
     (PK.view === 'log' ? '' : '<div class="shtiles stick" id="pkTiles">' + shHtml + '</div>') +
     '<div class="layout"><section class="content"><label class="fld" style="height:46px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="pkQ" type="search" aria-label="Find a package" placeholder="' + (PK.view === 'log' ? 'Search released packages by name, tracking, box or who picked up' : 'Box number, mail name or business') + '" value="' + esc(PK.view === 'log' ? PK.logQ : PK.q) + '" autocomplete="off"></label>' +
-    '<div id="pkMain"></div></section><aside class="drawer dock" id="pkPanel"></aside></div>';
+    '<div id="pkMain"></div></section><aside class="drawer dock flow" id="pkPanel"></aside></div>';
   $('pkQ').addEventListener('input', function (e) {
     if (PK.view === 'log') { PK.logQ = e.target.value; clearTimeout(drawPackages._t); drawPackages._t = setTimeout(function () { loadPkLog().catch(fail); }, 250); }
     else { PK.q = e.target.value; drawPkMain(); }
@@ -4054,7 +4062,7 @@ function pkDetailRow(g, alert) {
 }
 async function pkPick(id) {
   PK.sel = id; PK.recv = null; PK.pickups = [];
-  drawPkMain(); drawPkPanel();
+  drawPkMain(); drawPkPanel(); pkPanelIntoView();
   PK.pickups = await run(sb.from('pos_customer_pickups').select('id,name,phone,notes').eq('customer_id', id).is('deleted_at', null).order('name')) || [];
   drawPkPanel();
 }
