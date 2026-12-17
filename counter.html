@@ -109,7 +109,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 /* side panels (Customers, Mailboxes, Packages): follow the scroll on wide screens, slide in over the list on narrow ones */
 .popclose{display:none}
 @media (min-width:1000px){
-  .drawer.dock{position:sticky;top:12px;align-self:flex-start;max-height:calc(100vh - 24px);overflow-y:auto;overscroll-behavior:contain;padding-bottom:4px;scrollbar-gutter:stable}
+  .drawer.dock{position:sticky;top:calc(var(--stickH, 0px) + 12px);align-self:flex-start;max-height:calc(100vh - var(--stickH, 0px) - 24px);overflow-y:auto;overscroll-behavior:contain;padding-bottom:4px;scrollbar-gutter:stable}
 }
 @media (max-width:999.98px){
   .drawer.dock{display:none}
@@ -160,6 +160,8 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .chip{height:36px;padding:0 13px;border-radius:18px;border:0;background:rgba(255,255,255,0.08);color:#fff;font-weight:700;font-size:13px;cursor:pointer}
 .chip.on{background:var(--y);color:var(--on-y)}
 .shtiles{display:flex;flex-direction:column;gap:8px}
+/* Packages: the shelf/bin tiles stay pinned at the top while the list scrolls */
+@media (min-height:560px){.shtiles.stick{position:sticky;top:0;z-index:6;background:var(--bg);margin:-10px -24px -6px;padding:10px 24px 10px;transition:box-shadow .15s}.shtiles.stick.stuck{border-bottom:1px solid var(--line);box-shadow:0 8px 18px rgba(0,0,0,0.45)}}
 .shrow{display:flex;gap:10px;align-items:center}
 .shlbl{width:62px;flex:none;font-size:12px;font-weight:600;color:var(--mute)}
 .shchip{display:inline-flex;align-items:center;gap:8px}
@@ -3929,7 +3931,7 @@ function drawPackages() {
     (old ? ' · <span class="low">' + old + ' held ' + alert + '+ days</span>' : '') + '</div></div>' +
     '<div style="margin-left:auto" class="row"><button class="btn' + (PK.view === 'log' ? ' y' : '') + '" data-act="pkView">' + (PK.view === 'log' ? 'Show the shelf' : 'Released and returned') + '</button>' +
     '<button class="btn y" data-act="pkReceive">+ Receive packages</button></div></div>' +
-    (PK.view === 'log' ? '' : '<div class="shtiles">' + shHtml + '</div>') +
+    (PK.view === 'log' ? '' : '<div class="shtiles stick" id="pkTiles">' + shHtml + '</div>') +
     '<div class="layout"><section class="content"><label class="fld" style="height:46px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="pkQ" type="search" aria-label="Find a package" placeholder="' + (PK.view === 'log' ? 'Search released packages by name, tracking, box or who picked up' : 'Box number, mail name or business') + '" value="' + esc(PK.view === 'log' ? PK.logQ : PK.q) + '" autocomplete="off"></label>' +
     '<div id="pkMain"></div></section><aside class="drawer dock" id="pkPanel"></aside></div>';
@@ -3944,7 +3946,18 @@ function drawPackages() {
   if (PK.view !== 'log' && !PK.boxes) loadRecipientData().catch(function () {});
   if (PK.view === 'log') loadPkLog().catch(fail); else drawPkMain();
   drawPkPanel();
+  pkStick();
 }
+// keep the side panel below the pinned shelf tiles, and shade the tiles once the list scrolls under them
+function pkStick() {
+  var t = $('pkTiles'), p = $('pkPanel');
+  if (!t) { if (p) p.style.removeProperty('--stickH'); return; }
+  var pinned = window.getComputedStyle && getComputedStyle(t).position === 'sticky';
+  if (p) p.style.setProperty('--stickH', (pinned ? t.offsetHeight : 0) + 'px');
+  t.classList.toggle('stuck', pinned && t.getBoundingClientRect().top <= 0.5 && window.scrollY > 0);
+}
+window.addEventListener('scroll', function () { if (S.tab === 'packages') pkStick(); }, { passive: true });
+window.addEventListener('resize', function () { if (S.tab === 'packages') pkStick(); });
 
 function drawPkMain() {
   var el = $('pkMain'); if (!el) return;
@@ -4632,7 +4645,7 @@ async function moveShelf(from, to) {
 
 Object.assign(ACT, {
   pkView: function () { PK.view = PK.view === 'log' ? 'shelf' : 'log'; PK.recv = null; drawPackages(); },
-  pkShelf: function (el) { PK.shelf = el.dataset.v; drawPackages(); },
+  pkShelf: function (el) { PK.shelf = el.dataset.v; drawPackages(); if (window.scrollY > 0) try { window.scrollTo({ top: 0 }); } catch (e) {} },
   pkPick: function (el) { return pkPick(Number(el.dataset.id)); },
   pkRow: function (el) { var id = Number(el.dataset.id); PK.open[id] = !PK.open[id]; return pkPick(id); },
   pkReceive: function () { PK.view = 'shelf'; PK.sel = null; PK.recv = newRecv(); PK.boxes = null; PK.holds = null; drawPackages(); pkPanelIntoView(); loadPkCounts(true).then(function () { if (PK.recv) drawReceive(); }).catch(function () {}); },
