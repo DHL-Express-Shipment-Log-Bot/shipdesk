@@ -918,6 +918,32 @@ tr:hover td { background: #fafaf8; }
       </div>
     </div>
 
+  <!-- SHIPMENT NOTES MODAL -->
+  <div id="shipnotes-overlay" onclick="closeShipNotes()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:350;"></div>
+  <div id="shipnotes-modal" style="display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#fff;border-radius:14px;padding:1.5rem;width:92%;max-width:480px;z-index:351;box-shadow:0 20px 60px rgba(0,0,0,0.35);max-height:90vh;overflow-y:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px;">
+      <div>
+        <div style="font-size:16px;font-weight:700;color:#1a1a1a;">Shipment Notes</div>
+        <div id="shipnotes-name" style="font-size:13px;color:#555;margin-top:2px;"></div>
+        <div id="shipnotes-awb" style="font-size:12px;color:#d71736;font-family:monospace;font-weight:600;"></div>
+      </div>
+      <button onclick="closeShipNotes()" style="background:none;border:none;color:#999;cursor:pointer;font-size:20px;line-height:1;">✕</button>
+    </div>
+    <div style="font-size:11px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:.04em;margin:14px 0 6px;">Follow-up status</div>
+    <div id="shipnotes-status" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+    <div id="shipnotes-history-wrap" style="display:none;margin-top:14px;">
+      <div style="font-size:11px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">History</div>
+      <div id="shipnotes-history" style="background:#f8f8f8;border-radius:8px;padding:8px 12px;border:1.5px solid #e8e8e8;font-size:12px;color:#444;line-height:1.5;max-height:200px;overflow-y:auto;"></div>
+    </div>
+    <div style="font-size:11px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:.04em;margin:14px 0 6px;">Add a note</div>
+    <textarea id="shipnotes-text" rows="3" placeholder="What happened? e.g. Called DHL, they are re-attempting Friday." style="width:100%;padding:10px 12px;border-radius:8px;border:1.5px solid #e0e0e0;font-size:13px;font-family:inherit;color:#1a1a1a;resize:none;outline:none;box-sizing:border-box;"></textarea>
+    <div id="shipnotes-msg" style="font-size:12px;color:#dc2626;min-height:16px;margin-top:6px;"></div>
+    <div style="display:flex;gap:8px;margin-top:8px;">
+      <button onclick="closeShipNotes()" style="flex:1;padding:10px;border-radius:8px;border:1.5px solid #e0e0e0;background:#f5f5f5;color:#666;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;">Close</button>
+      <button onclick="saveShipNotes()" style="flex:2;padding:10px;border-radius:8px;border:none;background:#ffca05;color:#1a1a1a;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;">💾 Save</button>
+    </div>
+  </div>
+
   <!-- SOP CATEGORIES MODAL -->
   <div id="sop-cat-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:1100;align-items:center;justify-content:center;padding:16px;">
     <div style="background:#1a1a2e;border:1.5px solid rgba(255,255,255,0.12);border-radius:14px;padding:1.5rem;width:100%;max-width:440px;max-height:90vh;overflow-y:auto;">
@@ -3159,6 +3185,94 @@ async function deleteCustomer(id) {
 }
 
 var _followupModalId = null;
+
+// ── Shipment notes and follow-up status (Dashboard > Details) ───────────────
+var SHIP_FU_STATUSES = [
+  { key: null,        label: 'None',            bg: '#f3f4f6', fg: '#555' },
+  { key: 'follow_up', label: 'Needs follow-up', bg: '#fef3c7', fg: '#b45309' },
+  { key: 'waiting',   label: 'Waiting',         bg: '#dbeafe', fg: '#1e40af' },
+  { key: 'resolved',  label: 'Resolved',        bg: '#dcfce7', fg: '#166534' },
+];
+var _shipNotesId = null, _shipNotesStatus = null;
+
+function shipFuInfo(key) { return SHIP_FU_STATUSES.find(function(x){ return x.key === (key || null); }) || SHIP_FU_STATUSES[0]; }
+function currentInitials() {
+  var p = window._currentProfile || {};
+  var i = ((p.first_name || '').trim().charAt(0) + (p.last_name || '').trim().charAt(0)).toUpperCase();
+  return i || ((p.first_name || p.email || '').trim().charAt(0).toUpperCase());
+}
+function findDetailRow(id) {
+  return (window._detailsShips || []).concat(window._detailsDrops || []).find(function(r){ return String(r.id) === String(id); });
+}
+
+// adds a Notes button and follow-up status under the AWB in a details row
+function withNotes(cellHtml, r) {
+  var n = r.shipment_notes ? String(r.shipment_notes).split('\n---\n').filter(Boolean).length : 0;
+  var st = shipFuInfo(r.followup_status);
+  var pill = r.followup_status ? '<span style="font-size:10px;font-weight:700;background:' + st.bg + ';color:' + st.fg + ';padding:2px 7px;border-radius:4px;">' + st.label + '</span>' : '';
+  var last = '';
+  if (n) { var arr = String(r.shipment_notes).split('\n---\n').filter(Boolean); last = '<div style="font-size:11px;color:#777;margin-top:3px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escHtml(arr[arr.length-1]) + '">' + escHtml(arr[arr.length-1]) + '</div>'; }
+  var widget = '<div style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+    '<button onclick="openShipNotes(\'' + r.id + '\')" style="background:' + (n ? '#fffbeb' : '#f5f5f5') + ';border:1px solid ' + (n ? '#fde68a' : '#e5e5e5') + ';border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;color:' + (n ? '#b45309' : '#777') + ';font-family:inherit;">📝 ' + (n ? 'Notes (' + n + ')' : 'Add note') + '</button>' + pill + '</div>' + last;
+  return cellHtml.replace(/<\/td>\s*$/, widget + '</td>');
+}
+
+function openShipNotes(id) {
+  var r = findDetailRow(id);
+  if (!r) return;
+  _shipNotesId = r.id;
+  _shipNotesStatus = r.followup_status || null;
+  document.getElementById('shipnotes-name').textContent = r.customer_name || '';
+  document.getElementById('shipnotes-awb').textContent = r.awb || '';
+  document.getElementById('shipnotes-text').value = '';
+  document.getElementById('shipnotes-msg').textContent = '';
+  renderShipNotesBody(r);
+  document.getElementById('shipnotes-overlay').style.display = 'block';
+  document.getElementById('shipnotes-modal').style.display = 'block';
+}
+function closeShipNotes() {
+  document.getElementById('shipnotes-overlay').style.display = 'none';
+  document.getElementById('shipnotes-modal').style.display = 'none';
+  _shipNotesId = null;
+}
+function setShipNotesStatus(key) { _shipNotesStatus = key || null; renderShipNotesBody(findDetailRow(_shipNotesId)); }
+function renderShipNotesBody(r) {
+  document.getElementById('shipnotes-status').innerHTML = SHIP_FU_STATUSES.map(function(x) {
+    var on = (x.key || null) === (_shipNotesStatus || null);
+    return '<button onclick="setShipNotesStatus(' + (x.key ? "'" + x.key + "'" : 'null') + ')" style="padding:7px 12px;border-radius:7px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;border:2px solid ' + (on ? x.fg : 'transparent') + ';background:' + x.bg + ';color:' + x.fg + ';">' + x.label + '</button>';
+  }).join('');
+  var wrap = document.getElementById('shipnotes-history-wrap');
+  if (r && r.shipment_notes) {
+    document.getElementById('shipnotes-history').innerHTML = String(r.shipment_notes).split('\n---\n').filter(Boolean).reverse().map(function(e, i, a) {
+      return '<div style="padding:4px 0;' + (i < a.length - 1 ? 'border-bottom:1px solid #eee;' : '') + '">' + escHtml(e).replace(/\n/g, '<br>') + '</div>';
+    }).join('');
+    wrap.style.display = 'block';
+  } else { wrap.style.display = 'none'; }
+}
+
+async function saveShipNotes() {
+  var r = findDetailRow(_shipNotesId);
+  if (!r) return;
+  var text = document.getElementById('shipnotes-text').value.trim();
+  var statusChanged = (_shipNotesStatus || null) !== (r.followup_status || null);
+  var msg = document.getElementById('shipnotes-msg');
+  if (!text && !statusChanged) { msg.textContent = 'Type a note or change the status.'; return; }
+  var d = new Date();
+  var when = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  var ini = currentInitials();
+  var label = _shipNotesStatus ? shipFuInfo(_shipNotesStatus).label : (statusChanged ? 'Cleared status' : '');
+  var entry = when + (ini ? ' [' + ini + ']' : '') + (label ? ' — ' + label : '') + (text ? ': ' + text : '');
+  var notes = r.shipment_notes ? r.shipment_notes + '\n---\n' + entry : entry;
+  var upd = { shipment_notes: notes, followup_status: _shipNotesStatus || null, followup_updated_at: d.toISOString() };
+  var res = await getSB().from('shipment_logs').update(upd).eq('id', r.id);
+  if (res.error) {
+    msg.textContent = /column|schema/i.test(res.error.message) ? 'Notes are not set up yet: run shipment-notes.sql in Supabase.' : 'Could not save: ' + res.error.message;
+    return;
+  }
+  r.shipment_notes = notes; r.followup_status = upd.followup_status; r.followup_updated_at = upd.followup_updated_at;
+  closeShipNotes();
+  filterDetailsRows();
+}
 
 // Renders the follow-up note thread (newest first), one entry per line
 function renderFollowupThread(notes) {
@@ -6470,7 +6584,7 @@ async function openDetails(storeId, month, year, scrollTo) {
         return '<tr id="ship-row-'+r.id+'">' +
           '<td style="color:#888;font-size:12px;">'+r.log_date+'</td>' +
           '<td><div style="display:flex;align-items:center;gap:4px;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+r.customer_name+'">'+r.customer_name+'</span>'+loggedByLabel(r)+'</div></td>' +
-          awbCell(r.awb, r.tracking_status, 'ship-'+r.id) +
+          withNotes(awbCell(r.awb, r.tracking_status, 'ship-'+r.id), r) +
           '<td><span style="font-size:11px;background:#dcfce7;color:#166534;padding:2px 6px;border-radius:4px;">'+(r.shipment_type||'Package')+'</span></td>' +
           '<td style="text-align:center;">'+(r.piece_count||1)+'</td>' +
           '<td>'+(r.approval_code||'—')+'</td>' +
@@ -6495,7 +6609,7 @@ async function openDetails(storeId, month, year, scrollTo) {
         return '<tr id="drop-row-'+r.id+'">' +
           '<td style="color:#888;font-size:12px;">'+r.log_date+'</td>' +
           '<td><div style="display:flex;align-items:center;gap:4px;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+r.customer_name+'">'+r.customer_name+'</span>'+loggedByLabel(r)+'</div></td>' +
-          awbCell(r.awb, r.tracking_status, 'drop-'+r.id) +
+          withNotes(awbCell(r.awb, r.tracking_status, 'drop-'+r.id), r) +
           '<td style="text-align:right;">$'+parseFloat(r.amount||0).toFixed(2)+'</td>' +
           '<td style="text-align:center;">'+viewIdBtn+'</td>' +
           '<td>'+editBtn(r.id,'drop')+
@@ -6523,6 +6637,7 @@ async function openDetails(storeId, month, year, scrollTo) {
       { key: 'warning',  label: '⚠ Warning' },
       { key: 'failed',   label: '✕ Failed' },
       { key: 'none',     label: '— No Status' },
+      { key: 'fu',       label: '📞 Following up (' + ships.concat(drops).filter(function(r){ return r.followup_status && r.followup_status !== 'resolved'; }).length + ')' },
     ];
     var filterBtnStyle = 'padding:6px 13px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;transition:all 0.1s;';
     var filterBtnsHtml = statusFilters.map(function(f) {
@@ -6689,7 +6804,7 @@ function closeDetails() {
 function filterDetailsStatus(key) {
   _detailsStatusFilter = key;
   // Update button styles
-  var filters = ['all','delivered','transit','pending','warning','failed','none'];
+  var filters = ['all','delivered','transit','pending','warning','failed','none','fu'];
   filters.forEach(function(f) {
     var btn = document.getElementById('dsf-' + f);
     if (!btn) return;
@@ -6739,6 +6854,7 @@ function filterDetailsRows() {
 
   function matchesStatus(r) {
     if (sf === 'all') return true;
+    if (sf === 'fu') return !!r.followup_status && r.followup_status !== 'resolved';
     return statusCategory(r.tracking_status) === sf;
   }
 
@@ -6805,7 +6921,7 @@ function filterDetailsRows() {
       return '<tr id="ship-row-'+r.id+'">' +
         '<td style="color:#888;font-size:12px;">' + hl(r.log_date) + '</td>' +
         '<td><div style="display:flex;align-items:center;gap:4px;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+r.customer_name+'">'+hl(r.customer_name)+'</span>'+loggedByLabel(r)+'</div></td>' +
-        awbCell(r.awb, r.tracking_status, 'ship-'+r.id) +
+        withNotes(awbCell(r.awb, r.tracking_status, 'ship-'+r.id), r) +
         '<td><span style="font-size:11px;background:#dcfce7;color:#166534;padding:2px 6px;border-radius:4px;">'+(r.shipment_type||'Package')+'</span></td>' +
         '<td style="text-align:center;">'+(r.piece_count||1)+'</td>' +
         '<td>'+(r.approval_code||'—')+'</td>' +
@@ -6881,7 +6997,7 @@ function filterDetailsRows() {
       return '<tr id="drop-row-'+r.id+'">' +
         '<td style="color:#888;font-size:12px;">'+hl2(r.log_date)+'</td>' +
         '<td><div style="display:flex;align-items:center;gap:4px;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+r.customer_name+'">'+hl2(r.customer_name)+'</span>'+loggedByLabel2(r)+'</div></td>' +
-        awbCell2(r.awb, r.tracking_status, 'drop-'+r.id) +
+        withNotes(awbCell2(r.awb, r.tracking_status, 'drop-'+r.id), r) +
         '<td style="text-align:right;">$'+parseFloat(r.amount||0).toFixed(2)+'</td>' +
         '<td style="text-align:center;">'+viewIdBtn+'</td>' +
         '<td>'+editBtn2(r.id,'drop')+
