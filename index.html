@@ -9185,9 +9185,8 @@ function openSvcBreakdown(storeId, ym) {
   var deptRows = document.getElementById('svc-breakdown-dept-rows');
   if (deptKeys.length > 0) {
     deptRows.innerHTML = deptKeys.map(function(dept) {
-      var isMailbox = /mailbox/i.test(dept);
       return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.05);">' +
-        '<span style="color:rgba(255,255,255,0.7);">' + dept + (isMailbox ? ' <span style="color:#ffca05;font-size:10px;" title="Associate commission tracked">★</span>' : '') + '</span>' +
+        '<span style="color:rgba(255,255,255,0.7);">' + dept + '</span>' +
         '<span style="font-weight:700;color:#fff;">$' + deptTotals[dept].toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) + '</span>' +
       '</div>';
     }).join('');
@@ -9206,7 +9205,7 @@ function openSvcBreakdown(storeId, ym) {
   cWrap.style.display = cKeys.length ? 'block' : 'none';
   cWrap.innerHTML = '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:rgba(255,255,255,0.3);margin-bottom:8px;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-right:6px;"></span>ShipDesk Counter · live · ' + money0(counter.byDay[storeDay(storeId, 0)] || 0) + ' today</div>' +
     '<div style="background:#141414;border-radius:8px;padding:2px 12px;">' + cKeys.map(function (k) {
-      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.05);"><span style="color:rgba(255,255,255,0.7);">' + String(k).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }) + (/mailbox/i.test(k) ? ' <span style="color:#ffca05;font-size:10px;">★</span>' : '') + '</span>' +
+      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.05);"><span style="color:rgba(255,255,255,0.7);">' + String(k).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }) + '</span>' +
         '<span style="font-weight:700;color:#fff;">$' + counter.byDept[k].toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</span></div>';
     }).join('') + '<div style="display:flex;justify-content:space-between;padding:7px 0;"><span style="color:rgba(255,255,255,0.4);">Counter total (before tax)</span><span style="font-weight:800;color:#fff;">$' + counter.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</span></div></div>';
 
@@ -9217,14 +9216,11 @@ function openSvcBreakdown(storeId, ym) {
       var srcBadge = e.source === 'PostalMate'
         ? '<span style="font-size:10px;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);border-radius:4px;padding:1px 5px;margin-left:4px;">PostalMate</span>'
         : '';
-      var mailboxBadge = e.mailbox
-        ? '<span style="font-size:10px;background:rgba(255,202,5,0.12);color:#ffca05;border-radius:4px;padding:1px 5px;margin-left:4px;">★ Mailbox</span>'
-        : '';
       return '<div style="padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.05);display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
         '<div style="flex:1;min-width:0;">' +
           '<span style="color:rgba(255,255,255,0.35);font-size:11px;">' + e.date + '</span>' +
           (e.note ? ' <span style="color:rgba(255,255,255,0.5);font-size:12px;">— ' + e.note + '</span>' : '') +
-          srcBadge + mailboxBadge +
+          srcBadge +
           (e.initials ? ' <span style="color:rgba(255,202,5,0.5);font-size:11px;">[' + e.initials + ']</span>' : '') +
         '</div>' +
         '<span style="font-weight:700;color:#fff;white-space:nowrap;">+$' + parseFloat(e.amount).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) + '</span>' +
@@ -9551,11 +9547,10 @@ function interpretPmLines(lines) {
 }
 
 function showPmPreview(parsed) {
-  // Mailbox dept gets a star marker for commission tracking
+  // associate commission is tracked in ShipDesk Counter (Reports > Commission), not from these uploads
   var rowsHtml = parsed.departments.map(function(d) {
-    var isMailbox = /mailbox/i.test(d.name);
     return '<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.05);">' +
-      '<span style="color:rgba(255,255,255,0.7);">' + d.name + (isMailbox ? ' <span title="Associate commission tracked" style="color:#ffca05;font-size:10px;">★</span>' : '') + '</span>' +
+      '<span style="color:rgba(255,255,255,0.7);">' + d.name + '</span>' +
       '<span style="font-weight:700;color:#fff;">$' + d.amount.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) + '</span>' +
     '</div>';
   }).join('');
@@ -9616,15 +9611,13 @@ async function submitPmReport() {
 
   // Add one entry per department
   _pmParsed.departments.forEach(function(dept) {
-    var isMailbox = /mailbox/i.test(dept.name);
     log.push({
       date:        dateStr,
       amount:      dept.amount,
       note:        dept.name + (_pmParsed.period ? ' (' + _pmParsed.period + ')' : ''),
       initials:    initials,
       source:      'PostalMate',
-      department:  dept.name,
-      mailbox:     isMailbox || undefined
+      department:  dept.name
     });
   });
 
