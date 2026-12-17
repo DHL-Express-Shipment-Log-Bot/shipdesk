@@ -261,6 +261,9 @@ tr:hover td { background: #fafaf8; }
 }
 
 /* ── Idea Board ── */
+.cpill{padding:7px 14px;border-radius:999px;border:1.5px solid var(--c);background:transparent;color:var(--c);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;transition:all .15s;}
+.cpill:hover{background:color-mix(in srgb,var(--c) 14%,transparent);}
+.cpill.active,.cpill.active:hover{background:var(--c);color:var(--t);}
 .idea-filter-btn { padding:6px 14px; border-radius:6px; border:2px solid rgba(255,255,255,0.15); background:transparent; color:rgba(255,255,255,0.5); font-size:12px; font-weight:600; cursor:pointer; font-family:inherit; transition:all 0.15s; }
 .idea-filter-btn.active { border-color:#ffca05; background:#ffca05; color:#1a1a1a; }
 .idea-card { background:rgba(255,255,255,0.05); border:1.5px solid rgba(255,255,255,0.1); border-radius:12px; padding:16px 18px; cursor:pointer; transition:border-color 0.15s; }
@@ -493,11 +496,11 @@ tr:hover td { background: #fafaf8; }
     </div>
     <!-- Filter bar -->
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:1.2rem;" id="ideas-filter-bar">
-      <button onclick="filterIdeas('all')" id="idea-f-all" class="idea-filter-btn active">All</button>
-      <button onclick="filterIdeas('open')" id="idea-f-open" class="idea-filter-btn">🟡 Reviewing</button>
-      <button onclick="filterIdeas('planned')" id="idea-f-planned" class="idea-filter-btn">🔵 Planned</button>
-      <button onclick="filterIdeas('done')" id="idea-f-done" class="idea-filter-btn">✅ Done</button>
-      <button onclick="filterIdeas('wontdo')" id="idea-f-wontdo" class="idea-filter-btn">❌ Won't Do</button>
+      <button onclick="filterIdeas('all')" id="idea-f-all" class="cpill active" style="--c:#6366f1;--t:#fff;">All</button>
+      <button onclick="filterIdeas('open')" id="idea-f-open" class="cpill" style="--c:#f5c518;--t:#1a1d2e;">🟡 Reviewing</button>
+      <button onclick="filterIdeas('planned')" id="idea-f-planned" class="cpill" style="--c:#3b82f6;--t:#fff;">🔵 Planned</button>
+      <button onclick="filterIdeas('done')" id="idea-f-done" class="cpill" style="--c:#10b981;--t:#fff;">✅ Done</button>
+      <button onclick="filterIdeas('wontdo')" id="idea-f-wontdo" class="cpill" style="--c:#ef4444;--t:#fff;">❌ Won't Do</button>
     </div>
     <div id="ideas-list" style="display:flex;flex-direction:column;gap:12px;"></div>
     <div id="ideas-empty" style="display:none;text-align:center;padding:3rem;color:rgba(255,255,255,0.4);font-size:15px;">No ideas yet. Be the first to submit one! 💡</div>
@@ -1348,12 +1351,12 @@ tr:hover td { background: #fafaf8; }
       <button onclick="openCustomerForm()" style="background:#ffca05;border:none;color:#1a1a1a;padding:10px 20px;border-radius:8px;cursor:pointer;font-family:inherit;font-size:14px;font-weight:700;"><i class="ti ti-plus"></i> Log Customer</button>
       <button onclick="exportCustomersXlsx()" style="background:rgba(255,255,255,0.08);border:1.5px solid rgba(255,255,255,0.15);color:#fff;padding:10px 16px;border-radius:8px;cursor:pointer;font-family:inherit;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:6px;" title="Export visible customers to Excel"><i class="ti ti-download"></i> Export XLSX</button>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button onclick="filterCustomers('all')" id="cf-all" style="padding:6px 14px;border-radius:6px;border:2px solid #ffca05;background:#ffca05;color:#1a1a1a;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;">All</button>
-        <button onclick="filterCustomers('shipped')" id="cf-shipped" style="padding:6px 14px;border-radius:6px;border:2px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.5);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;">✅ Shipped</button>
-        <button onclick="filterCustomers('walkout')" id="cf-walkout" style="padding:6px 14px;border-radius:6px;border:2px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.5);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;">❌ Walk-outs</button>
-        <button onclick="filterCustomers('followup')" id="cf-followup" style="padding:6px 14px;border-radius:6px;border:2px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.5);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;position:relative;">📞 Needs Follow-up <span id="followup-filter-badge" style="display:none;background:#ef4444;color:#fff;font-size:10px;font-weight:800;border-radius:999px;padding:1px 5px;margin-left:3px;vertical-align:middle;"></span></button>
-        <button onclick="filterCustomers('converted')" id="cf-converted" style="padding:6px 14px;border-radius:6px;border:2px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.5);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;">🔵 Converted</button>
-        <button onclick="filterCustomers('noinfo')" id="cf-noinfo" style="padding:6px 14px;border-radius:6px;border:2px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.5);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;">👤 No Info</button>
+        <button onclick="filterCustomers('all')" id="cf-all" class="cpill active" style="--c:#6366f1;--t:#fff;">All</button>
+        <button onclick="filterCustomers('shipped')" id="cf-shipped" class="cpill" style="--c:#10b981;--t:#fff;">✅ Shipped</button>
+        <button onclick="filterCustomers('walkout')" id="cf-walkout" class="cpill" style="--c:#ef4444;--t:#fff;">❌ Walk-outs</button>
+        <button onclick="filterCustomers('followup')" id="cf-followup" class="cpill" style="--c:#f97316;--t:#fff;">📞 Needs Follow-up <span id="followup-filter-badge" style="display:none;background:#ef4444;color:#fff;font-size:10px;font-weight:800;border-radius:999px;padding:1px 5px;margin-left:3px;vertical-align:middle;"></span></button>
+        <button onclick="filterCustomers('converted')" id="cf-converted" class="cpill" style="--c:#3b82f6;--t:#fff;">🔵 Converted</button>
+        <button onclick="filterCustomers('noinfo')" id="cf-noinfo" class="cpill" style="--c:#6b7280;--t:#fff;">👤 No Info</button>
       </div>
     </div>
 
@@ -2612,11 +2615,7 @@ function filterCustomers(filter) {
   _customersFilter = filter;
   ['all','shipped','walkout','followup','converted','noinfo'].forEach(function(f) {
     var btn = document.getElementById('cf-' + f);
-    if (!btn) return;
-    var active = f === filter;
-    btn.style.background = active ? '#ffca05' : 'transparent';
-    btn.style.color = active ? '#1a1a1a' : 'rgba(255,255,255,0.5)';
-    btn.style.borderColor = active ? '#ffca05' : 'rgba(255,255,255,0.15)';
+    if (btn) btn.classList.toggle('active', f === filter);
   });
   renderCustomersList(window._allCustomerData || []);
 }
@@ -6809,13 +6808,9 @@ async function openDetails(storeId, month, year, scrollTo) {
       { key: 'none',     label: '— No Status' },
       { key: 'fu',       label: '📞 Following up (' + ships.concat(drops).filter(function(r){ return r.followup_status && r.followup_status !== 'resolved'; }).length + ')' },
     ];
-    var filterBtnStyle = 'padding:6px 13px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;transition:all 0.1s;';
+    var filterColors = {all:'#6366f1',delivered:'#10b981',transit:'#3b82f6',pending:'#8b5cf6',warning:'#f97316',failed:'#ef4444',none:'#6b7280',fu:'#ec4899'};
     var filterBtnsHtml = statusFilters.map(function(f) {
-      var active = f.key === 'all';
-      var s = active
-        ? filterBtnStyle + 'border:2px solid #ffca05;background:#ffca05;color:#1a1a1a;'
-        : filterBtnStyle + 'border:2px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.5);';
-      return '<button id="dsf-' + f.key + '" onclick="filterDetailsStatus(\'' + f.key + '\')" style="' + s + '">' + f.label + '</button>';
+      return '<button id="dsf-' + f.key + '" class="cpill' + (f.key === 'all' ? ' active' : '') + '" style="--c:' + filterColors[f.key] + ';--t:#fff;" onclick="filterDetailsStatus(\'' + f.key + '\')">' + f.label + '</button>';
     }).join('');
 
     var searchBarHtml =
@@ -6973,16 +6968,10 @@ function closeDetails() {
 
 function filterDetailsStatus(key) {
   _detailsStatusFilter = key;
-  // Update button styles
   var filters = ['all','delivered','transit','pending','warning','failed','none','fu'];
   filters.forEach(function(f) {
     var btn = document.getElementById('dsf-' + f);
-    if (!btn) return;
-    if (f === key) {
-      btn.style.cssText = 'padding:6px 13px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;border:2px solid #ffca05;background:#ffca05;color:#1a1a1a;';
-    } else {
-      btn.style.cssText = 'padding:6px 13px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;border:2px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.5);';
-    }
+    if (btn) btn.classList.toggle('active', f === key);
   });
   filterDetailsRows();
 }
@@ -9658,7 +9647,7 @@ function renderIdeas() {
 
 function filterIdeas(f) {
   _ideasFilter = f;
-  document.querySelectorAll('.idea-filter-btn').forEach(function(b) { b.classList.remove('active'); });
+  document.querySelectorAll('#idea-f-all,#idea-f-open,#idea-f-planned,#idea-f-done,#idea-f-wontdo').forEach(function(b) { b.classList.remove('active'); });
   var btn = document.getElementById('idea-f-' + f);
   if (btn) btn.classList.add('active');
   renderIdeas();
