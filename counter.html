@@ -3798,13 +3798,23 @@ async function printLabelList(list) {
 }
 // draws: functions that each return a 4x6 canvas; html: the print-window version if Browser Print isn't there
 async function printToZebra(draws, html, what) {
-  var zb = await zbFind(); zbShowStatus();
+  var zb = await zbFind();
+  // Browser Print may have started (or come back) after the Counter was opened: look again before falling back to the print window
+  if (zb.state !== 'ok') zb = await zbFind(true);
+  zbShowStatus();
   if (zb.state === 'ok') {
     try {
       for (var i = 0; i < draws.length; i++) { var cv = draws[i](); if (!cv) throw new Error('This browser cannot draw the label'); await zbWrite(canvasZpl(cv)); }
       toast(what + ' sent to ' + (zb.device.name || 'the Zebra'));
       return;
-    } catch (e) { ZB.finding = null; toast('Zebra Browser Print: ' + (e.message || 'not reachable') + '. Using the print window.', true); }
+    } catch (e) {
+      // one retry after a fresh lookup (Browser Print restarted, or the printer was re-picked)
+      var again = i === 0 ? await zbFind(true) : null;
+      if (again && again.state === 'ok') {
+        try { for (var j = 0; j < draws.length; j++) await zbWrite(canvasZpl(draws[j]())); toast(what + ' sent to ' + (again.device.name || 'the Zebra')); zbShowStatus(); return; } catch (e2) { e = e2; }
+      }
+      ZB.finding = null; zbShowStatus(); toast('Zebra Browser Print: ' + (e.message || 'not reachable') + '. Using the print window.', true);
+    }
   }
   return printHtml(html(), 'label');
 }
