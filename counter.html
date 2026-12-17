@@ -3658,10 +3658,10 @@ function pkLabelInfo(k) {
 }
 function pkLabelHtml(k) {
   var I = pkLabelInfo(k), n = I.big.length;
-  var topPt = I.num ? Math.min(104, Math.floor(400 / n)) : Math.min(88, Math.floor(385 / n));
-  var bandPt = I.num ? Math.min(86, Math.floor(330 / n)) : Math.min(62, Math.floor(285 / n));
-  return '<div class="pl"><div class="pl-top"><div class="pl-k">' + I.kind + '</div><div class="pl-n" style="font-size:' + topPt + 'pt">' + esc(I.big) + '</div><div class="pl-fold">fold here ▲ top of box</div></div>' +
-    '<div class="pl-face"><div class="pl-band"><span>' + I.kind + '</span><b style="font-size:' + bandPt + 'pt">' + esc(I.big) + '</b></div>' +
+  var topPt = I.num ? Math.min(124, Math.floor(480 / n)) : Math.min(96, Math.floor(420 / n));
+  var bandPt = I.num ? Math.min(96, Math.floor(400 / n)) : Math.min(72, Math.floor(330 / n));
+  return '<div class="pl"><div class="pl-top"><div class="pl-n" style="font-size:' + topPt + 'pt">' + esc(I.big) + '</div><div class="pl-fold">fold here ▲ top of box</div></div>' +
+    '<div class="pl-face"><div class="pl-band"><b style="font-size:' + bandPt + 'pt">' + esc(I.big) + '</b></div>' +
     '<div><div class="pl-name">' + esc(I.name) + '</div>' + (I.sub ? '<div class="pl-sub">' + esc(I.sub) + '</div>' : '') + '</div>' +
     '<div class="pl-dates"><div><small>RECEIVED</small><b>' + esc(I.recv) + '</b></div>' +
     (I.start ? '<div class="pl-fee"><small>FEES START</small><b>' + esc(I.start) + '</b></div>' : '<div><small>STORAGE</small><b>No daily fee</b></div>') + '</div>' +
@@ -3683,15 +3683,14 @@ function pkLabelCanvas(k) {
   var rrect = function (x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.quadraticCurveTo(x + w, y, x + w, y + r); c.lineTo(x + w, y + h - r); c.quadraticCurveTo(x + w, y + h, x + w - r, y + h); c.lineTo(x + r, y + h); c.quadraticCurveTo(x, y + h, x, y + h - r); c.lineTo(x, y + r); c.quadraticCurveTo(x, y, x + r, y); c.closePath(); };
   c.fillStyle = '#fff'; c.fillRect(0, 0, LBL_W, LBL_H); c.fillStyle = '#000'; c.textBaseline = 'alphabetic'; c.textAlign = 'center';
   // top 2 inches: folds over the top of the box
-  font('bold', 34); spaced(I.kind, LBL_W / 2, 64, 9);
-  var px = fit(I.big, '900', LBL_W - 80, I.num ? 320 : 240);
-  c.fillText(I.big, LBL_W / 2, 218 + px * 0.36);
+  var px = fit(I.big, '900', LBL_W - 70, I.num ? 380 : 280);
+  c.fillText(I.big, LBL_W / 2, 192 + px * 0.36);
   for (var x = 0; x < LBL_W; x += 26) c.fillRect(x, 402, 15, 4);
   font('normal', 18); c.textAlign = 'right'; c.fillText('fold here ▲ top of box', LBL_W - 10, 394); c.textAlign = 'center';
   // face: box number in a black band
   rrect(M, 424, IW, 214, 10); c.fill();
-  c.fillStyle = '#fff'; c.save(); c.translate(M + 44, 531); c.rotate(-Math.PI / 2); font('bold', 30); spaced(I.kind, 0, 10, 6); c.restore();
-  px = fit(I.big, '900', IW - 170, I.num ? 165 : 130); c.fillText(I.big, M + 88 + (IW - 88) / 2, 531 + px * 0.36);
+  c.fillStyle = '#fff';
+  px = fit(I.big, '900', IW - 80, I.num ? 185 : 150); c.fillText(I.big, LBL_W / 2, 531 + px * 0.36);
   c.fillStyle = '#000'; c.textAlign = 'left';
   // name, dates, rate
   fit(I.name, 'bold', IW, 54); c.fillText(I.name, M, 700);
