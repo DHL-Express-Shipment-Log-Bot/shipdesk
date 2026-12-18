@@ -2191,7 +2191,7 @@ async function doForgotPassword() {
   if (!email) { errEl.textContent = 'Please enter your email.'; errEl.classList.add('show'); return; }
   btn.textContent = 'Sending...'; btn.disabled = true; errEl.classList.remove('show');
   var { error } = await getSB().auth.resetPasswordForEmail(email, {
-    redirectTo: 'https://www.shiputahconsulting.com/dhl',
+    redirectTo: 'https://shipdesk.expressparcelgroup.com',
   });
   if (error) {
     errEl.textContent = error.message; errEl.classList.add('show');
@@ -2208,7 +2208,7 @@ async function sendPasswordReset() {
   var email = _currentUser.email;
   if (!confirm('Send a password reset email to ' + email + '?')) return;
   var { error } = await getSB().auth.resetPasswordForEmail(email, {
-    redirectTo: 'https://www.shiputahconsulting.com/dhl',
+    redirectTo: 'https://shipdesk.expressparcelgroup.com',
   });
   if (error) {
     alert('Error: ' + error.message);
@@ -6206,6 +6206,8 @@ async function loadUsers() {
       el.innerHTML = '<div style="text-align:center;padding:1.5rem;color:#aaa;font-size:13px;">No users found.</div>';
       return;
     }
+    window._usersById = {}; data.forEach(function(u){ window._usersById[u.id] = u; });
+    var isOwnerView = !!(_currentProfile && _currentProfile.role === 'owner');
     // Sort by store first, then by last name alphabetically
     var storeOrder = Object.keys(STORES);
     data.sort(function(a,b) {
@@ -6241,6 +6243,8 @@ async function loadUsers() {
           '<span style="background:'+roleBg+';color:'+roleColor+';font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;text-transform:uppercase;letter-spacing:0.05em;">' + u.role + '</span>' +
           '<button onclick="editUser(\''+u.id+'\',\''+u.first_name+'\',\''+u.last_name+'\',\''+u.store_id+'\',\''+u.role+'\')" ' +
             'style="background:#f0f0f0;border:none;border-radius:6px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;color:#555;font-family:inherit;">Edit</button>' +
+          (isOwnerView ? '<button onclick="resetUserPassword(\''+u.id+'\')" title="Set a new password or email a reset link" ' +
+            'style="background:#f0f0f0;border:none;border-radius:6px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;color:#555;font-family:inherit;"><i class="ti ti-key"></i> Reset password</button>' : '') +
           (canDelete ? '<button onclick="deleteUser(\''+u.id+'\',\''+u.first_name+' '+u.last_name+'\')" ' +
             'style="background:none;border:none;cursor:pointer;color:#ccc;font-size:16px;padding:4px;" ' +
             'onmouseover="this.style.color=\'#d71736\'" onmouseout="this.style.color=\'#ccc\'"><i class="ti ti-trash"></i></button>' : '') +
@@ -6396,6 +6400,30 @@ async function inviteUser() {
   } finally {
     btn.disabled = false;
     btn.innerHTML = '<i class="ti ti-send"></i> Send Invite';
+  }
+}
+
+// Owner only: set a new password for someone (or email them a reset link)
+async function resetUserPassword(id) {
+  var u = (window._usersById || {})[id] || {};
+  var name = ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || 'this user';
+  var pw = prompt('New password for ' + name + ' (at least 8 characters).\n\nLeave it blank and press OK to email them a reset link instead.');
+  if (pw === null) return;
+  pw = pw.trim();
+  var mode = pw ? 'set' : 'email';
+  if (pw && pw.length < 8) { alert('The password must be at least 8 characters.'); return; }
+  try {
+    var r = await getSB().functions.invoke('admin-reset-password', { body: { user_id: id, new_password: pw, mode: mode } });
+    if (r.error) {
+      var msg = r.error.message || 'Could not reset';
+      try { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } catch (e) {}
+      throw new Error(msg);
+    }
+    alert(mode === 'set'
+      ? 'Done. ' + name + ' can now sign in with the new password. (If you are removing them, use the trash icon instead.)'
+      : 'Reset link sent to ' + (r.data && r.data.email || 'their email') + '.');
+  } catch (e) {
+    alert('Could not reset the password: ' + e.message);
   }
 }
 
