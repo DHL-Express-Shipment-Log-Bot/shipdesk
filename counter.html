@@ -614,7 +614,8 @@ async function afterLogin() {
 
 async function loadCatalog() {
   S.depts = await fetchAll(function () { return sb.from('pos_departments').select('id,name,sort').is('deleted_at', null).order('sort').order('name'); });
-  S.prods = await fetchAll(function () { return sb.from('pos_products').select('id,department_id,name,sku,cost,reorder_level').is('deleted_at', null).order('name'); });
+  S.prods = await fetchAll(function () { return sb.from('pos_products').select('id,department_id,name,sku,cost,reorder_level,vendor_id').is('deleted_at', null).order('name'); });
+  S.vendors = await fetchAll(function () { return sb.from('pos_vendors').select('*').is('deleted_at', null).order('business_name'); }).catch(function () { return []; });
   S.prods.forEach(function (p) { p.cost = Number(p.cost) || 0; });
   if (!S.dept || !deptById(S.dept)) { var c = counts(); var first = S.depts.find(function (d) { return c[d.id]; }) || S.depts[0]; S.dept = first ? first.id : null; }
 }
@@ -703,10 +704,12 @@ function renderView() {
 // ---------------------------------------------------------------------------
 function renderProducts() {
   var admin = isAdmin(), edit = canEditStore();
+  if (S.pView === 'vendors') return renderVendors();
   $('view').innerHTML =
     '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Products and prices</h1>' +
     '<div class="sub">Prices and tax for <b>' + esc(storeLabel(S.store)) + '</b> · one product list for all stores · ' + S.prods.length + ' products in ' + S.depts.length + ' departments</div></div>' +
-    (canAddProducts() ? '<div style="margin-left:auto"><button class="btn y" data-act="newProduct">+ New product</button></div>' : '') + '</div>' +
+    (canAddProducts() ? '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn y" data-act="newProduct">+ New product</button><button class="btn y" data-act="newDeptModal">+ New department</button><button class="btn y" data-act="newVendor">+ New vendor</button></div>' : '') + '</div>' +
+    '<div class="seg" role="tablist" aria-label="Products or vendors" style="align-self:flex-start;white-space:nowrap"><button role="tab" data-act="pView" data-v="products" class="' + (S.pView !== 'vendors' ? 'on' : '') + '" aria-selected="' + (S.pView !== 'vendors') + '">Products</button><button role="tab" data-act="pView" data-v="vendors" class="' + (S.pView === 'vendors' ? 'on' : '') + '" aria-selected="' + (S.pView === 'vendors') + '">Vendors ' + ((S.vendors || []).length || '') + '</button></div>' +
     '<div id="pbar"></div>' +
     '<div class="layout"><nav class="side" id="deptNav" aria-label="Departments"></nav>' +
     '<section class="content">' +
@@ -719,6 +722,111 @@ function renderProducts() {
   void edit;
 }
 
+// ---------------------------------------------------------------------------
+// Vendors: who we order products and services from (one list for all stores)
+// ---------------------------------------------------------------------------
+var VEND_FIELDS = [['business_name', 'Business name'], ['contact_name', 'Contact name'], ['phone', 'Phone'], ['email', 'Email'], ['address1', 'Address'], ['address2', 'Suite or unit'],
+  ['city', 'City'], ['state', 'State'], ['zip', 'ZIP'], ['website', 'Website'], ['account_number', 'Our account number'], ['what_we_order', 'What we order'], ['notes', 'Notes']];
+function vendById(id) { return (S.vendors || []).find(function (v) { return v.id === id; }); }
+function vendProducts(id) { return S.prods.filter(function (p) { return p.vendor_id === id; }); }
+function vendStores(v) { return v.stores && v.stores.length ? v.stores.map(storeLabel).join(', ') : 'All stores'; }
+function vendAddr(v) { return [v.address1, v.address2, [v.city, [v.state, v.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(' · '); }
+function renderVendors() {
+  var list = S.vendors || [], q = (S.vq || '').trim().toLowerCase();
+  var shown = list.filter(function (v) { return !q || [v.business_name, v.contact_name, v.phone, v.email, v.what_we_order, v.account_number, v.city].some(function (x) { return x && String(x).toLowerCase().indexOf(q) > -1; }); });
+  if (!$('vendMain')) {
+    $('view').innerHTML =
+      '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Vendors</h1>' +
+      '<div class="sub">Who we order products and services from · one list for all stores · ' + list.length + (list.length === 1 ? ' vendor' : ' vendors') + '</div></div>' +
+      (canAddProducts() ? '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn y" data-act="newProduct">+ New product</button><button class="btn y" data-act="newDeptModal">+ New department</button><button class="btn y" data-act="newVendor">+ New vendor</button></div>' : '') + '</div>' +
+      '<div class="seg" role="tablist" aria-label="Products or vendors" style="align-self:flex-start;white-space:nowrap"><button role="tab" data-act="pView" data-v="products" aria-selected="false">Products</button><button role="tab" data-act="pView" data-v="vendors" class="on" aria-selected="true">Vendors ' + (list.length || '') + '</button></div>' +
+      (isAdmin() ? '' : '<div class="bar"><div><div class="t">You can add new vendors</div><div class="sub">Changing or deleting a vendor is for owners and managers.</div></div></div>') +
+      '<div class="layout"><section class="content" id="vendMain">' +
+      '<label class="fld" style="height:46px"><input id="vendQ" type="search" aria-label="Search vendors" placeholder="Search by business, contact, phone, email or what we order" value="' + esc(S.vq || '') + '" autocomplete="off"></label>' +
+      '<div id="vendTable"></div></section><aside class="drawer" id="vendDrawer"></aside></div>';
+    $('vendQ').addEventListener('input', function (e) { S.vq = e.target.value; renderVendors(); });
+  }
+  $('vendTable').innerHTML = shown.length
+    ? '<div class="card" style="padding:0;overflow:auto"><table class="t clickrows"><thead><tr><th>Vendor</th><th>Phone</th><th>Email</th><th>What we order</th><th class="r">Products</th></tr></thead><tbody>' +
+      shown.map(function (v) {
+        var n = vendProducts(v.id).length;
+        return '<tr data-act="vendOpen" data-id="' + v.id + '" class="' + (S.vend && S.vend.id === v.id ? 'sel' : '') + '" style="cursor:pointer"><td><b>' + esc(v.business_name) + '</b>' + (v.contact_name ? '<div class="sub">' + esc(v.contact_name) + '</div>' : '') + '</td>' +
+          '<td>' + esc(v.phone || '') + '</td><td>' + esc(v.email || '') + '</td><td class="sub">' + esc(v.what_we_order || '') + '</td><td class="r">' + (n || '') + '</td></tr>';
+      }).join('') + '</tbody></table></div>'
+    : '<div class="empty">' + (list.length ? 'No vendors match that search.' : 'No vendors yet. Tap + New vendor to add the companies you order from.') + '</div>';
+  renderVendDrawer();
+}
+function renderVendDrawer() {
+  var el = $('vendDrawer'); if (!el) return;
+  var st = S.vend; if (!st) { el.innerHTML = '<div class="card sub">Pick a vendor to see their contact details and the products we buy from them.</div>'; return; }
+  var v = st.id ? vendById(st.id) : {}; if (st.id && !v) { S.vend = null; el.innerHTML = ''; return; }
+  if (st.edit && (st.id == null || isAdmin())) {
+    var f = function (k, lab, ph, wide) { return '<label class="lb"' + (wide ? ' style="grid-column:1/-1"' : '') + '><span>' + lab + '</span><span class="fld"><input id="v_' + k + '" value="' + esc(v[k] || '') + '"' + (ph ? ' placeholder="' + esc(ph) + '"' : '') + ' autocomplete="off"></span></label>'; };
+    var mine = v.stores || [];
+    el.innerHTML = '<section class="card edit" style="display:flex;flex-direction:column;gap:12px"><div class="row" style="justify-content:space-between"><h2>' + (st.id ? 'Edit vendor' : 'New vendor') + '</h2><button class="btn sm" data-act="vendClose">Cancel</button></div>' +
+      f('business_name', 'Business name', 'For example: Uline') + f('contact_name', 'Contact name', 'Our rep') +
+      '<div class="grid2">' + f('phone', 'Phone', '') + f('email', 'Email', '') + '</div>' +
+      f('address1', 'Address', 'Street') + f('address2', 'Suite or unit', '') +
+      '<div class="grid2">' + f('city', 'City', '') + '<div class="grid2">' + f('state', 'State', '') + f('zip', 'ZIP', '') + '</div></div>' +
+      f('website', 'Website', 'Where we order online') + f('account_number', 'Our account number', 'Our customer number with them') +
+      f('what_we_order', 'What we order', 'For example: boxes, tape, bubble wrap') +
+      '<label class="lb"><span>Notes</span><textarea id="v_notes" rows="3" class="sel" style="height:auto;padding:10px 12px;resize:vertical;background:var(--field);color:#fff;font:inherit;font-size:15px;border:1px solid var(--line);border-radius:12px" placeholder="Order minimums, delivery days, the rep\u2019s cell">' + esc(v.notes || '') + '</textarea></label>' +
+      '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Stores that use them</span><div class="row" style="gap:10px;flex-wrap:wrap">' +
+        (S.stores || []).map(function (x) { return '<label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" data-vstore="' + esc(x.id) + '"' + (mine.indexOf(x.id) > -1 ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:var(--y)"><span>' + esc(storeLabel(x.id)) + '</span></label>'; }).join('') +
+      '</div><div class="sub">Leave them all unchecked for every store.</div></div>' +
+      '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="vendClose">Cancel</button><button class="btn y" style="flex:1" data-act="vendSave"' + (S.busy ? ' disabled' : '') + '>' + (st.id ? 'Save vendor' : 'Add vendor') + '</button></div>' +
+      (st.id ? (S.vendDel
+        ? '<div class="danger"><b>Delete ' + esc(v.business_name) + '?</b><div class="sub">It comes off the vendor list, and its products no longer show a vendor. The deletion is logged.</div><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="vendKeep">Keep</button><button class="btn red" style="flex:1" data-act="vendDelete">Delete vendor</button></div></div>'
+        : '<button class="btn red" data-act="vendAskDel">Delete vendor</button>') : '') + '</section>';
+    return;
+  }
+  var row = function (lab, val) { return val ? '<div class="kv"><span>' + lab + '</span><span style="text-align:right;overflow-wrap:anywhere">' + val + '</span></div>' : ''; };
+  var prods = vendProducts(v.id);
+  var web = v.website ? '<a href="' + esc(v.website) + '" target="_blank" rel="noopener" style="color:var(--y)">' + esc(v.website.replace(/^https?:\/\//i, '').replace(/\/$/, '')) + '</a>' : '';
+  el.innerHTML = '<section class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2>' + esc(v.business_name) + '</h2>' + (v.contact_name ? '<div class="sub">' + esc(v.contact_name) + '</div>' : '') + '</div>' +
+      '<div class="row" style="gap:6px">' + (isAdmin() ? '<button class="btn sm" data-act="vendEdit">Edit</button>' : '') + '<button class="btn sm" data-act="vendClose">Close</button></div></div>' +
+      row('Phone', v.phone ? '<a href="tel:' + esc(v.phone.replace(/[^\d+]/g, '')) + '" style="color:var(--y)">' + esc(v.phone) + '</a>' : '') +
+      row('Email', v.email ? '<a href="mailto:' + esc(v.email) + '" style="color:var(--y)">' + esc(v.email) + '</a>' : '') +
+      row('Address', esc(vendAddr(v))) + row('Website', web) + row('Our account', esc(v.account_number || '')) + row('What we order', esc(v.what_we_order || '')) + row('Stores', esc(vendStores(v))) +
+      (v.notes ? '<div class="sub" style="white-space:pre-wrap;color:#fff">' + esc(v.notes) + '</div>' : '') +
+      '<div class="sub">Added ' + esc(new Date(v.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + (v.created_by ? ' by ' + esc(v.created_by) : '') + '</div></section>' +
+    '<section class="card" style="display:flex;flex-direction:column;gap:8px"><div class="row" style="justify-content:space-between"><h2>Products from them</h2><span class="sub">' + prods.length + '</span></div>' +
+      (prods.length ? prods.map(function (p) { var pr = priceOf(p); return '<button class="linkbtn" style="display:flex;justify-content:space-between;gap:10px;text-align:left;padding:6px 0;border-bottom:1px solid var(--line)" data-act="vendProduct" data-id="' + p.id + '"><span>' + esc(p.name) + (p.sku ? ' <span class="sub">' + esc(p.sku) + '</span>' : '') + '</span><span class="sub">' + (pr !== '' ? '$' + esc(pr) : 'No price') + '</span></button>'; }).join('')
+        : '<div class="sub">None yet. Pick this vendor on a product, or add one here.</div>') +
+      (canAddProducts() ? '<button class="btn sm" style="align-self:flex-start" data-act="vendAddProduct">+ New product from ' + esc(v.business_name) + '</button>' : '') + '</section>';
+}
+async function vendSave() {
+  var st = S.vend; if (!st) return;
+  var rec = {}; VEND_FIELDS.forEach(function (x) { var i = $('v_' + x[0]); rec[x[0]] = i ? i.value.trim() : ''; });
+  if (!rec.business_name) return toast('Give the vendor a business name', true);
+  if (rec.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rec.email)) return toast('That email address does not look right', true);
+  if ((S.vendors || []).some(function (v) { return v.id !== st.id && v.business_name.toLowerCase() === rec.business_name.toLowerCase(); })) return toast('That vendor is already on the list', true);
+  var stores = [].slice.call(document.querySelectorAll('[data-vstore]')).filter(function (c) { return c.checked; }).map(function (c) { return c.dataset.vstore; });
+  if (st.id) { var old = vendById(st.id) || {}; var keep = (old.stores || []).filter(function (x) { return !(S.stores || []).some(function (y) { return y.id === x; }); }); stores = keep.concat(stores); }
+  S.busy = true; renderVendDrawer();
+  try {
+    var id = st.id;
+    if (id) {
+      var up = {}; VEND_FIELDS.forEach(function (x) { up[x[0]] = rec[x[0]] || null; }); up.stores = stores.length ? stores : null;
+      await run(sb.from('pos_vendors').update(up).eq('id', id));
+    } else {
+      id = Number(await run(sb.rpc('pos_add_vendor', { p: Object.assign({}, rec, { stores: stores }) })));
+    }
+    await loadCatalog();
+    S.vend = { id: id, edit: false };
+    toast(st.id ? 'Vendor saved' : 'Vendor added');
+  } catch (e) { fail(e); }
+  S.busy = false; if ($('vendMain')) $('view').innerHTML = ''; renderProducts();
+}
+async function vendDelete() {
+  var st = S.vend; if (!st || !st.id) return;
+  try {
+    await run(sb.from('pos_vendors').update({ deleted_at: new Date().toISOString() }).eq('id', st.id));
+    await loadCatalog(); S.vend = null; S.vendDel = false; toast('Vendor deleted');
+  } catch (e) { fail(e); }
+  $('view').innerHTML = ''; renderProducts();
+}
+
 function dirtyIds() { return Object.keys(S.edits).filter(function (id) { return S.edits[id] !== (S.prices[id] != null ? Number(S.prices[id]).toFixed(2) : ''); }); }
 
 function renderBar() {
@@ -728,7 +836,7 @@ function renderBar() {
   var priced = S.prods.filter(function (p) { return priceOf(p) !== ''; }).length;
   if (!isAdmin()) {
     el.innerHTML = canAddProducts()
-      ? '<div class="bar"><div><div class="t">You can add new products and departments</div><div class="sub">Changing or deleting existing products, prices, departments and tax is for owners and managers.</div></div></div>'
+      ? '<div class="bar"><div><div class="t">You can add new products, departments and vendors</div><div class="sub">Changing or deleting existing products, prices, departments, vendors and tax is for owners and managers.</div></div></div>'
       : '<div class="bar"><div><div class="t">Read only</div><div class="sub">Only owners and managers can change prices, products or departments.</div></div></div>';
     return;
   }
@@ -745,7 +853,7 @@ function renderDeptNav() {
   var stock = S.depts.filter(function (d) { return c[d.id]; }), svc = S.depts.filter(function (d) { return !c[d.id]; });
   $('deptNav').innerHTML = '<div class="hd">Departments with products</div>' + stock.map(btn).join('') +
     '<div class="hd" style="margin-top:8px">Services and carriers (no stock)</div>' + svc.map(btn).join('') +
-    (canAddProducts() ? (S.addingDept
+    (false ? (S.addingDept
       ? '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 4px 4px"><span class="fld"><input id="newDept" aria-label="New department name" placeholder="Department name"></span><div class="row" style="gap:6px"><button class="btn" style="flex:1" data-act="cancelNewDept">Cancel</button><button class="btn y" style="flex:1" data-act="addDept">Add</button></div></div>'
       : '<button class="btn" style="margin-top:8px;border-style:dashed" data-act="startNewDept">+ New department</button>') : '');
   if (S.addingDept && $('newDept')) $('newDept').focus();
@@ -822,6 +930,7 @@ function renderDrawer() {
     h += '<section class="card edit"><div class="row" style="justify-content:space-between"><h2>' + (isNew ? 'New product' : 'Edit product') + '</h2><span class="sub">' + esc(storeLabel(S.store)) + '</span></div>' +
       '<label class="lb"><span>Product name</span><span class="fld"><input id="f_name" value="' + esc(f.name) + '"></span></label>' +
       '<label class="lb"><span>SKU or barcode</span><span class="fld"><input id="f_sku" value="' + esc(f.sku) + '" placeholder="Scan or type"></span></label>' +
+      '<label class="lb"><span>Vendor</span><select class="sel" id="f_vendor"><option value="">None</option>' + (S.vendors || []).map(function (v) { return '<option value="' + v.id + '"' + (v.id === f.vendor_id ? ' selected' : '') + '>' + esc(v.business_name) + '</option>'; }).join('') + '</select></label>' +
       '<label class="lb"><span>Department</span><select class="sel" id="f_dept">' + S.depts.map(function (d) { return '<option value="' + d.id + '"' + (d.id === f.department_id ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select></label>' +
       '<div class="grid2">' +
       '<label class="lb"><span>Price at this store</span><span class="fld"><span class="pre">$</span><input id="f_price" value="' + esc(f.price) + '" placeholder="Not set" inputmode="decimal"' + (edit ? '' : ' disabled') + '></span></label>' +
@@ -897,8 +1006,9 @@ async function savePrices() {
 function openDrawer(p) {
   var pinned = p ? S.buttons.some(function (b) { return b.product_id === p.id; }) : false;
   S.drawer = p
-    ? { id: p.id, name: p.name, sku: p.sku || '', department_id: p.department_id, price: priceOf(p), cost: p.cost ? p.cost.toFixed(2) : '', reorder_level: String(p.reorder_level || 0), pinned: pinned }
-    : { id: null, name: '', sku: '', department_id: S.dept || (S.depts[0] && S.depts[0].id), price: '', cost: '', reorder_level: '0', pinned: false };
+    ? { id: p.id, name: p.name, sku: p.sku || '', department_id: p.department_id, vendor_id: p.vendor_id || null, price: priceOf(p), cost: p.cost ? p.cost.toFixed(2) : '', reorder_level: String(p.reorder_level || 0), pinned: pinned }
+    : { id: null, name: '', sku: '', department_id: S.dept || (S.depts[0] && S.depts[0].id), vendor_id: S.newForVendor || null, price: '', cost: '', reorder_level: '0', pinned: false };
+  S.newForVendor = null;
   S.confirmDel = false;
   renderDrawer(); renderTable();
   if ($('f_name')) $('f_name').focus();
@@ -913,12 +1023,13 @@ async function saveProduct() {
   if (cost !== null && (isNaN(cost) || cost < 0)) return toast('Cost is not a valid amount', true);
   if (ro !== null && (isNaN(ro) || ro < 0 || Math.floor(ro) !== ro)) return toast('Reorder level must be a whole number', true);
   var pin = $('f_pin') ? $('f_pin').checked : f.pinned;
-  var rec = { name: name, sku: sku || null, department_id: dept, cost: cost === null ? 0 : Math.round(cost * 100) / 100, reorder_level: ro === null ? 0 : ro };
+  var vendor = $('f_vendor') && $('f_vendor').value ? Number($('f_vendor').value) : null;
+  var rec = { name: name, sku: sku || null, department_id: dept, vendor_id: vendor, cost: cost === null ? 0 : Math.round(cost * 100) / 100, reorder_level: ro === null ? 0 : ro };
   S.busy = true; renderDrawer();
   if (isNew && !isAdmin()) {
     try {
       await run(sb.rpc('pos_add_product', { p_store: S.store, p_name: name, p_sku: sku || null, p_department: dept, p_cost: rec.cost, p_reorder: rec.reorder_level,
-        p_price: price === null ? null : Math.round(price * 100) / 100 }));
+        p_price: price === null ? null : Math.round(price * 100) / 100, p_vendor: vendor }));
       await loadCatalog(); await reloadStoreKeepEdits();
       S.drawer = null; S.dept = dept; S.q = ''; if ($('search')) $('search').value = '';
       toast('Product added');
@@ -930,7 +1041,7 @@ async function saveProduct() {
     if (isNew) { var ins = await run(sb.from('pos_products').insert(rec).select('id').single()); id = ins.id; }
     else {
       var old = S.prods.find(function (p) { return p.id === id; }) || {};
-      var changed = old.name !== rec.name || (old.sku || null) !== rec.sku || old.department_id !== rec.department_id || Number(old.cost) !== rec.cost || Number(old.reorder_level) !== rec.reorder_level;
+      var changed = old.name !== rec.name || (old.sku || null) !== rec.sku || old.department_id !== rec.department_id || (old.vendor_id || null) !== rec.vendor_id || Number(old.cost) !== rec.cost || Number(old.reorder_level) !== rec.reorder_level;
       if (changed) await run(sb.from('pos_products').update(rec).eq('id', id));
     }
     if (edit) {
@@ -952,6 +1063,7 @@ async function saveProduct() {
     delete S.edits[id];
     await loadCatalog(); await reloadStoreKeepEdits();
     S.drawer = null; S.dept = dept; S.q = ''; if ($('search')) $('search').value = '';
+    if (S.pView === 'vendors') S.pView = 'products';
     toast(isNew ? 'Product added' : 'Product saved');
   } catch (e) { fail(e); }
   S.busy = false; renderProducts();
@@ -981,12 +1093,19 @@ async function toggleTax() {
   } catch (e) { fail(e); }
 }
 
+function newDeptModal() {
+  S.modal = { type: 'newDept' };
+  modal('<h2>New department</h2><div class="sub">Departments are shared by all stores. A new department is taxed until a manager changes it.</div>' +
+    '<label class="lb"><span>Department name</span><span class="fld"><input id="newDept" placeholder="For example: Gift Wrap" autocomplete="off"></span></label>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="addDept">Add department</button></div>');
+  var i = $('newDept'); if (i) i.addEventListener('keydown', function (e) { if (e.key === 'Enter') addDept(); });
+}
 async function addDept() {
-  var name = ($('newDept').value || '').trim(); if (!name) return;
+  var name = ($('newDept').value || '').trim(); if (!name) return toast('Give the department a name', true);
   if (S.depts.some(function (d) { return d.name.toLowerCase() === name.toLowerCase(); })) return toast('That department already exists', true);
   try {
     var id = await run(sb.rpc('pos_add_department', { p_name: name }));
-    S.addingDept = false; await loadCatalog(); S.dept = Number(id); S.q = '';
+    S.addingDept = false; if (S.modal && S.modal.type === 'newDept') closeModal(); await loadCatalog(); S.dept = Number(id); S.q = ''; S.pView = 'products';
     toast('Department added'); renderProducts();
   } catch (e) { fail(e); }
 }
@@ -1223,7 +1342,19 @@ var ACT = {
     currentList().forEach(function (p) { if (priceOf(p) === '' && p.cost > 0) S.edits[p.id] = (Math.round(p.cost * (1 + mk / 100) * 100) / 100).toFixed(2); });
     renderBar(); renderDeptHead(); renderTable();
   },
-  newProduct: function () { openDrawer(null); },
+  newProduct: function () { if (S.pView === 'vendors') { S.pView = 'products'; renderProducts(); } openDrawer(null); },
+  newDeptModal: newDeptModal,
+  newVendor: function () { S.pView = 'vendors'; S.vend = { id: null, edit: true }; renderProducts(); var f = $('v_business_name'); if (f) f.focus(); },
+  pView: function (el) { S.pView = el.dataset.v; S.vend = null; S.drawer = null; renderProducts(); },
+  vendOpen: function (el) { S.vend = { id: Number(el.dataset.id), edit: false }; S.vendDel = false; renderVendors(); },
+  vendEdit: function () { if (S.vend) { S.vend.edit = true; renderVendors(); } },
+  vendClose: function () { S.vend = null; S.vendDel = false; renderVendors(); },
+  vendSave: vendSave,
+  vendAskDel: function () { S.vendDel = true; renderVendors(); },
+  vendKeep: function () { S.vendDel = false; renderVendors(); },
+  vendDelete: vendDelete,
+  vendProduct: function (el) { var p = S.prods.find(function (x) { return x.id === Number(el.dataset.id); }); if (!p) return; S.pView = 'products'; S.dept = p.department_id; S.q = ''; renderProducts(); if (isAdmin()) openDrawer(p); },
+  vendAddProduct: function () { S.newForVendor = S.vend && S.vend.id; S.pView = 'products'; renderProducts(); openDrawer(null); },
   edit: function (el) { openDrawer(S.prods.find(function (p) { return p.id === Number(el.dataset.id); })); },
   closeDrawer: function () { S.drawer = null; renderDrawer(); renderTable(); },
   saveProduct: saveProduct,
