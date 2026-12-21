@@ -3903,7 +3903,7 @@ function pkToday() { var t = new Date(); return t.getFullYear() + '-' + String(t
 function holdAgreementHtml(d, f) {
   f = f || {}; var e = esc, ENT = e(d.entity), c = d.cust, cname = custName(c);
   var fill = function (v, ph) { return v ? '<span class="a-f">' + e(v) + '</span>' : '<span class="a-f a-e">' + e(ph) + '</span>'; };
-  var hn = f.holdNo || '{{hold_number}}', box = function (on) { return on ? '☒' : '☐'; }, nt = f.notify || [];
+  var hn = f.holdNo || 'assigned at payment', box = function (on) { return on ? '☒' : '☐'; }, nt = f.notify || [];
   var pu = (f.pickups || []).filter(function (p) { return p && p.name; });
   var sigImg = function (src, alt) { return src ? '<img src="' + e(src) + '" alt="' + alt + '">' : ''; };
   var n = 0, N = function () { return ++n; };
