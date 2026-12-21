@@ -702,14 +702,51 @@ function renderView() {
 // ---------------------------------------------------------------------------
 // Products and prices
 // ---------------------------------------------------------------------------
+function pSwitch() {
+  var cur = S.pView === 'vendors' || S.pView === 'departments' ? S.pView : 'products';
+  var tabs = [['vendors', 'Vendors', (S.vendors || []).length], ['departments', 'Departments', S.depts.length], ['products', 'Products', S.prods.length]];
+  return '<div class="seg" role="tablist" aria-label="Show vendors, departments or products" style="align-self:flex-start;white-space:nowrap">' + tabs.map(function (t) {
+    return '<button role="tab" data-act="pView" data-v="' + t[0] + '" class="' + (cur === t[0] ? 'on' : '') + '" aria-selected="' + (cur === t[0]) + '">' + t[1] + ' <span style="opacity:.7">' + (t[2] || '') + '</span></button>';
+  }).join('') + '</div>';
+}
+function pAddButtons() {
+  return canAddProducts() ? '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn y" data-act="newProduct">+ New product</button><button class="btn y" data-act="newDeptModal">+ New department</button><button class="btn y" data-act="newVendor">+ New vendor</button></div>' : '';
+}
+// Departments: every department with its product count, what's priced here, and tax at this store
+function renderDepartments() {
+  var c = counts(), q = (S.dq || '').trim().toLowerCase();
+  var priced = {}; S.prods.forEach(function (p) { if (priceOf(p) !== '') priced[p.department_id] = (priced[p.department_id] || 0) + 1; });
+  var shown = S.depts.filter(function (d) { return !q || d.name.toLowerCase().indexOf(q) > -1; });
+  if (!$('deptMain')) {
+    $('view').innerHTML =
+      '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Departments</h1>' +
+      '<div class="sub">Shared by all stores · tax shown for <b>' + esc(storeLabel(S.store)) + '</b> · ' + S.depts.length + ' departments</div></div>' + pAddButtons() + '</div>' +
+      pSwitch() +
+      '<section class="content" id="deptMain" style="max-width:none">' +
+      '<label class="fld" style="height:46px"><input id="deptQ" type="search" aria-label="Search departments" placeholder="Search departments" value="' + esc(S.dq || '') + '" autocomplete="off"></label>' +
+      '<div id="deptTable"></div></section>';
+    $('deptQ').addEventListener('input', function (e) { S.dq = e.target.value; renderDepartments(); });
+  }
+  $('deptTable').innerHTML = shown.length
+    ? '<div class="card" style="padding:0;overflow:auto"><table class="t clickrows"><thead><tr><th>Department</th><th class="r">Products</th><th class="r">Priced here</th><th>Tax at this store</th></tr></thead><tbody>' +
+      shown.map(function (d) {
+        var n = c[d.id] || 0, pr = priced[d.id] || 0;
+        return '<tr data-act="deptOpen" data-id="' + d.id + '" style="cursor:pointer"><td><b>' + esc(d.name) + '</b>' + (n ? '' : '<div class="sub">Service or carrier, no stock</div>') + '</td>' +
+          '<td class="r">' + (n || '') + '</td><td class="r">' + (n ? pr + (pr < n ? ' <span class="sub">of ' + n + '</span>' : '') : '') + '</td>' +
+          '<td>' + (taxable(d.id) ? '<span class="tag">Taxed</span>' : '<span class="tag">Not taxed</span>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>'
+    : '<div class="empty">No departments match that search.</div>';
+}
+
 function renderProducts() {
   var admin = isAdmin(), edit = canEditStore();
   if (S.pView === 'vendors') return renderVendors();
+  if (S.pView === 'departments') return renderDepartments();
   $('view').innerHTML =
     '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Products and prices</h1>' +
     '<div class="sub">Prices and tax for <b>' + esc(storeLabel(S.store)) + '</b> · one product list for all stores · ' + S.prods.length + ' products in ' + S.depts.length + ' departments</div></div>' +
-    (canAddProducts() ? '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn y" data-act="newProduct">+ New product</button><button class="btn y" data-act="newDeptModal">+ New department</button><button class="btn y" data-act="newVendor">+ New vendor</button></div>' : '') + '</div>' +
-    '<div class="seg" role="tablist" aria-label="Products or vendors" style="align-self:flex-start;white-space:nowrap"><button role="tab" data-act="pView" data-v="products" class="' + (S.pView !== 'vendors' ? 'on' : '') + '" aria-selected="' + (S.pView !== 'vendors') + '">Products</button><button role="tab" data-act="pView" data-v="vendors" class="' + (S.pView === 'vendors' ? 'on' : '') + '" aria-selected="' + (S.pView === 'vendors') + '">Vendors ' + ((S.vendors || []).length || '') + '</button></div>' +
+    pAddButtons() + '</div>' +
+    pSwitch() +
     '<div id="pbar"></div>' +
     '<div class="layout"><nav class="side" id="deptNav" aria-label="Departments"></nav>' +
     '<section class="content">' +
@@ -738,8 +775,8 @@ function renderVendors() {
     $('view').innerHTML =
       '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Vendors</h1>' +
       '<div class="sub">Who we order products and services from · one list for all stores · ' + list.length + (list.length === 1 ? ' vendor' : ' vendors') + '</div></div>' +
-      (canAddProducts() ? '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn y" data-act="newProduct">+ New product</button><button class="btn y" data-act="newDeptModal">+ New department</button><button class="btn y" data-act="newVendor">+ New vendor</button></div>' : '') + '</div>' +
-      '<div class="seg" role="tablist" aria-label="Products or vendors" style="align-self:flex-start;white-space:nowrap"><button role="tab" data-act="pView" data-v="products" aria-selected="false">Products</button><button role="tab" data-act="pView" data-v="vendors" class="on" aria-selected="true">Vendors ' + (list.length || '') + '</button></div>' +
+      pAddButtons() + '</div>' +
+      pSwitch() +
       (isAdmin() ? '' : '<div class="bar"><div><div class="t">You can add new vendors</div><div class="sub">Changing or deleting a vendor is for owners and managers.</div></div></div>') +
       '<div class="layout"><section class="content" id="vendMain">' +
       '<label class="fld" style="height:46px"><input id="vendQ" type="search" aria-label="Search vendors" placeholder="Search by business, contact, phone, email or what we order" value="' + esc(S.vq || '') + '" autocomplete="off"></label>' +
@@ -1342,10 +1379,11 @@ var ACT = {
     currentList().forEach(function (p) { if (priceOf(p) === '' && p.cost > 0) S.edits[p.id] = (Math.round(p.cost * (1 + mk / 100) * 100) / 100).toFixed(2); });
     renderBar(); renderDeptHead(); renderTable();
   },
-  newProduct: function () { if (S.pView === 'vendors') { S.pView = 'products'; renderProducts(); } openDrawer(null); },
+  newProduct: function () { if (S.pView === 'vendors' || S.pView === 'departments') { S.pView = 'products'; $('view').innerHTML = ''; renderProducts(); } openDrawer(null); },
   newDeptModal: newDeptModal,
-  newVendor: function () { S.pView = 'vendors'; S.vend = { id: null, edit: true }; renderProducts(); var f = $('v_business_name'); if (f) f.focus(); },
-  pView: function (el) { S.pView = el.dataset.v; S.vend = null; S.drawer = null; renderProducts(); },
+  newVendor: function () { if (S.pView !== 'vendors') $('view').innerHTML = ''; S.pView = 'vendors'; S.vend = { id: null, edit: true }; renderProducts(); var f = $('v_business_name'); if (f) f.focus(); },
+  pView: function (el) { S.pView = el.dataset.v; S.vend = null; S.drawer = null; $('view').innerHTML = ''; renderProducts(); },
+  deptOpen: function (el) { S.pView = 'products'; S.dept = Number(el.dataset.id); S.q = ''; S.page = 0; $('view').innerHTML = ''; renderProducts(); },
   vendOpen: function (el) { S.vend = { id: Number(el.dataset.id), edit: false }; S.vendDel = false; renderVendors(); },
   vendEdit: function () { if (S.vend) { S.vend.edit = true; renderVendors(); } },
   vendClose: function () { S.vend = null; S.vendDel = false; renderVendors(); },
@@ -1353,8 +1391,8 @@ var ACT = {
   vendAskDel: function () { S.vendDel = true; renderVendors(); },
   vendKeep: function () { S.vendDel = false; renderVendors(); },
   vendDelete: vendDelete,
-  vendProduct: function (el) { var p = S.prods.find(function (x) { return x.id === Number(el.dataset.id); }); if (!p) return; S.pView = 'products'; S.dept = p.department_id; S.q = ''; renderProducts(); if (isAdmin()) openDrawer(p); },
-  vendAddProduct: function () { S.newForVendor = S.vend && S.vend.id; S.pView = 'products'; renderProducts(); openDrawer(null); },
+  vendProduct: function (el) { var p = S.prods.find(function (x) { return x.id === Number(el.dataset.id); }); if (!p) return; S.pView = 'products'; S.dept = p.department_id; S.q = ''; $('view').innerHTML = ''; renderProducts(); if (isAdmin()) openDrawer(p); },
+  vendAddProduct: function () { S.newForVendor = S.vend && S.vend.id; S.pView = 'products'; $('view').innerHTML = ''; renderProducts(); openDrawer(null); },
   edit: function (el) { openDrawer(S.prods.find(function (p) { return p.id === Number(el.dataset.id); })); },
   closeDrawer: function () { S.drawer = null; renderDrawer(); renderTable(); },
   saveProduct: saveProduct,
