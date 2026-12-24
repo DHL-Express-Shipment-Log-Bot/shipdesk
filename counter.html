@@ -701,7 +701,7 @@ function renderView() {
   if (S.tab === 'settings' && isAdmin()) renderSettings();
   else if (S.tab === 'reports' && isAdmin()) renderReports();
   else if (S.tab === 'products') renderProducts();
-  else if (S.tab === 'customers') renderCustomers();
+  else if (S.tab === 'customers') { if (S.consView) renderConsign(); else renderCustomers(); }
   else if (S.tab === 'mailboxes') renderMailboxes();
   else if (S.tab === 'packages') renderPackages();
   else { S.tab = 'counter'; renderCounter(); }
@@ -711,14 +711,14 @@ function renderView() {
 // Products and prices
 // ---------------------------------------------------------------------------
 function pSwitch() {
-  var cur = S.pView === 'vendors' || S.pView === 'departments' || S.pView === 'consign' ? S.pView : 'products';
-  var tabs = [['vendors', 'Vendors', (S.vendors || []).length], ['consign', 'Consignment', (S.consignors || []).length], ['departments', 'Departments', S.depts.length], ['products', 'Products', S.prods.length]];
+  var cur = S.pView === 'vendors' || S.pView === 'departments' ? S.pView : 'products';
+  var tabs = [['vendors', 'Vendors', (S.vendors || []).length], ['departments', 'Departments', S.depts.length], ['products', 'Products', S.prods.length]];
   return '<div class="seg" role="tablist" aria-label="Show vendors, departments or products" style="align-self:flex-start;white-space:nowrap">' + tabs.map(function (t) {
     return '<button role="tab" data-act="pView" data-v="' + t[0] + '" class="' + (cur === t[0] ? 'on' : '') + '" aria-selected="' + (cur === t[0]) + '">' + t[1] + ' <span style="opacity:.7">' + (t[2] || '') + '</span></button>';
   }).join('') + '</div>';
 }
 function pAddButtons() {
-  return canAddProducts() ? '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn y" data-act="newProduct">+ New product</button><button class="btn y" data-act="newDeptModal">+ New department</button><button class="btn y" data-act="newVendor">+ New vendor</button><button class="btn y" data-act="newConsignor">+ New consignment supplier</button></div>' : '';
+  return canAddProducts() ? '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn y" data-act="newProduct">+ New product</button><button class="btn y" data-act="newDeptModal">+ New department</button><button class="btn y" data-act="newVendor">+ New vendor</button></div>' : '';
 }
 // Departments: every department with its product count, what's priced here, and tax at this store
 function renderDepartments() {
@@ -749,7 +749,6 @@ function renderDepartments() {
 function renderProducts() {
   var admin = isAdmin(), edit = canEditStore();
   if (S.pView === 'vendors') return renderVendors();
-  if (S.pView === 'consign') return renderConsign();
   if (S.pView === 'departments') return renderDepartments();
   $('view').innerHTML =
     '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Products and prices</h1>' +
@@ -1377,7 +1376,7 @@ function sqWatch(id, onUpdate) {
 // Events
 // ---------------------------------------------------------------------------
 var ACT = {
-  tab: function (el) { S.tab = el.dataset.tab; try { localStorage.setItem('counter_tab', S.tab); } catch (e) {} renderShell(); },
+  tab: function (el) { S.consView = false; S.tab = el.dataset.tab; try { localStorage.setItem('counter_tab', S.tab); } catch (e) {} renderShell(); },
   signout: async function () { await sb.auth.signOut(); location.reload(); },
   dept: function (el) { S.dept = Number(el.dataset.id); S.q = ''; S.page = 0; S.deptMode = null; if ($('search')) $('search').value = ''; renderDeptNav(); renderDeptHead(); renderTable(); },
   page: function (el) { S.page += Number(el.dataset.dir); renderTable(); },
@@ -2604,7 +2603,7 @@ async function logEvent(type, amount, description, reason) {
 var CUS = { list: [], q: '', sel: null, isNew: false, confirmDel: false, sales: [], pickups: [], view: 'all' };
 async function renderCustomers() {
   $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Customers</h1><div class="sub" id="cusSub">' + esc(storeLabel(S.store)) + '</div></div>' +
-    '<div style="margin-left:auto"><button class="btn y" data-act="cusNew">+ New customer</button></div></div>' +
+    '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn" data-act="consList">Consignment suppliers</button><button class="btn y" data-act="newConsignor">+ New consignment supplier</button><button class="btn y" data-act="cusNew">+ New customer</button></div></div>' +
     '<div class="layout"><section class="content"><label class="fld" style="height:46px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="cusQ" type="search" aria-label="Search customers" placeholder="Search by name, business, phone, email or city" value="' + esc(CUS.q) + '" autocomplete="off"></label><div id="cusTable"><div class="spin">Loading…</div></div></section>' +
     '<aside class="drawer dock" id="cusPanel"></aside></div>';
@@ -4072,8 +4071,8 @@ async function renderConsign() {
   if (!$('consMain')) {
     $('view').innerHTML =
       '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Consignment</h1>' +
-      '<div class="sub">People and businesses whose goods we sell for them · <b>' + esc(storeLabel(S.store)) + '</b> · each signs a consignment agreement on screen</div></div>' + pAddButtons() + '</div>' +
-      pSwitch() +
+      '<div class="sub">People and businesses whose goods we sell for them · <b>' + esc(storeLabel(S.store)) + '</b> · each signs a consignment agreement on screen</div></div>' +
+      '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn" data-act="consBack">← Customers</button><button class="btn y" data-act="newConsignor">+ New consignment supplier</button></div></div>' +
       '<div class="layout"><section class="content" id="consMain">' +
       '<label class="fld" style="height:46px"><input id="consQ" type="search" aria-label="Search consignment suppliers" placeholder="Search by name, contact, phone or email" value="' + esc(S.cq || '') + '" autocomplete="off"></label>' +
       '<div id="consTable"><div class="sub">Loading…</div></div></section><aside class="drawer" id="consDrawer"></aside></div>';
@@ -4289,7 +4288,9 @@ async function consAgrRow(id) {
   return rows && rows[0];
 }
 Object.assign(ACT, {
-  newConsignor: function () { if (S.pView !== 'consign') $('view').innerHTML = ''; S.pView = 'consign'; S.cons = { id: null, edit: true }; S.consDel = false; renderProducts(); setTimeout(function () { var f = $('cs_business_name'); if (f) f.focus(); }, 80); },
+  consList: function () { S.tab = 'customers'; S.consView = true; S.cons = null; S.consDel = false; $('view').innerHTML = ''; renderConsign(); },
+  consBack: function () { S.consView = false; $('view').innerHTML = ''; renderCustomers(); },
+  newConsignor: function () { S.tab = 'customers'; S.consView = true; S.cons = { id: null, edit: true }; S.consDel = false; if (!$('consMain')) $('view').innerHTML = ''; renderConsign().then(function () { var f = $('cs_business_name'); if (f) f.focus(); }); },
   consOpen: function (el) { S.cons = { id: Number(el.dataset.id), edit: false }; S.consDel = false; drawConsign(); },
   consEdit: function () { if (S.cons) { S.cons.edit = true; drawConsDrawer(); } },
   consClose: function () { S.cons = null; S.consDel = false; drawConsign(); },
