@@ -3758,39 +3758,55 @@ var AGR_PLANS = {
 var AGR_ID_TYPES = ['U.S. State/Territory/Tribal Driver’s or Nondriver’s ID Card', 'Uniformed Service ID', 'Passport', 'Certificate of Naturalization', 'U.S. Access Card',
   'Matricula Consular', 'U.S. Permanent Resident Card', 'U.S. University Card', 'NEXUS Card'];
 var AGR_ADDR_TYPES = ['U.S. State/Territory/Tribal Driver’s or Nondriver’s ID Card', 'Current Lease', 'Home or Vehicle Insurance Policy', 'Mortgage or Deed of Trust', 'Vehicle Registration Card', 'Voter Card'];
-var AGR_CSS = '<style>' +
-  '.agr{background:#fff;color:#1a1a1a;font:12.5px/1.5 Archivo,Arial,Helvetica,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+var AGR_CSS_BASE = '<style>' +
+  '.agr{background:#fff;color:__INK__;font:12.5px/1.5 Archivo,Arial,Helvetica,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
   '.agr *{box-sizing:border-box}' +
-  '.agr .a-ph{background:#1a1a1a;color:#fff;padding:22px 40px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}' +
+  '.agr .a-ph{background:__INK__;color:#fff;padding:22px 40px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}' +
   '.agr .a-ph .a-l{display:flex;align-items:center;gap:14px}.agr .a-ph img{height:44px;width:auto}' +
   '.agr .a-ph b{display:block;font-size:17px;font-weight:800;text-transform:uppercase;letter-spacing:.3px}' +
-  '.agr .a-ph small{display:block;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;color:#ffca05;letter-spacing:1.2px}' +
+  '.agr .a-ph small{display:block;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;color:__ACCL__;letter-spacing:1.2px}' +
   '.agr .a-ph .a-a{font-family:"IBM Plex Mono",Consolas,monospace;font-size:10.5px;line-height:1.6;color:#d4d4d4;text-align:right}' +
-  '.agr .a-st{height:6px;background:#ffca05}.agr .a-st2{height:3px;background:#d71736}' +
+  '.agr .a-st{height:6px;background:__ACC__}.agr .a-st2{height:3px;background:__ACC2__}' +
   '.agr .a-pb{padding:26px 40px 30px}' +
-  '.agr h2{margin:0 0 4px;font-size:30px;font-weight:900;letter-spacing:-.6px;line-height:1.05;color:#1a1a1a}' +
+  '.agr h2{margin:0 0 4px;font-size:30px;font-weight:900;letter-spacing:-.6px;line-height:1.05;color:__INK__}' +
   '.agr .a-lead{margin:6px 0 16px;font-size:13px}' +
-  '.agr .a-sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:2px solid #1a1a1a;margin-bottom:18px;break-inside:avoid}' +
+  '.agr .a-sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:2px solid __INK__;margin-bottom:18px;break-inside:avoid}' +
   '.agr .a-sum>div{padding:8px 10px;border-right:1px solid #e5e5e5;border-bottom:1px solid #e5e5e5}' +
-  '.agr .a-sum span.k{display:block;font-family:"IBM Plex Mono",Consolas,monospace;font-size:9px;letter-spacing:1px;color:#d71736}' +
+  '.agr .a-sum span.k{display:block;font-family:"IBM Plex Mono",Consolas,monospace;font-size:9px;letter-spacing:1px;color:__LBL__}' +
   '.agr .a-sum strong{display:block;font-size:13px;overflow-wrap:anywhere}' +
-  '.agr .a-sum .a-hl{background:#ffca05}.agr .a-sum .a-hl span.k{color:#1a1a1a}' +
+  '.agr .a-sum .a-hl{background:__ACC__}.agr .a-sum .a-hl span.k,.agr .a-sum .a-hl strong{color:__HLT__}' +
   '.agr .a-sec{margin:0 0 9px;break-inside:avoid;page-break-inside:avoid}' +
-  '.agr .a-sec b.a-n{font-family:"IBM Plex Mono",Consolas,monospace;color:#d71736;font-weight:500;margin-right:6px}' +
+  '.agr .a-sec b.a-n{font-family:"IBM Plex Mono",Consolas,monospace;color:__LBL__;font-weight:500;margin-right:6px}' +
   '.agr .a-sec p{margin:0}' +
-  '.agr .a-f{background:#fff3b8;padding:0 3px;font-weight:700}.agr .a-f.a-e{background:#fbd5db;color:#a01026}' +
+  '.agr .a-f{background:__TINT__;padding:0 3px;font-weight:700}.agr .a-f.a-e{background:#fbd5db;color:#a01026}' +
   '.agr table.a-t{width:100%;border-collapse:collapse;margin:6px 0 2px;font-size:11.5px;break-inside:avoid}' +
-  '.agr .a-t th{background:#1a1a1a;color:#fff;text-align:left;padding:5px 8px;font-weight:700}.agr .a-t th:last-child{color:#ffca05}' +
-  '.agr .a-t td{padding:4px 8px;border-bottom:1px solid #e5e5e5;color:#1a1a1a}.agr .a-t tr:nth-child(even) td{background:#f6f4ef}.agr .a-t tr{break-inside:avoid}' +
+  '.agr .a-t th{background:__INK__;color:#fff;text-align:left;padding:5px 8px;font-weight:700}.agr .a-t th:last-child{color:__ACCL__}' +
+  '.agr .a-t td{padding:4px 8px;border-bottom:1px solid #e5e5e5;color:__INK__}.agr .a-t tr:nth-child(even) td{background:#f6f4ef}.agr .a-t tr{break-inside:avoid}' +
   '.agr .a-addr{background:#f6f4ef;padding:8px 12px;margin:6px 0;font-weight:700;line-height:1.45}' +
   '.agr .a-sigs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;margin-top:22px;break-inside:avoid;page-break-inside:avoid}' +
   '.agr .a-sigs>div{display:flex;flex-direction:column;gap:3px}' +
-  '.agr .a-sigs .a-ln{height:64px;border-bottom:2px solid #1a1a1a;display:flex;align-items:flex-end}' +
+  '.agr .a-sigs .a-ln{height:64px;border-bottom:2px solid __INK__;display:flex;align-items:flex-end}' +
   '.agr .a-sigs .a-ln img{max-height:60px;max-width:100%}' +
   '.agr .a-sigs small{font-family:"IBM Plex Mono",Consolas,monospace;font-size:9.5px;letter-spacing:1px;color:#555}' +
   '.agr .a-pf{border-top:1px solid #e5e5e5;padding:10px 40px;display:flex;justify-content:space-between;font-family:"IBM Plex Mono",Consolas,monospace;font-size:9.5px;color:#555;letter-spacing:1px}' +
-  '@media print{.agr .a-f,.agr .a-f.a-e{background:none;color:#1a1a1a;padding:0}.agr .a-pb{padding:18px 4px 8px}.agr .a-ph{padding:16px 20px}.agr .a-pf{padding:8px 4px}}' +
+  '@media print{.agr .a-f,.agr .a-f.a-e{background:none;color:__INK__;padding:0}.agr .a-pb{padding:18px 4px 8px}.agr .a-ph{padding:16px 20px}.agr .a-pf{padding:8px 4px}}' +
   '</style>';
+// The agreement's colors follow the store's branding (Settings > Branding): Ship Utah gets its own palette,
+// stores without branding keep the DHL look. Every printed form and agreement uses this, so a new form gets the right colors too.
+function agrTheme() {
+  var c = brandSet('brand_color'), h = brandSet('brand_header');
+  if (!/^#[0-9a-f]{6}$/i.test(c)) c = '';
+  if (!/^#[0-9a-f]{6}$/i.test(h)) h = '';
+  var ink = h || '#1a1a1a';
+  if (!c) return { INK: ink, ACC: '#ffca05', ACCL: '#ffca05', ACC2: '#d71736', LBL: '#d71736', TINT: '#fff3b8', HLT: ink, PAPER: '#fff' };
+  return { INK: ink, ACC: c, ACCL: mixHex(c, '#ffffff', 0.3), ACC2: mixHex(c, '#000000', 0.3), LBL: mixHex(c, '#000000', 0.15), TINT: mixHex(c, '#ffffff', 0.85),
+    HLT: lum(c) > 0.4 ? ink : '#ffffff', PAPER: '#fcfcfa' };
+}
+function agrCss() {
+  var th = agrTheme(), css = AGR_CSS_BASE;
+  Object.keys(th).forEach(function (k) { css = css.split('__' + k + '__').join(th[k]); });
+  return css.replace('.agr{background:#fff;', '.agr{background:' + th.PAPER + ';');
+}
 
 function agrLong(iso) { if (!iso) return ''; var d = new Date(String(iso).slice(0, 10) + 'T12:00:00'); return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }); }
 function agrMoney(c) { return '$' + (c / 100).toFixed(2); }
@@ -3867,8 +3883,8 @@ function agreementHtml(d, f) {
     (d.extraBiz ? d.extraBiz + ' extra business' + (d.extraBiz > 1 ? 'es' : '') + ' × ' + agrMoney(d.addonBiz) : '') + ' = ' + agrMoney(monthly) + '/month' : 'None';
   var ra = !!f.ra && P.ra;
   var sigImg = function (src, alt) { return src ? '<img src="' + e(src) + '" alt="' + alt + '">' : ''; };
-  return '<div class="agr">' + AGR_CSS +
-    '<div class="a-ph"><div class="a-l"><img src="' + e(d.logo) + '" alt="' + e(d.brand) + '"><div><b>' + e(d.brand) + '</b><small>' + ENT.toUpperCase() + '</small></div></div>' +
+  return '<div class="agr">' + agrCss() +
+    '<div class="a-ph"><div class="a-l"><img src="' + e(d.logo) + '" alt="' + e(d.brand) + '"><div><b>' + e(d.brand) + '</b>' + (String(d.brand).toUpperCase() === ENT.toUpperCase() ? '<small>Mail. Ship. Receive.</small>' : '<small>' + ENT.toUpperCase() + '</small>') + '</div></div>' +
     '</div><div class="a-st"></div><div class="a-st2"></div>' +
     '<div class="a-pb"><h2>Mailbox Service Agreement</h2>' +
     '<p class="a-lead">This Agreement is between ' + fill(cname, '[Customer legal name]') + ', referred to as “Customer”, and ' + ENT + ', operating at ' + e([d.a1, d.city].filter(Boolean).join(', ')) + ', referred to as “Mail Service”. Both parties agree to the following terms.</p>' +
@@ -4180,8 +4196,8 @@ function consignmentHtml(d, f) {
   var sec = function (t, b) { return '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>' + t + ':</b> ' + b + '</p></div>'; };
   var goods = (f.goods || []).filter(function (g) { return g && g.item; });
   var addr = consAddr(c), pctC = 100 - d.pct, date = f.date || pkToday();
-  return '<div class="agr">' + AGR_CSS +
-    '<div class="a-ph"><div class="a-l"><img src="' + e(d.logo) + '" alt="' + e(d.brand) + '"><div><b>' + e(d.brand) + '</b><small>' + ENT.toUpperCase() + '</small></div></div></div><div class="a-st"></div><div class="a-st2"></div>' +
+  return '<div class="agr">' + agrCss() +
+    '<div class="a-ph"><div class="a-l"><img src="' + e(d.logo) + '" alt="' + e(d.brand) + '"><div><b>' + e(d.brand) + '</b>' + (String(d.brand).toUpperCase() === ENT.toUpperCase() ? '<small>Mail. Ship. Receive.</small>' : '<small>' + ENT.toUpperCase() + '</small>') + '</div></div></div><div class="a-st"></div><div class="a-st2"></div>' +
     '<div class="a-pb"><h2>Consignment Agreement</h2>' +
     '<p class="a-lead">This Consignment Agreement (“Agreement”) is made and entered into as of <b>' + e(agrLong(date)) + '</b> by and between ' + ENT + ', located at ' + e(d.storeAddr) + ' (“Consignor”), and ' +
       fill(supplier, '[Supplier name]') + (addr ? ', located at ' + e(addr) : '') + ' (“Consignee”).</p>' +
@@ -4369,8 +4385,8 @@ function holdAgreementHtml(d, f) {
   var pu = (f.pickups || []).filter(function (p) { return p && p.name; });
   var sigImg = function (src, alt) { return src ? '<img src="' + e(src) + '" alt="' + alt + '">' : ''; };
   var n = 0, N = function () { return ++n; };
-  return '<div class="agr">' + AGR_CSS +
-    '<div class="a-ph"><div class="a-l"><img src="' + e(d.logo) + '" alt="' + e(d.brand) + '"><div><b>' + e(d.brand) + '</b><small>' + ENT.toUpperCase() + '</small></div></div></div><div class="a-st"></div><div class="a-st2"></div>' +
+  return '<div class="agr">' + agrCss() +
+    '<div class="a-ph"><div class="a-l"><img src="' + e(d.logo) + '" alt="' + e(d.brand) + '"><div><b>' + e(d.brand) + '</b>' + (String(d.brand).toUpperCase() === ENT.toUpperCase() ? '<small>Mail. Ship. Receive.</small>' : '<small>' + ENT.toUpperCase() + '</small>') + '</div></div></div><div class="a-st"></div><div class="a-st2"></div>' +
     '<div class="a-pb"><h2>Package Hold Service Agreement</h2>' +
     '<p class="a-lead">This Agreement authorizes ' + ENT + ', operating at ' + e([d.a1, d.city].filter(Boolean).join(', ')) + ' (“Company”), to receive and hold packages on behalf of ' + fill(cname, '[Customer name]') + ' (“Customer”).</p>' +
     '<div class="a-sum"><div class="a-hl"><span class="k">HOLD NUMBER</span><strong>' + e(hn) + '</strong></div><div class="a-hl"><span class="k">CUSTOMER</span><strong>' + e(cname) + '</strong></div>' +
