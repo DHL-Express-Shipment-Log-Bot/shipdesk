@@ -406,6 +406,14 @@ var SECTIONS = [
     { title: 'Mailbox agreement', note: 'Every new box is signed on screen at the Counter. These fill in the agreement.', cols: ['Value'], rows: [
       { label: 'Legal name on mailbox agreements', help: 'The "Mail Service" on the agreement, for example TriPoint Logistics.', inputs: [{ k: 'mb_legal_name', type: 'text' }] },
       { label: 'Extra mailbox key', help: 'Corporate: first extra key free, then this.', inputs: [money('mb_key_fee')] }] },
+    { title: 'Consignment agreement', note: 'Terms filled into every consignment agreement signed at this store (Products > Consignment). The legal name above is used for the store.', cols: ['Value'], rows: [
+      { label: 'Store keeps', help: 'The commission the store keeps from each sale. The supplier receives the rest.', inputs: [cnt('consign_store_pct', '%')] },
+      { label: 'Supplier paid on day', help: 'Day of the month (1 to 28). The first payment is on this day of the month after the agreement starts.', inputs: [cnt('consign_payout_day', 'of the month')] },
+      { label: 'Term', inputs: [cnt('consign_term_months', 'months')] },
+      { label: 'Notice to end early', inputs: [cnt('consign_notice_days', 'days')] },
+      { label: 'Pick up unsold goods within', inputs: [cnt('consign_pickup_days', 'days')] },
+      { label: 'Governing law (state)', help: 'For example Utah. Set the store\u2019s own state if you want the agreement under that state\u2019s law.', inputs: [{ k: 'consign_law_state', type: 'text' }] },
+      { label: 'Store signer title', help: 'Shown under the associate\u2019s name on the agreement.', inputs: [{ k: 'consign_signer_title', type: 'text' }] }] },
     { title: 'Add-ons', note: 'Monthly add-ons a box can carry.', cols: ['Price per month'], rows: [
       { label: 'Additional mail name', inputs: [permo('mb_addon_name')] },
       { label: 'Additional business', inputs: [permo('mb_addon_business')] }] },
@@ -703,14 +711,14 @@ function renderView() {
 // Products and prices
 // ---------------------------------------------------------------------------
 function pSwitch() {
-  var cur = S.pView === 'vendors' || S.pView === 'departments' ? S.pView : 'products';
-  var tabs = [['vendors', 'Vendors', (S.vendors || []).length], ['departments', 'Departments', S.depts.length], ['products', 'Products', S.prods.length]];
+  var cur = S.pView === 'vendors' || S.pView === 'departments' || S.pView === 'consign' ? S.pView : 'products';
+  var tabs = [['vendors', 'Vendors', (S.vendors || []).length], ['consign', 'Consignment', (S.consignors || []).length], ['departments', 'Departments', S.depts.length], ['products', 'Products', S.prods.length]];
   return '<div class="seg" role="tablist" aria-label="Show vendors, departments or products" style="align-self:flex-start;white-space:nowrap">' + tabs.map(function (t) {
     return '<button role="tab" data-act="pView" data-v="' + t[0] + '" class="' + (cur === t[0] ? 'on' : '') + '" aria-selected="' + (cur === t[0]) + '">' + t[1] + ' <span style="opacity:.7">' + (t[2] || '') + '</span></button>';
   }).join('') + '</div>';
 }
 function pAddButtons() {
-  return canAddProducts() ? '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn y" data-act="newProduct">+ New product</button><button class="btn y" data-act="newDeptModal">+ New department</button><button class="btn y" data-act="newVendor">+ New vendor</button></div>' : '';
+  return canAddProducts() ? '<div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn y" data-act="newProduct">+ New product</button><button class="btn y" data-act="newDeptModal">+ New department</button><button class="btn y" data-act="newVendor">+ New vendor</button><button class="btn y" data-act="newConsignor">+ New consignment supplier</button></div>' : '';
 }
 // Departments: every department with its product count, what's priced here, and tax at this store
 function renderDepartments() {
@@ -741,6 +749,7 @@ function renderDepartments() {
 function renderProducts() {
   var admin = isAdmin(), edit = canEditStore();
   if (S.pView === 'vendors') return renderVendors();
+  if (S.pView === 'consign') return renderConsign();
   if (S.pView === 'departments') return renderDepartments();
   $('view').innerHTML =
     '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Products and prices</h1>' +
@@ -4034,6 +4043,289 @@ Object.assign(ACT, {
   },
   mbAgrSign: function () { var b = boxById(MB.sel); if (b) return agreementModal({ mode: 'later', b: b }); }
 });
+// ---------------------------------------------------------------------------
+// Consignment: the people and businesses that put goods in a store to be sold, and their signed agreement.
+// Terms come from Settings > Mailboxes > Consignment agreement; the wording is the store's own consignment agreement
+// (version CONS_VERSION). Signed on screen by the supplier and the associate, printed or emailed like the other agreements.
+// ---------------------------------------------------------------------------
+var CONS_VERSION = '2026-12';
+var CONS_FIELDS = [['business_name', 'Business or person name'], ['contact_name', 'Contact name'], ['phone', 'Phone'], ['email', 'Email'], ['address1', 'Address'], ['address2', 'Suite or unit'],
+  ['city', 'City'], ['state', 'State'], ['zip', 'ZIP'], ['notes', 'Notes']];
+var CONS_WORDS = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six', 7: 'seven', 8: 'eight', 9: 'nine', 10: 'ten', 11: 'eleven', 12: 'twelve', 14: 'fourteen', 15: 'fifteen',
+  21: 'twenty-one', 30: 'thirty', 45: 'forty-five', 60: 'sixty', 90: 'ninety' };
+function consNum(n) { n = Math.round(Number(n)); return CONS_WORDS[n] ? CONS_WORDS[n] + ' (' + n + ')' : String(n); }
+function consOrd(n) { n = Math.round(Number(n)); var s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+function consById(id) { return (S.consignors || []).find(function (c) { return c.id === id; }); }
+function consAddr(c) { return [c.address1, c.address2, [c.city, [c.state, c.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(', '); }
+// the payout date: the payout day of the month after the agreement starts
+function consFirstPay(startIso, day) {
+  var d = new Date(startIso + 'T12:00:00'); d = new Date(d.getFullYear(), d.getMonth() + 1, Math.min(Math.max(1, Math.round(day) || 10), 28), 12);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+async function loadConsignors() {
+  S.consignors = await run(sb.from('pos_consignors').select('*').eq('store_id', S.store).is('deleted_at', null).order('business_name'));
+  var rows = await run(sb.from('pos_consignment_agreements').select('id,consignor_id,signed_at,associate_name,start_date,end_date,goods').eq('store_id', S.store).order('signed_at', { ascending: false }));
+  S.consAgr = {}; (rows || []).forEach(function (a) { (S.consAgr[a.consignor_id] = S.consAgr[a.consignor_id] || []).push(a); });
+}
+async function renderConsign() {
+  if ($('consMain') && S.consStore !== S.store) $('view').innerHTML = '';
+  if (!$('consMain')) {
+    $('view').innerHTML =
+      '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Consignment</h1>' +
+      '<div class="sub">People and businesses whose goods we sell for them · <b>' + esc(storeLabel(S.store)) + '</b> · each signs a consignment agreement on screen</div></div>' + pAddButtons() + '</div>' +
+      pSwitch() +
+      '<div class="layout"><section class="content" id="consMain">' +
+      '<label class="fld" style="height:46px"><input id="consQ" type="search" aria-label="Search consignment suppliers" placeholder="Search by name, contact, phone or email" value="' + esc(S.cq || '') + '" autocomplete="off"></label>' +
+      '<div id="consTable"><div class="sub">Loading…</div></div></section><aside class="drawer" id="consDrawer"></aside></div>';
+    $('consQ').addEventListener('input', function (e) { S.cq = e.target.value; drawConsign(); });
+    try { await loadConsignors(); S.consStore = S.store; } catch (e) {
+      $('consTable').innerHTML = '<div class="empty">' + esc(/pos_consignors|schema cache|does not exist/i.test(e.message || '') ? 'Run 36_counter_consignment.sql in Supabase first, then reload.' : (e.message || 'Could not load')) + '</div>';
+      return;
+    }
+  }
+  drawConsign();
+}
+function drawConsign() {
+  if (!$('consTable')) return;
+  var list = S.consignors || [], q = (S.cq || '').trim().toLowerCase();
+  var shown = list.filter(function (c) { return !q || [c.business_name, c.contact_name, c.phone, c.email, c.city].some(function (x) { return x && String(x).toLowerCase().indexOf(q) > -1; }); });
+  $('consTable').innerHTML = shown.length
+    ? '<div class="card" style="padding:0;overflow:auto"><table class="t clickrows"><thead><tr><th>Supplier</th><th>Phone</th><th>Email</th><th>Agreement</th></tr></thead><tbody>' +
+      shown.map(function (c) {
+        var a = (S.consAgr && S.consAgr[c.id] || [])[0];
+        return '<tr data-act="consOpen" data-id="' + c.id + '" class="' + (S.cons && S.cons.id === c.id ? 'sel' : '') + '" style="cursor:pointer"><td><b>' + esc(c.business_name) + '</b>' + (c.contact_name ? '<div class="sub">' + esc(c.contact_name) + '</div>' : '') + '</td>' +
+          '<td>' + esc(c.phone || '') + '</td><td>' + esc(c.email || '') + '</td><td>' + (a ? '<span class="tag">Signed ' + esc(fmtD(a.signed_at)) + '</span>' : '<span class="tag o">Not signed</span>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>'
+    : '<div class="empty">' + (list.length ? 'No suppliers match that search.' : 'No consignment suppliers yet at this store. Tap + New consignment supplier.') + '</div>';
+  drawConsDrawer();
+}
+function drawConsDrawer() {
+  var el = $('consDrawer'); if (!el) return;
+  var st = S.cons; if (!st) { el.innerHTML = '<div class="card sub">Pick a supplier to see their details and signed agreements, or sign a new one.</div>'; return; }
+  var c = st.id ? consById(st.id) : {}; if (st.id && !c) { S.cons = null; el.innerHTML = ''; return; }
+  if (st.edit) {
+    var f = function (k, lab, ph) { return '<label class="lb"><span>' + lab + '</span><span class="fld"><input id="cs_' + k + '" value="' + esc(c[k] || '') + '"' + (ph ? ' placeholder="' + esc(ph) + '"' : '') + ' autocomplete="off"></span></label>'; };
+    el.innerHTML = '<section class="card edit" style="display:flex;flex-direction:column;gap:12px"><div class="row" style="justify-content:space-between"><h2>' + (st.id ? 'Edit supplier' : 'New consignment supplier') + '</h2><button class="btn sm" data-act="consClose">Cancel</button></div>' +
+      f('business_name', 'Business or person name', 'As it should appear on the agreement') + f('contact_name', 'Contact name', 'Who signs for them') +
+      '<div class="grid2">' + f('phone', 'Phone', '') + f('email', 'Email', 'Their copy is emailed here') + '</div>' +
+      f('address1', 'Address', 'Street (checks are mailed here)') + f('address2', 'Suite or unit', '') +
+      '<div class="grid2">' + f('city', 'City', '') + '<div class="grid2">' + f('state', 'State', '') + f('zip', 'ZIP', '') + '</div></div>' +
+      '<label class="lb"><span>Notes</span><textarea id="cs_notes" rows="3" class="sel" style="height:auto;padding:10px 12px;resize:vertical;background:var(--field);color:#fff;font:inherit;font-size:15px;border:1px solid var(--line);border-radius:12px">' + esc(c.notes || '') + '</textarea></label>' +
+      '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="consClose">Cancel</button><button class="btn y" style="flex:1" data-act="consSave"' + (S.busy ? ' disabled' : '') + '>' + (st.id ? 'Save supplier' : 'Add supplier') + '</button></div>' +
+      (st.id && canEditStore() ? (S.consDel
+        ? '<div class="danger"><b>Delete ' + esc(c.business_name) + '?</b><div class="sub">They come off this list. Signed agreements stay on file. The deletion is logged.</div><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="consKeep">Keep</button><button class="btn red" style="flex:1" data-act="consDelete">Delete supplier</button></div></div>'
+        : '<button class="btn red" data-act="consAskDel">Delete supplier</button>') : '') + '</section>';
+    return;
+  }
+  var row = function (lab, val) { return val ? '<div class="kv"><span>' + lab + '</span><span style="text-align:right;overflow-wrap:anywhere">' + val + '</span></div>' : ''; };
+  var ags = (S.consAgr && S.consAgr[c.id]) || [];
+  el.innerHTML = '<section class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2>' + esc(c.business_name) + '</h2>' + (c.contact_name ? '<div class="sub">' + esc(c.contact_name) + '</div>' : '') + '</div>' +
+      '<div class="row" style="gap:6px"><button class="btn sm" data-act="consEdit">Edit</button><button class="btn sm" data-act="consClose">Close</button></div></div>' +
+      row('Phone', c.phone ? '<a href="tel:' + esc(c.phone.replace(/[^\d+]/g, '')) + '" style="color:var(--y)">' + esc(c.phone) + '</a>' : '') +
+      row('Email', c.email ? '<a href="mailto:' + esc(c.email) + '" style="color:var(--y)">' + esc(c.email) + '</a>' : '') + row('Address', esc(consAddr(c))) +
+      (c.notes ? '<div class="sub" style="white-space:pre-wrap;color:#fff">' + esc(c.notes) + '</div>' : '') +
+      '<button class="btn y" style="align-self:flex-start" data-act="consSign">' + (ags.length ? 'Sign a new agreement' : 'Sign consignment agreement') + '</button></section>' +
+    '<section class="card" style="display:flex;flex-direction:column;gap:8px"><div class="row" style="justify-content:space-between"><h2>Signed agreements</h2><span class="sub">' + ags.length + '</span></div>' +
+      (ags.length ? ags.map(function (a) {
+        var n = Array.isArray(a.goods) ? a.goods.length : 0;
+        return '<div style="padding:8px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px"><div><b>Signed ' + esc(fmtD(a.signed_at)) + '</b>' + (a.associate_name ? ' <span class="sub">by ' + esc(a.associate_name) + '</span>' : '') + '</div>' +
+          '<div class="sub">' + n + (n === 1 ? ' item' : ' items') + (a.start_date ? ' · ' + esc(fmtD(a.start_date)) + ' to ' + esc(fmtD(a.end_date)) : '') + '</div>' +
+          '<div class="row" style="gap:8px"><button class="btn sm" data-act="consAgrPrint" data-id="' + a.id + '">Print</button>' + (c.email ? '<button class="btn sm" data-act="consAgrEmail" data-id="' + a.id + '">Email a copy</button>' : '') + '</div></div>';
+      }).join('') : '<div class="sub">None yet.</div>') + '</section>';
+}
+async function consSave() {
+  var st = S.cons; if (!st) return;
+  var rec = {}; CONS_FIELDS.forEach(function (x) { var i = $('cs_' + x[0]); rec[x[0]] = i ? i.value.trim() : ''; });
+  if (!rec.business_name) return toast('Give the supplier a name', true);
+  if (rec.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rec.email)) return toast('That email address does not look right', true);
+  S.busy = true; drawConsDrawer();
+  try {
+    var up = {}; CONS_FIELDS.forEach(function (x) { up[x[0]] = rec[x[0]] || null; });
+    var id = st.id;
+    if (id) await run(sb.from('pos_consignors').update(up).eq('id', id));
+    else { up.store_id = S.store; var r = await run(sb.from('pos_consignors').insert(up).select('id')); id = r[0].id; }
+    await loadConsignors(); S.cons = { id: id, edit: false };
+    toast(st.id ? 'Supplier saved' : 'Supplier added');
+  } catch (e) { fail(/duplicate|unique/i.test(e.message || '') ? { message: 'That supplier is already on this store’s list' } : e); }
+  S.busy = false; drawConsign();
+}
+async function consDelete() {
+  var st = S.cons; if (!st || !st.id) return;
+  try { await run(sb.from('pos_consignors').update({ deleted_at: new Date().toISOString() }).eq('id', st.id)); await loadConsignors(); S.cons = null; S.consDel = false; toast('Supplier deleted'); }
+  catch (e) { fail(e); }
+  drawConsign();
+}
+
+// ---- the agreement ----
+async function consData(c) {
+  var st = agrStore(), set = S.settings || {}, d = { cons: c };
+  d.entity = String(set.mb_legal_name || '').trim() || st.name || '';
+  d.brand = st.pos_only ? (st.name || '') : 'DHL Express Service Point';
+  d.storeAddr = String(st.address || '').trim() || st.location || '';
+  d.logo = agrLogo();
+  d.pct = Math.min(100, Math.max(0, setN('consign_store_pct', 40)));
+  d.payDay = Math.min(28, Math.max(1, Math.round(setN('consign_payout_day', 10))));
+  d.months = Math.max(1, Math.round(setN('consign_term_months', 3)));
+  d.notice = Math.max(1, Math.round(setN('consign_notice_days', 30)));
+  d.pickup = Math.max(1, Math.round(setN('consign_pickup_days', 7)));
+  d.law = String(set.consign_law_state || 'Utah').trim() || 'Utah';
+  d.title = String(set.consign_signer_title || 'Authorized Representative').trim();
+  return d;
+}
+// f: { date, start, end, firstPay, goods: [{item, price}], signee, signeeTitle, sigC, sigA, agent }
+function consignmentHtml(d, f) {
+  f = f || {}; var e = esc, ENT = e(d.entity), c = d.cons, supplier = c.business_name;
+  var fill = function (v, ph) { return v ? '<span class="a-f">' + e(v) + '</span>' : '<span class="a-f a-e">' + e(ph) + '</span>'; };
+  var sigImg = function (src, alt) { return src ? '<img src="' + e(src) + '" alt="' + alt + '">' : ''; };
+  var n = 0, N = function () { return ++n; };
+  var sec = function (t, b) { return '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>' + t + ':</b> ' + b + '</p></div>'; };
+  var goods = (f.goods || []).filter(function (g) { return g && g.item; });
+  var addr = consAddr(c), pctC = 100 - d.pct, date = f.date || pkToday();
+  return '<div class="agr">' + AGR_CSS +
+    '<div class="a-ph"><div class="a-l"><img src="' + e(d.logo) + '" alt="' + e(d.brand) + '"><div><b>' + e(d.brand) + '</b><small>' + ENT.toUpperCase() + '</small></div></div></div><div class="a-st"></div><div class="a-st2"></div>' +
+    '<div class="a-pb"><h2>Consignment Agreement</h2>' +
+    '<p class="a-lead">This Consignment Agreement (“Agreement”) is made and entered into as of <b>' + e(agrLong(date)) + '</b> by and between ' + ENT + ', located at ' + e(d.storeAddr) + ' (“Consignor”), and ' +
+      fill(supplier, '[Supplier name]') + (addr ? ', located at ' + e(addr) : '') + ' (“Consignee”).</p>' +
+    '<div class="a-sum"><div class="a-hl"><span class="k">CONSIGNEE</span><strong>' + e(supplier) + '</strong></div><div class="a-hl"><span class="k">TERM</span><strong>' + (f.start ? e(agrLong(f.start)) + ' to ' + e(agrLong(f.end)) : '—') + '</strong></div>' +
+      '<div><span class="k">CONSIGNEE RECEIVES</span><strong>' + pctC + '%</strong></div><div><span class="k">CONSIGNOR KEEPS</span><strong>' + d.pct + '%</strong></div></div>' +
+    sec('Purpose', 'The purpose of this Agreement is to set forth the terms under which the Consignee will provide goods for sale at the Consignor’s retail location on a consignment basis.') +
+    sec('Term', 'This Agreement shall commence on ' + fill(f.start ? agrLong(f.start) : '', '[Start date]') + ' and shall continue for a period of ' + e(consNum(f.months || d.months)) + ' months, ending on ' + fill(f.end ? agrLong(f.end) : '', '[End date]') +
+      '. Either party may terminate this Agreement upon ' + e(consNum(d.notice)) + ' days written notice.') +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Goods:</b> The Consignee agrees to provide the following items (“Goods”) for sale:</p>' +
+      (goods.length ? '<table class="a-t"><thead><tr><th>Item</th><th>Retail price (each)</th></tr></thead><tbody>' + goods.map(function (g) { return '<tr><td>' + e(g.item) + '</td><td>' + (g.price > 0 ? agrMoney(Math.round(g.price * 100)) : '—') + '</td></tr>'; }).join('') + '</tbody></table>'
+        : '<p>' + fill('', '[List of items]') + '</p>') + '</div>' +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Pricing and Payment:</b></p>' +
+      '<p>• The Consignor shall sell the Goods at the retail price listed beside each item in Section 3, as determined by the Consignee.</p>' +
+      '<p>• The Consignor shall retain ' + d.pct + '% of the retail price as commission, and the Consignee shall receive ' + pctC + '% of the retail price.</p>' +
+      '<p>• Payments to the Consignee will be made on a monthly basis, on the ' + e(consOrd(d.payDay)) + ' of each month starting ' + fill(f.firstPay ? agrLong(f.firstPay) : '', '[First payment date]') + ', detailing sales and inventory. Checks will be mailed to Consignee’s address listed above.</p></div>' +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Inventory Management:</b></p>' +
+      '<p>• The Consignee will deliver the Goods to the Consignor, and a detailed inventory list will be provided upon delivery.</p>' +
+      '<p>• The Consignor will maintain the Goods in good condition and will not alter them without the Consignee’s written consent.</p></div>' +
+    sec('Unsold Goods', 'At the end of the term, any unsold Goods must be picked up by the Consignee within ' + e(consNum(d.pickup)) + ' days. If the Consignee does not retrieve unsold Goods within this timeframe, the Consignor may donate or dispose of the items at their discretion.') +
+    sec('Liability', 'The Consignor shall not be liable for any loss or damage to the Goods while in the Consignor’s possession, except in cases of gross negligence or willful misconduct.') +
+    sec('Indemnification', 'Each party agrees to indemnify and hold harmless the other party from any claims, liabilities, or damages arising out of the performance of this Agreement, except as a result of the indemnified party’s gross negligence or willful misconduct.') +
+    sec('Governing Law', 'This Agreement shall be governed by the laws of the state of ' + e(d.law) + '.') +
+    sec('Entire Agreement', 'This Agreement constitutes the entire understanding between the parties and supersedes all prior agreements or negotiations, whether written or oral.') +
+    '<div style="break-inside:avoid;page-break-inside:avoid"><p style="margin:12px 0 0"><b>IN WITNESS WHEREOF</b>, the parties have executed this Consignment Agreement as of the date first above written.</p>' +
+    '<div class="a-sigs">' +
+     '<div><b>Consignor: ' + ENT + '</b><div class="a-ln">' + sigImg(f.sigA, 'Consignor signature') + '</div><b>' + e(f.agent || '') + '</b><small>' + e(d.title.toUpperCase()) + ' · ' + e(agrLong(date)) + '</small></div>' +
+     '<div><b>Consignee: ' + e(supplier) + '</b><div class="a-ln">' + sigImg(f.sigC, 'Consignee signature') + '</div><b>' + e(f.signee || '') + '</b><small>' + e((f.signeeTitle || '').toUpperCase()) + ' · ' + e(agrLong(date)) + '</small></div>' +
+    '</div></div></div>' +
+    '<div class="a-pf"><span>' + ENT.toUpperCase() + ' · CONSIGNMENT AGREEMENT</span><span>' + e(supplier.toUpperCase()) + '</span></div></div>';
+}
+async function consAgreementModal(cid) {
+  var c = consById(cid); if (!c) return;
+  var d = await consData(c);
+  var me = ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() || S.user.email;
+  var start = pkToday();
+  var A = { type: 'cagr', cid: cid, d: d, me: me, sigC: null, sigA: null, start: start, months: d.months, firstPay: consFirstPay(start, d.payDay), firstPayTouched: false,
+    signee: c.contact_name || c.business_name, signeeTitle: 'Owner', goods: [{ item: '', price: '' }, { item: '', price: '' }, { item: '', price: '' }] };
+  S.modal = A;
+  modal('<div class="row" style="justify-content:space-between"><h2>Consignment agreement</h2><span class="sub">' + esc(c.business_name) + ' · ' + (100 - d.pct) + '/' + d.pct + ' split</span></div>' +
+    '<div class="agrwrap"><div class="agrform">' +
+    '<div class="grid2"><label class="lb"><span>Start date</span><span class="fld"><input id="csStart" type="date" value="' + esc(A.start) + '" style="color-scheme:dark"></span></label>' +
+    '<label class="lb"><span>Term (months)</span><span class="fld"><input id="csMonths" type="number" min="1" value="' + A.months + '"></span></label></div>' +
+    '<label class="lb"><span>First payment date</span><span class="fld"><input id="csFirstPay" type="date" value="' + esc(A.firstPay) + '" style="color-scheme:dark"></span></label>' +
+    '<div class="grid2"><label class="lb"><span>Person signing for them</span><span class="fld"><input id="csSignee" value="' + esc(A.signee) + '" autocomplete="off"></span></label>' +
+    '<label class="lb"><span>Their title</span><span class="fld"><input id="csTitle" value="' + esc(A.signeeTitle) + '" autocomplete="off"></span></label></div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Items and retail price each</span><div id="csGoods"></div>' +
+    '<button class="btn sm" style="align-self:flex-start" data-act="csAddItem">+ Add item</button></div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Consignee signature · ' + esc(c.business_name) + '</span><div class="agpad"><canvas id="csSigC" aria-label="Consignee signature pad"></canvas></div>' + tzLine('csSigC') + '<button class="btn sm" style="align-self:flex-start" data-act="csClear" data-k="sigC">Clear</button></div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Consignor representative · ' + esc(me) + '</span><div class="agpad"><canvas id="csSigA" aria-label="Associate signature pad"></canvas></div><button class="btn sm" style="align-self:flex-start" data-act="csClear" data-k="sigA">Clear</button></div>' +
+    '<div class="sub" id="csNeed"></div>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn" style="flex:1" data-act="csPrint">Print agreement</button><button class="btn y" style="flex:2" data-act="csDone">Save agreement</button></div>' +
+    '</div><div class="agrprev" id="csPrev"></div></div>', 'wide');
+  csGoodsDraw();
+  var on = function (id, fn) { var el = $(id); if (el) { el.addEventListener('input', fn); el.addEventListener('change', fn); } };
+  on('csStart', function () { A.start = $('csStart').value; if (!A.firstPayTouched && A.start) { A.firstPay = consFirstPay(A.start, d.payDay); $('csFirstPay').value = A.firstPay; } csRender(); });
+  on('csMonths', function () { A.months = Math.max(1, parseInt($('csMonths').value, 10) || 1); csRender(); });
+  on('csFirstPay', function () { A.firstPay = $('csFirstPay').value; A.firstPayTouched = true; csRender(); });
+  on('csSignee', function () { A.signee = $('csSignee').value; csRender(); });
+  on('csTitle', function () { A.signeeTitle = $('csTitle').value; csRender(); });
+  csPad('csSigC', 'sigC'); csPad('csSigA', 'sigA'); tzAuto('csSigC', 'cs');
+  csRender();
+}
+function csGoodsDraw() {
+  var A = S.modal; if (!A || A.type !== 'cagr' || !$('csGoods')) return;
+  $('csGoods').innerHTML = A.goods.map(function (g, i) {
+    return '<div class="row" style="gap:6px;flex-wrap:nowrap;margin-bottom:6px"><span class="fld" style="flex:3;height:40px"><input data-csg="' + i + '" data-k="item" placeholder="Item" value="' + esc(g.item) + '" autocomplete="off"></span>' +
+      '<span class="fld" style="flex:1;height:40px"><span class="pre">$</span><input data-csg="' + i + '" data-k="price" inputmode="decimal" placeholder="0.00" value="' + esc(g.price) + '" autocomplete="off"></span></div>';
+  }).join('');
+  document.querySelectorAll('[data-csg]').forEach(function (el) { el.addEventListener('input', function () { A.goods[Number(el.dataset.csg)][el.dataset.k] = el.value; csRender(); }); });
+}
+function csForm(A) {
+  var end = A.start ? addMonthsISO(A.start, A.months) : '';
+  return { date: pkToday(), start: A.start, end: end, months: A.months, firstPay: A.firstPay, signee: A.signee.trim(), signeeTitle: A.signeeTitle.trim(), sigC: A.sigC, sigA: A.sigA, agent: A.me,
+    goods: A.goods.filter(function (g) { return g.item.trim(); }).map(function (g) { return { item: g.item.trim(), price: Math.round((parseFloat(String(g.price).replace(/[^0-9.]/g, '')) || 0) * 100) / 100 }; }) };
+}
+function csMissing(A) {
+  var m = [], f = csForm(A);
+  if (!f.goods.length) m.push('at least one item'); else if (f.goods.some(function (g) { return !(g.price > 0); })) m.push('a price for every item');
+  if (!A.start) m.push('start date'); if (!A.firstPay) m.push('first payment date'); if (!f.signee) m.push('name of the person signing'); if (!f.signeeTitle) m.push('their title');
+  if (!A.sigC) m.push('consignee signature'); if (!A.sigA) m.push('your signature');
+  return m;
+}
+function csRender() {
+  var A = S.modal; if (!A || A.type !== 'cagr') return;
+  if ($('csPrev')) $('csPrev').innerHTML = consignmentHtml(A.d, csForm(A));
+  var miss = csMissing(A);
+  if ($('csNeed')) $('csNeed').innerHTML = miss.length ? 'Still needed: ' + esc(miss.join(', ')) + '.' : '<span style="color:var(--green)">Ready to print and save.</span>';
+  document.querySelectorAll('[data-act=csPrint],[data-act=csDone]').forEach(function (b) { b.disabled = !!miss.length; });
+}
+function csPad(id, key) {
+  var cv = $(id); if (!cv) return; var ctx = cv.getContext && cv.getContext('2d'); if (!ctx) return;
+  var ratio = window.devicePixelRatio || 1, w = cv.clientWidth || 420, h = cv.clientHeight || 120;
+  cv.width = w * ratio; cv.height = h * ratio; ctx.scale(ratio, ratio); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
+  var down = false, last = null, ink = false;
+  var pos = function (e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('pointerdown', function (e) { down = true; last = pos(e); try { cv.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
+  cv.addEventListener('pointermove', function (e) { if (!down) return; var p = pos(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; ink = true; });
+  var up = function () { if (down && ink) { var A = S.modal; if (A && A.type === 'cagr') { try { A[key] = cv.toDataURL('image/png'); } catch (x) {} csRender(); } } down = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointerleave', up); cv.addEventListener('pointercancel', up);
+  cv._clear = function () { ctx.clearRect(0, 0, cv.width, cv.height); ink = false; };
+}
+async function consAgrRow(id) {
+  var rows = await run(sb.from('pos_consignment_agreements').select('terms_html,customer_signature,associate_signature').eq('id', id).limit(1));
+  return rows && rows[0];
+}
+Object.assign(ACT, {
+  newConsignor: function () { if (S.pView !== 'consign') $('view').innerHTML = ''; S.pView = 'consign'; S.cons = { id: null, edit: true }; S.consDel = false; renderProducts(); setTimeout(function () { var f = $('cs_business_name'); if (f) f.focus(); }, 80); },
+  consOpen: function (el) { S.cons = { id: Number(el.dataset.id), edit: false }; S.consDel = false; drawConsign(); },
+  consEdit: function () { if (S.cons) { S.cons.edit = true; drawConsDrawer(); } },
+  consClose: function () { S.cons = null; S.consDel = false; drawConsign(); },
+  consSave: consSave,
+  consAskDel: function () { S.consDel = true; drawConsDrawer(); },
+  consKeep: function () { S.consDel = false; drawConsDrawer(); },
+  consDelete: consDelete,
+  consSign: function () { if (S.cons && S.cons.id) return consAgreementModal(S.cons.id); },
+  csAddItem: function () { var A = S.modal; if (!A || A.type !== 'cagr') return; A.goods.push({ item: '', price: '' }); csGoodsDraw(); var ins = document.querySelectorAll('[data-csg][data-k=item]'); if (ins.length) ins[ins.length - 1].focus(); csRender(); },
+  csClear: function (el) { var A = S.modal, k = el.dataset.k, cv = $(k === 'sigC' ? 'csSigC' : 'csSigA'); if (cv && cv._clear) cv._clear(); A[k] = null; if (k === 'sigC') tzClearPad('csSigC'); csRender(); },
+  csPrint: function () { var A = S.modal; if (!A || csMissing(A).length) return; agPrintHtml(consignmentHtml(A.d, csForm(A))); },
+  csDone: async function () {
+    var A = S.modal; if (!A || A.type !== 'cagr' || csMissing(A).length) return;
+    var f = csForm(A);
+    var g = { version: CONS_VERSION, terms_html: consignmentHtml(A.d, Object.assign({}, f, { sigC: '{{customer_signature}}', sigA: '{{associate_signature}}' })), goods: f.goods, store_pct: A.d.pct,
+      start_date: f.start, end_date: f.end, first_payment_date: f.firstPay, signee_name: f.signee, signee_title: f.signeeTitle,
+      customer_sig: A.sigC, associate_sig: A.sigA, associate_name: A.me, signed_at: new Date().toISOString() };
+    try {
+      await run(sb.rpc('pos_save_consignment_agreement', { p_consignor: A.cid, g: g }));
+      var cid = A.cid, em = (consById(cid) || {}).email;
+      closeModal(); await loadConsignors(); S.cons = { id: cid, edit: false }; drawConsign();
+      toast('Agreement saved' + (em ? '. Use Email a copy to send it to them.' : ''));
+    } catch (e) { fail(e); }
+  },
+  consAgrPrint: async function (el) { try { var r = await consAgrRow(Number(el.dataset.id)); if (!r) return toast('Agreement not found', true); agPrintHtml(agrFill(r.terms_html, r.customer_signature, r.associate_signature)); } catch (e) { fail(e); } },
+  consAgrEmail: async function (el) {
+    var c = S.cons && consById(S.cons.id); if (!c) return;
+    var r; try { r = await sb.functions.invoke('send-receipt', { body: { kind: 'consignment_agreement', agreement_id: Number(el.dataset.id) } }); } catch (e) { r = { error: e }; }
+    var msg = null;
+    if (r.error) { msg = r.error.message || 'Email not sent'; try { if (r.error.context && r.error.context.json) { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } } catch (x) {} }
+    else if (r.data && r.data.error) msg = r.data.error;
+    if (msg) return toast('Email not sent: ' + msg, true);
+    toast('Agreement emailed to ' + ((r.data && r.data.to) || c.email));
+  }
+});
+
 function mbAgreementCard(b) {
   var g = b.agreement;
   return '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>Agreement</h2>' + (g
@@ -5255,6 +5547,7 @@ async function tzCapture(A) {
   var M = S.modal; if (!M || !data) return;
   if (A.kind === 'ag' && M.type === 'agr') { M.sigC = data; agRender(); }
   else if (A.kind === 'ha' && M.type === 'hagr') { M.sigC = data; haRender(); }
+  else if (A.kind === 'cs' && M.type === 'cagr') { M.sigC = data; csRender(); }
   else if (A.kind === 'rl') { M.sig = data; M.ink = true; var h = $('sigHint'); if (h) h.style.display = 'none'; }
   tzStatus(A.id, '<span class="tzdot ok"></span>Signed on the Topaz pad · to sign again, tap Clear');
 }
