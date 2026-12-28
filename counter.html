@@ -1913,9 +1913,10 @@ function setTicketCustomer(c) {
     email: c.email || '', phone: c.phone || '', notes: c.notes || '', name: custName(c) };
 }
 var _custTimer = null;
-function customerModal() {
+function customerModal(forWhat) {
+  S.custFor = forWhat || null;
   S.modal = { type: 'cust', results: [] };
-  modal('<h2>Customer</h2><span class="fld" style="height:50px"><input id="custQ" aria-label="Find a customer" placeholder="Name, business, phone or email" autocomplete="off"></span>' +
+  modal('<h2>' + (S.custFor === 'hold' ? 'Package Hold · who is it for?' : 'Customer') + '</h2>' + (S.custFor === 'hold' ? '<div class="sub">Find the customer, or add them with + New customer. Then they sign the agreement and the setup fee goes on the ticket.</div>' : '') + '<span class="fld" style="height:50px"><input id="custQ" aria-label="Find a customer" placeholder="Name, business, phone or email" autocomplete="off"></span>' +
     '<div id="custRes" class="sub">Type at least 2 letters or 3 digits.</div>' +
     '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="newCustomer">+ New customer</button></div>');
   $('custQ').addEventListener('input', function (e) { clearTimeout(_custTimer); var q = e.target.value; _custTimer = setTimeout(function () { searchCustomers(q).catch(fail); }, 200); });
@@ -1963,13 +1964,22 @@ async function customerForm(c, isEdit) {
   S.modal = { type: 'custForm', edit: !!isEdit, id: isEdit ? c.id : null };
   modal('<h2>' + (isEdit ? 'Edit customer' : 'New customer') + '</h2>' + custFields(c) +
     '<div class="sub">Customers are kept per store. Email is used for receipts.</div>' +
-    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="saveCustomer">' + (isEdit ? 'Save' : 'Add to ticket') + '</button></div>');
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="saveCustomer">' + (isEdit ? 'Save' : S.custFor === 'hold' ? 'Add and continue' : 'Add to ticket') + '</button></div>');
 }
 async function saveCustomer() {
   var rec = readCustFields(); if (!rec) return;
   var row = await upsertCustomer(S.modal.edit ? S.modal.id : null, rec);
   toast(S.modal.edit ? 'Customer saved' : 'Customer added');
+  if (S.custFor === 'hold' && !S.modal.edit) { closeModal(); return holdStartFor(row); }
   setTicketCustomer(row); closeModal(); renderTicket(); afterCustomer();
+}
+// + Package Hold on Packages: check the customer, then the agreement (the setup fee goes on the ticket when it's signed)
+async function holdStartFor(c) {
+  S.custFor = null;
+  var i = await run(sb.rpc('pos_hold_info', { p_customer: c.id }));
+  if (i && i.box) return toast(custName(c) + ' has box ' + i.box + ', so packages are held under the mailbox. No Package Hold needed.', true);
+  if (i && i.hold_number) return toast(custName(c) + ' already has Package Hold ' + holdNo(i.hold_number) + '.', true);
+  return holdAgreementModal({ mode: 'open', cid: c.id });
 }
 function afterCustomer() { var f = S.afterCustomer; S.afterCustomer = null; if (f) f(); }
 
@@ -3019,14 +3029,16 @@ Object.assign(ACT, {
   ctrView: function (el) { CTR.view = el.dataset.v === CTR.view ? 'home' : el.dataset.v; CTR.q = ''; CTR.bq = ''; if ($('ctrSearch')) $('ctrSearch').value = ''; renderArea(); if ($('browseQ')) $('browseQ').focus(); },
   clearSearch: function () { CTR.q = ''; $('ctrSearch').value = ''; renderArea(); $('ctrSearch').focus(); },
   findCustomer: function () { customerModal(); },
+  pkHoldNew: function () { customerModal('hold'); },
   removeCustomer: function () { T.customer = newTicket().customer; renderTicket(); },
-  editCustomer: function () { return customerForm(T.customer, true); },
+  editCustomer: function () { S.custFor = null; return customerForm(T.customer, true); },
   newCustomer: function () { var q = (S.modal && S.modal.q) || ($('custQ') ? $('custQ').value : ''), pre = {};
     if (/@/.test(q)) pre.email = q; else if (/\d{3}/.test(q)) pre.phone = q; else { var parts = q.trim().split(/\s+/); pre.first_name = parts.shift() || ''; pre.last_name = parts.join(' '); }
     customerForm(pre, false); },
   pickCustomer: function (el) {
     var r = S.modal.results[Number(el.dataset.i)]; if (!r) return;
     if (r.source === 'shipdesk') return customerForm({ first_name: r.first_name, last_name: r.last_name, phone: r.phone, email: r.email }, false);
+    if (S.custFor === 'hold') { closeModal(); return holdStartFor(r); }
     setTicketCustomer(r); closeModal(); renderTicket(); afterCustomer();
   },
   saveCustomer: saveCustomer,
@@ -4989,8 +5001,9 @@ function drawPackages() {
   $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Packages</h1><div class="sub">' + esc(storeLabel(S.store)) + ' · ' +
     held.length + (held.length === 1 ? ' package' : ' packages') + ' on the shelf for ' + Object.keys(people).length + (Object.keys(people).length === 1 ? ' customer' : ' customers') +
     (old ? ' · <span class="low">' + old + ' held ' + alert + '+ days</span>' : '') + '</div></div>' +
-    '<div style="margin-left:auto" class="row"><button class="btn' + (PK.view === 'log' ? ' y' : '') + '" data-act="pkView">' + (PK.view === 'log' ? 'Show the shelf' : 'Released and returned') + '</button>' +
-    '<button class="btn y" data-act="pkReceive">+ Receive packages</button></div></div>' +
+    '<div style="margin-left:auto" class="row"><button class="btn y" data-act="pkReceive">+ Receive packages</button>' +
+    '<button class="btn' + (PK.view === 'log' ? ' y' : '') + '" data-act="pkView">' + (PK.view === 'log' ? 'Show the shelf' : 'Released and returned') + '</button>' +
+    '<button class="btn y" data-act="pkHoldNew">+ Package Hold</button></div></div>' +
     (PK.view === 'log' ? '' : '<div class="shtiles stick" id="pkTiles">' + shHtml + '</div>') +
     '<div class="layout"><section class="content"><label class="fld" style="height:46px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="pkQ" type="search" aria-label="Find a package" placeholder="' + (PK.view === 'log' ? 'Search released packages by name, tracking, box or who picked up' : 'Box number, mail name or business') + '" value="' + esc(PK.view === 'log' ? PK.logQ : PK.q) + '" autocomplete="off"></label>' +
