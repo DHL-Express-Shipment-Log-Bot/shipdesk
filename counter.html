@@ -437,9 +437,12 @@ var SECTIONS = [
     { title: 'Receiving fee', note: 'Charged once when the package is checked in, on top of the storage fees.', cols: ['Amount'], rows: [
       { label: 'Crate / pallet', help: 'For example $35. Crates and pallets need manager approval on Corporate boxes.', inputs: [money('pkg_crate_receive_fee')] }] },
     { title: 'Staff alert', cols: ['Value'], rows: [{ label: 'Alert staff when a package has been held', inputs: [cnt('pkg_alert_days', 'days')] }] },
-    { title: 'Package Hold agreement', note: 'For customers without a box who have non-USPS packages held at the store. Storage uses the same free days and daily fees by package type as mailboxes (above). These fill in the signed agreement.', cols: ['Value'], rows: [
+    { title: 'Package Hold agreement', note: 'For customers without a box who have non-USPS packages held at the store. Package Hold has its own rates: a receiving fee when each package arrives, then a daily fee from the next day, with no free days. These fill in the signed agreement.', cols: ['Value'], rows: [
       { label: 'Setup fee', help: 'One time, paid at the Counter when the agreement is signed.', inputs: [money('hold_setup_fee')] },
-      { label: 'Service fee per package', help: 'Added to each package, on top of storage.', inputs: [money('hold_per_package')] },
+      { label: 'Receiving fee per package', help: 'Charged when the package arrives. Envelopes, paks and boxes.', inputs: [money('hold_receive_fee')] },
+      { label: 'Receiving fee · Other', help: 'For packages received as "Other".', inputs: [money('hold_other_receive_fee')] },
+      { label: 'Receiving fee · Crate or pallet', inputs: [money('hold_crate_receive_fee')] },
+      { label: 'Storage per day', help: 'Every package, starting the day after it arrives. No free days.', inputs: [money('hold_daily_fee')] },
       { label: 'Unclaimed packages returned after', inputs: [cnt('hold_return_days', 'days')] },
       { label: 'Liability limit per package', inputs: [money('hold_liability_cap')] }] }] },
   { id: 'ship', label: 'Shipping and sales', groups: [
@@ -4368,7 +4371,7 @@ function mbAgreementCard(b) {
 // Signed on screen like the mailbox agreement; the setup fee goes on the Counter ticket and, when it is paid,
 // the customer gets the next hold number (H-101, H-102 ...) and the agreement is saved with it.
 // ---------------------------------------------------------------------------
-var HOLD_VERSION = '2026-12';
+var HOLD_VERSION = '2026-12b';
 function holdNo(n) { return n ? 'H-' + n : ''; }
 async function holdData(cid) {
   var st = agrStore(), set = S.settings || {}, d = {};
@@ -4380,12 +4383,12 @@ async function holdData(cid) {
   var rows = await run(sb.from('pos_customers').select('*').eq('id', cid).limit(1)); d.cust = (rows && rows[0]) || { id: cid };
   d.info = await run(sb.rpc('pos_hold_info', { p_customer: cid }));
   d.pickups = await listPickups(cid).catch(function () { return []; });
-  d.setup = setC('hold_setup_fee') || 0; d.per = setC('hold_per_package') || 0;
+  d.setup = setC('hold_setup_fee') || 0;
+  d.per = setC('hold_receive_fee') != null ? setC('hold_receive_fee') : (setC('hold_per_package') || 0);
+  d.perOther = setC('hold_other_receive_fee') != null ? setC('hold_other_receive_fee') : d.per;
+  d.perCrate = setC('hold_crate_receive_fee') != null ? setC('hold_crate_receive_fee') : d.per;
+  d.daily = setC('hold_daily_fee') || 0;
   d.returnDays = setN('hold_return_days', 30); d.cap = setC('hold_liability_cap') || 10000;
-  d.storage = PKG_TYPES.map(function (t) {
-    var free = setN('pkg_' + t[0] + '_free_days', 0), daily = setC('pkg_' + t[0] + '_daily_fee') || 0, rec = setC('pkg_' + t[0] + '_receive_fee') || 0;
-    return [t[1], t[2], free + (free === 1 ? ' day' : ' days'), (rec ? agrMoney(rec) + ' receiving fee + ' : '') + agrMoney(daily) + ' per day'];
-  });
   return d;
 }
 function pkToday() { var t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
@@ -4403,7 +4406,7 @@ function holdAgreementHtml(d, f) {
     '<p class="a-lead">This Agreement authorizes ' + ENT + ', operating at ' + e([d.a1, d.city].filter(Boolean).join(', ')) + ' (“Company”), to receive and hold packages on behalf of ' + fill(cname, '[Customer name]') + ' (“Customer”).</p>' +
     '<div class="a-sum"><div class="a-hl"><span class="k">HOLD NUMBER</span><strong>' + e(hn) + '</strong></div><div class="a-hl"><span class="k">CUSTOMER</span><strong>' + e(cname) + '</strong></div>' +
      '<div><span class="k">PHONE</span><strong>' + e(c.phone || '—') + '</strong></div><div><span class="k">EMAIL</span><strong>' + e(c.email || '—') + '</strong></div>' +
-     '<div><span class="k">SETUP FEE</span><strong>' + agrMoney(d.setup) + '</strong></div><div><span class="k">PER PACKAGE</span><strong>' + agrMoney(d.per) + '</strong></div>' +
+     '<div><span class="k">SETUP FEE</span><strong>' + agrMoney(d.setup) + '</strong></div><div><span class="k">RECEIVING · PER DAY</span><strong>' + agrMoney(d.per) + ' · ' + agrMoney(d.daily) + '</strong></div>' +
      '<div><span class="k">START</span><strong>' + e(agrLong(f.date || d.today)) + '</strong></div><div><span class="k">UNCLAIMED AFTER</span><strong>' + d.returnDays + ' days</strong></div></div>' +
     '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Scope of Service:</b> Company will accept and hold packages shipped to Customer from all common and private carriers, including FedEx, UPS, DHL, Amazon and other couriers.</p>' +
      '<div class="a-addr">USPS IS NOT COVERED BY THIS AGREEMENT. USPS mail and packages cannot be received or held under this Agreement. To receive USPS mail or packages, a notarized USPS Form 1583 (Commercial Mail Receiving Agent application) must be completed and the Customer’s mailbox set up under Company’s CMRA authorization.</div></div>' +
@@ -4413,16 +4416,18 @@ function holdAgreementHtml(d, f) {
      '<p style="margin-top:4px"><i>Preferred notification when a package arrives:</i> ' + box(nt.indexOf('call') > -1) + ' Phone call &nbsp; ' + box(nt.indexOf('text') > -1) + ' Text message &nbsp; ' + box(nt.indexOf('email') > -1) + ' Email</p></div>' +
     '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Terms of Service:</b></p>' +
      '<p>a. Customer authorizes Company to sign for and accept delivery of packages on Customer’s behalf.</p>' +
-     '<p>b. Packages are held at no additional cost for the free period for their size shown in Section 4. After that, the daily storage fee for their size applies.</p>' +
+     '<p>b. Each package has a receiving fee when it arrives, and a storage fee for each day it is held, starting the day after it arrives. There is no free hold period. Fees are shown in Section 4 and are paid when the package is picked up.</p>' +
      '<p>c. Customer, or an authorized pickup person listed in Section 2, must present valid photo ID to pick up packages.</p>' +
      '<p>d. Company is not responsible for loss or damage caused by the carrier before delivery, or for perishable, restricted, hazardous or improperly addressed items.</p>' +
      '<p>e. Packages unclaimed after ' + fill(String(d.returnDays), '[days]') + ' days may be returned to sender at Customer’s expense.</p>' +
      '<p>f. Authorized pickup: an individual listed in Section 2 may pick up packages on Customer’s behalf upon presenting valid photo ID matching the name provided. Company may decline pickup to anyone not listed and not accompanied by Customer.</p>' +
      '<p>g. Notification: Company will notify Customer using the method selected in Section 2 when a package arrives. Customer is responsible for keeping contact information current; Company is not liable for delays or missed notifications caused by outdated contact information.</p>' +
      '<p>h. Limitation of liability: Company’s liability for any package lost, damaged or misdelivered while in Company’s possession is limited to the declared value stated by the shipping carrier at the time of drop-off, not to exceed ' + fill(agrMoney(d.cap), '[$]') + '. Company is not liable for incidental, consequential or special damages of any kind.</p></div>' +
-    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Fees:</b> Setup fee ' + agrMoney(d.setup) + ' (one time). Service fee ' + agrMoney(d.per) + ' per package. Storage fees by package size after the free hold period:</p>' +
-     '<table class="a-t"><thead><tr><th>Package</th><th>Size</th><th>Free hold</th><th>Then</th></tr></thead><tbody>' +
-     d.storage.map(function (r) { return '<tr><td>' + e(r[0]) + '</td><td>' + e(r[1]) + '</td><td>' + e(r[2]) + '</td><td>' + e(r[3]) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+    '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Fees:</b> Setup fee ' + agrMoney(d.setup) + ' (one time, paid when this Agreement is signed). For each package:</p>' +
+     '<table class="a-t"><thead><tr><th>Package</th><th>Receiving fee (when it arrives)</th><th>Storage</th></tr></thead><tbody>' +
+     [['Envelopes, paks and boxes', d.per], ['Other (oversized or unusual items)', d.perOther], ['Crate or pallet', d.perCrate]].map(function (r) {
+       return '<tr><td>' + e(r[0]) + '</td><td>' + agrMoney(r[1]) + '</td><td>' + agrMoney(d.daily) + ' per day, from the day after it arrives</td></tr>'; }).join('') + '</tbody></table>' +
+     '<p style="margin-top:4px">There is no free hold period. Example: a box that arrives on Monday and is picked up on Thursday is ' + agrMoney(d.per) + ' + 3 days × ' + agrMoney(d.daily) + ' = ' + agrMoney(d.per + 3 * d.daily) + '.</p></div>' +
     '<div class="a-sec"><p><b class="a-n">' + N() + '.</b><b>Acknowledgement:</b> By signing below, Customer agrees to the terms of this Agreement.</p></div>' +
     '<div class="a-sigs"><div><div class="a-ln">' + sigImg(f.sigC, 'Customer signature') + '</div><b>' + e(cname) + '</b><small>CUSTOMER · ' + e(agrLong(f.date || d.today)) + '</small></div>' +
      '<div><div class="a-ln">' + sigImg(f.sigA, 'Company representative signature') + '</div><b>' + e(f.agent || '') + '</b><small>' + ENT.toUpperCase() + ' · ' + e(agrLong(f.date || d.today)) + '</small></div></div></div>' +
