@@ -570,10 +570,50 @@ export function booksEmail(r: SalesReport, c: BookConfig) {
   return { html, text, subject: `Sales for ${p} · ${where}` };
 }
 
+// ---- a form submitted at the Counter (Forms tab): the answers, grouped by section ----
+type FormAnswer = { type: string; label: string; value: unknown };
+type FormSubmission = { id: number; form_name: string; store_id: string; store_name: string; location: string | null; address: string | null; answers: FormAnswer[];
+  submitted_by: string | null; created_at: string; timezone: string; email_to: string | null; from_email: string | null; from_name: string | null; reply_to: string | null };
+export function formValue(a: FormAnswer): string {
+  const v = a.value;
+  if (v == null || v === '') return '';
+  if (Array.isArray(v)) return v.map((x) => String(x)).filter(Boolean).join(', ');
+  if (a.type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(String(v))) {
+    const [y, m, d] = String(v).split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  }
+  return String(v);
+}
+export function buildFormEmail(d: FormSubmission) {
+  const when = new Date(d.created_at).toLocaleString('en-US', { timeZone: d.timezone || 'America/Denver', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const where = d.store_name + (d.location ? ` (${d.location})` : '');
+  // keep a heading only when something under it was answered
+  const rows: { h?: string; k?: string; v?: string }[] = [];
+  let pending: string | null = null;
+  for (const a of d.answers || []) {
+    if (a.type === 'heading') { pending = a.label; continue; }
+    const v = formValue(a); if (!v) continue;
+    if (pending) { rows.push({ h: pending }); pending = null; }
+    rows.push({ k: a.label, v });
+  }
+  const meta: [string, string][] = [['Store', where], ['Submitted by', d.submitted_by || ''], ['Date', when]];
+  const cell = 'padding:7px 0;border-top:1px solid #eee;vertical-align:top;font-size:14px';
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fff;border-radius:10px;overflow:hidden"><tr><td style="background:#1a1a1a;padding:16px 24px;font-size:17px;font-weight:700;color:#fff">${esc(d.form_name)} · ${esc(where)}</td></tr>
+<tr><td style="padding:18px 24px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${meta.map(([k, v]) => `<tr><td style="${cell};color:#555;width:38%">${esc(k)}</td><td style="${cell};font-weight:700">${esc(v)}</td></tr>`).join('')}</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:12px">${rows.length ? rows.map((r) => r.h
+    ? `<tr><td colspan="2" style="padding:16px 0 6px;font-size:13px;font-weight:700;color:#d40511;text-transform:uppercase;letter-spacing:.04em">${esc(r.h)}</td></tr>`
+    : `<tr><td style="${cell};color:#555;width:38%">${esc(r.k || '')}</td><td style="${cell};white-space:pre-wrap">${esc(r.v || '')}</td></tr>`).join('') : `<tr><td style="${cell};color:#555">No answers were filled in.</td></tr>`}</table>
+<div style="font-size:12px;color:#777;margin-top:18px">Sent from ShipDesk POS · submission #${d.id}</div></td></tr></table></td></tr></table></body></html>`;
+  const text = [`${d.form_name} · ${where}`, ...meta.map(([k, v]) => `${k}: ${v}`), '', ...rows.map((r) => r.h ? `\n${r.h.toUpperCase()}` : `${r.k}: ${r.v}`), '', `ShipDesk POS · submission #${d.id}`].join('\n');
+  return { html, text, subject: `${d.form_name} · ${d.store_name} · ${d.submitted_by || 'Counter'}` };
+}
+
 export async function handle(req: Request, env: { url: string; key: string; resendKey: string; pauseMs?: number }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
-  let body: { ticket_id?: number; to?: string; kind?: string; stores?: string[]; store?: string; from?: string; to_date?: string; format?: string; package_ids?: number[]; again?: boolean; held_id?: number; register_id?: number; agreement_id?: number; dept?: string; check?: string; note?: string; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
+  let body: { ticket_id?: number; to?: string; kind?: string; stores?: string[]; store?: string; from?: string; to_date?: string; format?: string; package_ids?: number[]; again?: boolean; held_id?: number; register_id?: number; agreement_id?: number; submission_id?: number; dept?: string; check?: string; note?: string; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
   // the daily automatic mailbox notices come from the database schedule with the job's key instead of a signed-in user
   const isAuto = body.kind === 'auto_notices' || body.kind === 'books_auto';
@@ -780,6 +820,27 @@ export async function handle(req: Request, env: { url: string; key: string; rese
   }
 
   // a consignor's statement for a period (owner only), from the store's address
+  // a form submitted at the Counter: email it to the form's recipients from the store's address
+  if (body.kind === 'form') {
+    const res = await rpc('pos_form_email_data', { p_id: Number(body.submission_id) });
+    if (!res.ok) return await dbError(res, '49_counter_forms.sql');
+    const d = await res.json() as FormSubmission;
+    const list = String(d.email_to || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    if (!list.length || list.some((x) => !EMAIL_RE.test(x))) return json(400, { error: 'This form has no valid email to send to. An owner or manager can fix it in Forms > Edit.' });
+    if (!d.from_email || !EMAIL_RE.test(d.from_email)) {
+      await rpc('pos_form_mark', { p_id: d.id, p_to: list.join(', '), p_ok: false, p_error: 'No sender email for this store' });
+      return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
+    }
+    const m = buildFormEmail(d);
+    const fails: string[] = [];
+    for (const to of list) {
+      const r = await sendMail(d.from_email, d.from_name || d.store_name, to, d.reply_to, m);
+      if (!r.ok) fails.push(`${to}: ${r.error}`);
+    }
+    await rpc('pos_form_mark', { p_id: d.id, p_to: list.join(', '), p_ok: !fails.length, p_error: fails.length ? fails.join('; ') : null });
+    return fails.length ? json(502, { error: 'Email not sent: ' + fails.join('; ') }) : json(200, { ok: true, to: list.join(', ') });
+  }
+
   if (body.kind === 'consign_statement') {
     const args = { p_store: String(body.store || ''), p_dept: String(body.dept || ''), p_from: body.from, p_to: body.to_date };
     const res = await rpc('pos_consign_statement_data', args);

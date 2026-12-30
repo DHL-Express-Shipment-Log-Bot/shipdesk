@@ -94,6 +94,8 @@ select.sel{height:44px;padding:0 10px;border-radius:10px;background:var(--field)
 .tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;background:rgba(255,255,255,0.1)}
 .tag.o{background:rgba(255,138,76,0.2);color:var(--orange)}
 .tag.g{background:rgba(52,211,153,0.16);color:var(--green)}
+textarea.fmta{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;background:var(--field);border:1px solid var(--line2);color:#fff;font-weight:600;font-size:15px;line-height:1.4;font-family:inherit;resize:vertical}
+textarea.fmta:focus{outline:none;border-color:var(--y)}
 .tag.y{background:rgba(var(--y-rgb),0.18);color:var(--y)}
 .tablebox{overflow-x:auto}
 .linkbtn{background:none;border:0;padding:0;color:#fff;cursor:pointer;text-align:left;font:inherit}
@@ -705,6 +707,7 @@ function renderShell() {
     '<button data-act="tab" data-tab="customers" class="' + (S.tab === 'customers' ? 'on' : '') + '">Customers</button>' +
     '<button data-act="tab" data-tab="mailboxes" class="' + (S.tab === 'mailboxes' ? 'on' : '') + '">Mailboxes</button>' +
     '<button data-act="tab" data-tab="packages" class="' + (S.tab === 'packages' ? 'on' : '') + '">Packages</button>' +
+    '<button data-act="tab" data-tab="forms" class="' + (S.tab === 'forms' ? 'on' : '') + '">Forms</button>' +
     '<button data-act="tab" data-tab="products" class="' + (S.tab === 'products' ? 'on' : '') + '">Products</button>' +
     (isAdmin() ? '<button data-act="tab" data-tab="reports" class="' + (S.tab === 'reports' ? 'on' : '') + '">Reports</button>' : '') +
     (isAdmin() ? '<button data-act="tab" data-tab="settings" class="' + (S.tab === 'settings' ? 'on' : '') + '">Settings</button>' : '') +
@@ -714,11 +717,198 @@ function renderShell() {
     if (T.lines.length) { toast('Finish, hold or cancel the current ticket before switching stores', true); e.target.value = S.store; return; }
     if (Object.keys(S.edits).length || Object.keys(S.setEdits).length) { if (!confirm('You have unsaved changes for this store. Switch anyway and lose them?')) { e.target.value = S.store; return; } }
     S.store = e.target.value; try { localStorage.setItem('counter_store', S.store); } catch (x) {}
-    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null; MB.auto = null; PK.sel = null; PK.recv = null; PK.session = []; PK.boxes = null;
+    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null; MB.auto = null; PK.sel = null; PK.recv = null; PK.session = []; PK.boxes = null; FM.forms = null; FM.view = 'list';
     $('view').innerHTML = '<div class="spin">Loading…</div>';
     try { await loadStore(); renderShell(); } catch (x) { fail(x); }
   });
   renderView();
+}
+
+// ---------------------------------------------------------------------------
+// Forms: associates fill a form and press Submit; it is saved and emailed (send-receipt, kind 'form').
+// Owners and managers add, change, reorder and delete fields. A "link" form opens an outside form here.
+// ---------------------------------------------------------------------------
+var FM = { forms: null, subs: null, view: 'list', cur: null, draft: null, err: '', busy: false };
+var FORM_TYPES = [['text', 'Short answer'], ['textarea', 'Paragraph'], ['number', 'Number or quantity'], ['choice', 'Pick one'], ['checkboxes', 'Pick any (checkboxes)'],
+  ['dropdown', 'Dropdown'], ['date', 'Date'], ['phone', 'Phone'], ['email', 'Email'], ['heading', 'Section heading']];
+function fmHasOpts(t) { return t === 'choice' || t === 'checkboxes' || t === 'dropdown'; }
+async function loadForms() {
+  var q = sb.from('pos_forms').select('*').order('sort').order('id');
+  FM.forms = await run(q);
+  FM.subs = await run(sb.from('pos_form_submissions').select('id,form_id,form_name,submitted_by_name,email_to,email_ok,email_error,created_at').eq('store_id', S.store).order('created_at', { ascending: false }).limit(40));
+}
+async function renderForms() {
+  if (!FM.forms) {
+    $('view').innerHTML = '<div class="spin">Loading forms…</div>';
+    try { await loadForms(); } catch (e) {
+      if (/pos_forms|relation|does not exist|schema cache/i.test(e.message || '')) { $('view').innerHTML = '<h1>Forms</h1><div class="danger"><b>Forms aren’t set up yet</b><div class="sub">Run 49_counter_forms.sql in Supabase.</div></div>'; return; }
+      throw e;
+    }
+  }
+  if (FM.view === 'fill' && FM.cur) return FM.cur.kind === 'link' ? fmRenderLink() : fmRenderFill();
+  if (FM.view === 'edit' && FM.draft && isAdmin()) return fmRenderEdit();
+  FM.view = 'list'; fmRenderList();
+}
+function fmWhen(ts) { var d = new Date(ts); return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+function fmRenderList() {
+  var shown = FM.forms.filter(function (f) { return f.active || isAdmin(); });
+  var card = function (f) {
+    var who = f.kind === 'link' ? 'Opens the outside form here' : 'Emails ' + (f.email_to || 'nobody yet');
+    return '<section class="card" style="display:flex;flex-direction:column;gap:8px;flex:1 1 300px;min-width:0;max-width:520px">' +
+      '<div class="row" style="justify-content:space-between;gap:8px"><h2>' + esc(f.name) + '</h2>' + (f.active ? '' : '<span class="tag">Hidden</span>') + '</div>' +
+      (f.description ? '<div class="sub" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">' + esc(f.description) + '</div>' : '') +
+      '<div class="sub" style="font-size:12px">' + esc(who) + '</div>' +
+      '<div class="row" style="gap:8px;margin-top:auto"><button class="btn y" style="flex:1" data-act="fmOpen" data-id="' + f.id + '">' + (f.kind === 'link' ? 'Open' : 'Fill out') + '</button>' +
+      (isAdmin() ? '<button class="btn" data-act="fmEdit" data-id="' + f.id + '">Edit</button>' : '') + '</div></section>';
+  };
+  var subs = FM.subs || [];
+  $('view').innerHTML =
+    '<div class="row" style="justify-content:space-between"><div style="display:flex;flex-direction:column;gap:4px"><h1>Forms</h1><div class="sub">Fill one out and press Submit. It is saved and emailed to the right person, with the store and your name filled in.</div></div>' +
+    (isAdmin() ? '<button class="btn y" data-act="fmNew">+ New form</button>' : '') + '</div>' +
+    '<div class="row" style="align-items:stretch;gap:14px">' + (shown.length ? shown.map(card).join('') : '<div class="sub">No forms yet.</div>') + '</div>' +
+    '<section class="card" style="display:flex;flex-direction:column;gap:10px"><h2>Sent from ' + esc(storeLabel(S.store)) + '</h2>' +
+    (subs.length ? rtable([{ k: function (x) { return fmWhen(x.created_at); }, h: 'When' }, { k: 'form_name', h: 'Form' }, { k: 'submitted_by_name', h: 'By' },
+      { k: function (x) { return x.email_ok ? '<span class="tag g">Emailed</span>' : x.email_ok === false ? '<span class="tag o" title="' + esc(x.email_error || '') + '">Not emailed</span>' : '<span class="tag">Sending…</span>'; }, h: 'Email', html: true },
+      { k: function (x) { return '<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-act="fmView" data-id="' + x.id + '">View</button>' + (x.email_ok ? '' : '<button class="btn sm" data-act="fmResend" data-id="' + x.id + '">Send again</button>') + '</span>'; }, h: '', html: true }], subs)
+      : '<div class="sub">Nothing sent from this store yet.</div>') + '</section>';
+}
+
+// ---- filling a form ----
+function fmField(f) {
+  var id = 'ff_' + f.id, req = f.required ? ' <b style="color:var(--y)" aria-hidden="true">*</b>' : '';
+  var help = f.help ? '<div class="sub" style="font-size:12px">' + esc(f.help) + '</div>' : '';
+  if (f.type === 'heading') return '<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><h2 style="color:var(--y)">' + esc(f.label) + '</h2>' + help + '</div>';
+  var lab = '<div style="font-weight:700">' + esc(f.label) + req + '</div>' + help, inner = '';
+  var other = function (name) { return f.other ? '<div class="fld" style="margin-top:4px"><input id="' + id + '_other" placeholder="Other (type it here)" aria-label="' + esc(f.label) + ': other" autocomplete="off"></div>' : ''; };
+  if (f.type === 'textarea') inner = '<textarea id="' + id + '" rows="3" class="fmta" aria-label="' + esc(f.label) + '"></textarea>';
+  else if (f.type === 'choice' || f.type === 'checkboxes') {
+    var t = f.type === 'choice' ? 'radio' : 'checkbox';
+    inner = '<div role="' + (t === 'radio' ? 'radiogroup' : 'group') + '" aria-label="' + esc(f.label) + '" style="display:flex;flex-wrap:wrap;gap:6px 18px">' + (f.options || []).map(function (o, i) {
+      return '<label style="display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer"><input type="' + t + '" name="' + id + '" value="' + esc(o) + '" style="width:20px;height:20px;accent-color:var(--y)">' + esc(o) + '</label>';
+    }).join('') + '</div>' + other();
+  } else if (f.type === 'dropdown') {
+    inner = '<select class="sel" id="' + id + '" aria-label="' + esc(f.label) + '"><option value="">Choose…</option>' + (f.options || []).map(function (o) { return '<option>' + esc(o) + '</option>'; }).join('') + '</select>' + other();
+  } else {
+    var ty = f.type === 'number' ? 'text" inputmode="decimal' : f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : f.type === 'date' ? 'date' : 'text';
+    inner = '<div class="fld" style="max-width:' + (f.type === 'number' ? '160px' : f.type === 'date' ? '220px' : '520px') + '"><input id="' + id + '" type="' + ty + '" aria-label="' + esc(f.label) + '" autocomplete="off"></div>';
+  }
+  return '<div class="fmq" data-fid="' + esc(f.id) + '" style="display:flex;flex-direction:column;gap:6px">' + lab + inner + '<div class="fmerr" style="color:var(--pink);font-size:12px;font-weight:700"></div></div>';
+}
+function fmRenderFill() {
+  var f = FM.cur, me = ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() || S.user.email;
+  $('view').innerHTML =
+    '<div class="row"><button class="btn sm" data-act="fmBack">← Forms</button></div>' +
+    '<section class="card" style="display:flex;flex-direction:column;gap:12px;max-width:860px">' +
+      '<h1>' + esc(f.name) + '</h1>' + (f.description ? '<div class="sub" style="white-space:pre-wrap;font-size:14px">' + esc(f.description) + '</div>' : '') +
+      '<div class="row" style="gap:8px"><span class="tag y">' + esc(storeLabel(S.store)) + '</span><span class="tag">' + esc(me) + '</span><span class="tag">' + esc(new Date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })) + '</span></div>' +
+      '<form id="fmForm" novalidate style="display:flex;flex-direction:column;gap:14px">' + (f.fields || []).map(fmField).join('') +
+      '<div id="fmMsg"></div><div class="row" style="gap:8px;justify-content:flex-end"><button type="button" class="btn" data-act="fmBack">Cancel</button><button type="button" class="btn y" id="fmSubmit" data-act="fmSubmit">Submit</button></div></form>' +
+    '</section>';
+}
+function fmAnswers() {
+  var out = {}, bad = null;
+  (FM.cur.fields || []).forEach(function (f) {
+    if (f.type === 'heading') return;
+    var id = 'ff_' + f.id, v = null, oth = $(id + '_other') ? $(id + '_other').value.trim() : '';
+    if (f.type === 'choice') { var r = document.querySelector('input[name="' + id + '"]:checked'); v = r ? r.value : (oth ? 'Other: ' + oth : null); }
+    else if (f.type === 'checkboxes') { v = Array.prototype.map.call(document.querySelectorAll('input[name="' + id + '"]:checked'), function (x) { return x.value; }); if (oth) v.push('Other: ' + oth); if (!v.length) v = null; }
+    else if (f.type === 'dropdown') { v = $(id).value || (oth ? 'Other: ' + oth : null); }
+    else { v = $(id) ? $(id).value.trim() : ''; if (v === '') v = null; }
+    var box = document.querySelector('.fmq[data-fid="' + f.id + '"]'), err = '';
+    if (v == null && f.required) err = 'Fill this in';
+    else if (v != null && f.type === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) err = 'Enter a valid email';
+    else if (v != null && f.type === 'number' && isNaN(Number(String(v).replace(/[$,]/g, '')))) err = 'Enter a number';
+    if (box) box.querySelector('.fmerr').textContent = err;
+    if (err && !bad) bad = box;
+    if (v != null) out[f.id] = v;
+  });
+  return { answers: out, bad: bad };
+}
+async function fmSend(id) {
+  var r; try { r = await sb.functions.invoke('send-receipt', { body: { kind: 'form', submission_id: id } }); } catch (e) { r = { error: e }; }
+  if (r.error) {
+    var msg = await fnError(r.error);
+    if (r.error.name === 'FunctionsFetchError' || /Failed to send a request/i.test(msg)) msg = 'Couldn’t reach the send-receipt function in Supabase.';
+    return { ok: false, error: msg };
+  }
+  if (r.data && r.data.error) return { ok: false, error: r.data.error };
+  return { ok: true, to: r.data && r.data.to };
+}
+function fmRenderLink() {
+  var f = FM.cur, u = String(f.link_url || '');
+  var src = /forms\.(cloud\.microsoft|office\.com)/i.test(u) && !/[?&]embed=true/i.test(u) ? u + (u.indexOf('?') > -1 ? '&' : '?') + 'embed=true' : u;
+  $('view').innerHTML =
+    '<div class="row"><button class="btn sm" data-act="fmBack">← Forms</button></div>' +
+    '<section class="card" style="display:flex;flex-direction:column;gap:12px;max-width:980px">' +
+      '<div class="row" style="justify-content:space-between;gap:10px"><h1>' + esc(f.name) + '</h1><a class="btn y" href="' + esc(u) + '" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;text-decoration:none">Open in a new tab ↗</a></div>' +
+      (f.description ? '<div class="sub" style="white-space:pre-wrap;font-size:14px">' + esc(f.description) + '</div>' : '') +
+      '<iframe src="' + esc(src) + '" title="' + esc(f.name) + '" style="width:100%;height:min(1100px,80vh);border:0;border-radius:12px;background:#fff" allow="clipboard-write"></iframe>' +
+      '<div class="sub" style="font-size:12px">If the form doesn’t show here, use Open in a new tab.</div></section>';
+}
+
+// ---- editing a form (owners and managers) ----
+function fmNewId(fields) { var n = 0; (fields || []).forEach(function (f) { var m = /^f(\d+)$/.exec(f.id || ''); if (m) n = Math.max(n, Number(m[1])); }); return 'f' + (n + 1); }
+function fmRead() {
+  var D = FM.draft; if (!D || !$('fe_name')) return;
+  D.name = $('fe_name').value; D.description = $('fe_desc').value; D.active = $('fe_active').checked;
+  if ($('fe_to')) D.email_to = $('fe_to').value; if ($('fe_link')) D.link_url = $('fe_link').value;
+  D.fields.forEach(function (f, i) {
+    if (!$('fe_label_' + i)) return;
+    f.type = $('fe_type_' + i).value; f.label = $('fe_label_' + i).value; f.help = $('fe_help_' + i).value;
+    f.required = !!($('fe_req_' + i) && $('fe_req_' + i).checked);
+    if ($('fe_opts_' + i)) f.options = $('fe_opts_' + i).value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+    f.other = !!($('fe_other_' + i) && $('fe_other_' + i).checked);
+  });
+}
+function fmRenderEdit() {
+  var D = FM.draft, isLink = D.kind === 'link';
+  var row = function (f, i) {
+    var head = f.type === 'heading';
+    return '<div class="card" style="display:flex;flex-direction:column;gap:8px;padding:12px 14px;' + (head ? 'border-color:rgba(var(--y-rgb),0.45)' : '') + '">' +
+      '<div class="row" style="gap:8px;flex-wrap:nowrap;align-items:flex-end">' +
+        '<span style="display:flex;flex-direction:column;gap:2px"><button class="btn sm" style="height:26px;padding:0 8px" data-act="fmMove" data-i="' + i + '" data-d="-1" aria-label="Move up"' + (i === 0 ? ' disabled' : '') + '>▲</button><button class="btn sm" style="height:26px;padding:0 8px" data-act="fmMove" data-i="' + i + '" data-d="1" aria-label="Move down"' + (i === D.fields.length - 1 ? ' disabled' : '') + '>▼</button></span>' +
+        '<label class="lb" style="flex:0 0 190px"><span>Type</span><select class="sel" id="fe_type_' + i + '" data-fetype="' + i + '">' + FORM_TYPES.map(function (t) { return '<option value="' + t[0] + '"' + (f.type === t[0] ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select></label>' +
+        '<label class="lb" style="flex:1;min-width:0"><span>' + (head ? 'Heading' : 'Question') + '</span><span class="fld"><input id="fe_label_' + i + '" value="' + esc(f.label || '') + '" autocomplete="off"></span></label>' +
+        (head ? '' : '<label style="display:flex;align-items:center;gap:6px;height:44px;cursor:pointer;white-space:nowrap"><input type="checkbox" id="fe_req_' + i + '"' + (f.required ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:var(--y)">Required</label>') +
+        '<button class="btn sm red" data-act="fmDelField" data-i="' + i + '" aria-label="Delete ' + esc(f.label || 'field') + '">Delete</button></div>' +
+      '<label class="lb"><span>Help text (optional)</span><span class="fld"><input id="fe_help_' + i + '" value="' + esc(f.help || '') + '" autocomplete="off"></span></label>' +
+      (fmHasOpts(f.type) ? '<div class="row" style="gap:12px;align-items:flex-start"><label class="lb" style="flex:1 1 300px"><span>Choices, one per line</span><textarea class="fmta" id="fe_opts_' + i + '" rows="' + Math.min(8, Math.max(3, (f.options || []).length + 1)) + '">' + esc((f.options || []).join('\n')) + '</textarea></label>' +
+        '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-top:22px"><input type="checkbox" id="fe_other_' + i + '"' + (f.other ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:var(--y)">Allow “Other” with a typed answer</label></div>' : '') +
+    '</div>';
+  };
+  $('view').innerHTML =
+    '<div class="row" style="justify-content:space-between"><button class="btn sm" data-act="fmBack">← Forms</button>' +
+      '<span class="row" style="gap:8px">' + (D.id && isOwner() ? '<button class="btn red" data-act="fmDelete">Delete form</button>' : '') + '<button class="btn" data-act="fmBack">Cancel</button><button class="btn y" data-act="fmSave"' + (FM.busy ? ' disabled' : '') + '>' + (FM.busy ? 'Saving…' : 'Save form') + '</button></span></div>' +
+    '<section class="card" style="display:flex;flex-direction:column;gap:12px;max-width:980px">' +
+      '<h1>' + (D.id ? 'Edit form' : 'New form') + '</h1><div class="sub">Changes apply to every store.</div>' +
+      '<div class="row" style="gap:12px;align-items:flex-end"><label class="lb" style="flex:1 1 320px"><span>Form name</span><span class="fld"><input id="fe_name" value="' + esc(D.name || '') + '" autocomplete="off"></span></label>' +
+        '<div class="seg" role="group" aria-label="Form type" style="flex:0 0 320px"><button data-act="fmKind" data-v="form" class="' + (isLink ? '' : 'on') + '" aria-pressed="' + !isLink + '">Fill out here</button><button data-act="fmKind" data-v="link" class="' + (isLink ? 'on' : '') + '" aria-pressed="' + isLink + '">Outside form (link)</button></div>' +
+        '<label style="display:flex;align-items:center;gap:6px;height:44px;cursor:pointer"><input type="checkbox" id="fe_active"' + (D.active !== false ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:var(--y)">Show to associates</label></div>' +
+      '<label class="lb"><span>Description at the top</span><textarea class="fmta" id="fe_desc" rows="3">' + esc(D.description || '') + '</textarea></label>' +
+      (isLink ? '<label class="lb"><span>Web address of the outside form</span><span class="fld"><input id="fe_link" value="' + esc(D.link_url || '') + '" placeholder="https://" autocomplete="off"></span></label>'
+        : '<label class="lb"><span>Email it to (separate several with commas)</span><span class="fld"><input id="fe_to" value="' + esc(D.email_to || '') + '" placeholder="name@example.com" autocomplete="off"></span></label>') +
+    '</section>' +
+    (isLink ? '' : '<section style="display:flex;flex-direction:column;gap:10px;max-width:980px"><div class="row" style="justify-content:space-between"><h2>Fields <span class="sub">' + D.fields.length + '</span></h2><span class="sub">Store, associate and date are added automatically.</span></div>' +
+      D.fields.map(row).join('') +
+      '<div class="row" style="gap:8px"><button class="btn y" data-act="fmAddField" data-t="text">+ Add a question</button><button class="btn" data-act="fmAddField" data-t="number">+ Add a quantity</button><button class="btn" data-act="fmAddField" data-t="heading">+ Add a section heading</button></div></section>') +
+    (FM.err ? '<div class="danger" role="alert" style="max-width:980px"><b>' + esc(FM.err) + '</b></div>' : '');
+  Array.prototype.forEach.call(document.querySelectorAll('[data-fetype]'), function (el) {
+    el.addEventListener('change', function () { fmRead(); var f = D.fields[Number(el.dataset.fetype)]; if (fmHasOpts(f.type) && !(f.options || []).length) f.options = ['Yes', 'No']; fmRenderEdit(); });
+  });
+}
+function fmViewSub(s) {
+  var rows = [], pending = null;
+  (s.answers || []).forEach(function (a) {
+    if (a.type === 'heading') { pending = a.label; return; }
+    var v = a.value; if (v == null || v === '' || (Array.isArray(v) && !v.length)) return;
+    if (pending) { rows.push('<tr><td colspan="2" style="padding-top:12px;color:var(--y);font-weight:700">' + esc(pending) + '</td></tr>'); pending = null; }
+    rows.push('<tr><td class="sub" style="width:40%;vertical-align:top">' + esc(a.label) + '</td><td style="white-space:pre-wrap">' + esc(Array.isArray(v) ? v.join(', ') : a.type === 'date' ? fmtD(String(v)) : String(v)) + '</td></tr>');
+  });
+  S.modal = { type: 'fmSub' };
+  modal('<h2>' + esc(s.form_name) + '</h2><div class="sub">' + esc(fmWhen(s.created_at)) + ' · ' + esc(s.submitted_by_name || '') + ' · ' +
+    (s.email_ok ? 'emailed to ' + esc(s.email_to || '') : '<span style="color:var(--pink)">not emailed' + (s.email_error ? ': ' + esc(s.email_error) : '') + '</span>') + '</div>' +
+    '<div style="max-height:60vh;overflow:auto"><table class="t" style="width:100%"><tbody>' + (rows.join('') || '<tr><td class="sub">No answers.</td></tr>') + '</tbody></table></div>' +
+    '<div class="row" style="justify-content:flex-end;gap:8px">' + (s.email_ok ? '' : '<button class="btn y" data-act="fmResend" data-id="' + s.id + '">Send again</button>') + '<button class="btn" data-act="closeModal">Close</button></div>', 'wide');
 }
 
 function renderView() {
@@ -728,6 +918,7 @@ function renderView() {
   else if (S.tab === 'customers') { if (S.consView) renderConsign(); else renderCustomers(); }
   else if (S.tab === 'mailboxes') renderMailboxes();
   else if (S.tab === 'packages') renderPackages();
+  else if (S.tab === 'forms') renderForms();
   else { S.tab = 'counter'; renderCounter(); }
 }
 
@@ -1421,6 +1612,51 @@ function sqWatch(id, onUpdate) {
 // Events
 // ---------------------------------------------------------------------------
 var ACT = {
+  fmOpen: function (el) { FM.cur = FM.forms.find(function (f) { return f.id === Number(el.dataset.id); }); FM.view = 'fill'; renderForms(); window.scrollTo(0, 0); },
+  fmBack: async function () { if (S.modal) closeModal(); FM.view = 'list'; FM.cur = null; FM.draft = null; FM.err = ''; await loadForms(); renderForms(); },
+  fmNew: function () { FM.draft = { name: '', kind: 'form', description: '', email_to: '', link_url: '', active: true, fields: [{ id: 'f1', type: 'text', label: '' }] }; FM.err = ''; FM.view = 'edit'; renderForms(); },
+  fmEdit: function (el) { var f = FM.forms.find(function (x) { return x.id === Number(el.dataset.id); }); FM.draft = JSON.parse(JSON.stringify(f)); FM.draft.fields = FM.draft.fields || []; FM.err = ''; FM.view = 'edit'; renderForms(); },
+  fmKind: function (el) { fmRead(); FM.draft.kind = el.dataset.v; fmRenderEdit(); },
+  fmMove: function (el) { fmRead(); var i = Number(el.dataset.i), j = i + Number(el.dataset.d), a = FM.draft.fields; if (j < 0 || j >= a.length) return; var t = a[i]; a[i] = a[j]; a[j] = t; fmRenderEdit(); },
+  fmDelField: function (el) { fmRead(); FM.draft.fields.splice(Number(el.dataset.i), 1); fmRenderEdit(); },
+  fmAddField: function (el) {
+    fmRead(); FM.draft.fields.push({ id: fmNewId(FM.draft.fields), type: el.dataset.t, label: '' }); fmRenderEdit();
+    var i = FM.draft.fields.length - 1; if ($('fe_label_' + i)) { $('fe_label_' + i).focus(); if ($('fe_label_' + i).scrollIntoView) $('fe_label_' + i).scrollIntoView({ block: 'center' }); }
+  },
+  fmSave: async function () {
+    fmRead(); var D = FM.draft; FM.err = '';
+    D.fields = (D.fields || []).map(function (f) { var o = { id: f.id, type: f.type, label: String(f.label || '').trim() }; if (f.help && f.help.trim()) o.help = f.help.trim(); if (f.required && f.type !== 'heading') o.required = true;
+      if (fmHasOpts(f.type)) { o.options = f.options || []; if (f.other) o.other = true; } return o; });
+    FM.busy = true; fmRenderEdit();
+    var r = await sb.rpc('pos_save_form', { p: { id: D.id || null, name: D.name, kind: D.kind, description: D.description, email_to: D.email_to, link_url: D.link_url, fields: D.kind === 'link' ? [] : D.fields, active: D.active !== false } });
+    FM.busy = false;
+    if (r.error) { FM.err = r.error.message; return fmRenderEdit(); }
+    toast('Form saved'); FM.view = 'list'; FM.draft = null; await loadForms(); renderForms();
+  },
+  fmDelete: function () {
+    S.modal = { type: 'fmDel' };
+    modal('<h2>Delete ' + esc(FM.draft.name || 'this form') + '?</h2><div class="sub">It disappears from every store. Forms already sent stay in the history.</div><div class="row"><button class="btn" style="flex:1" data-act="closeModal">Keep it</button><button class="btn redf" style="flex:1" data-act="fmDeleteGo">Delete form</button></div>');
+  },
+  fmDeleteGo: async function () { await run(sb.rpc('pos_delete_form', { p_id: FM.draft.id })); closeModal(); toast('Form deleted'); FM.view = 'list'; FM.draft = null; await loadForms(); renderForms(); },
+  fmSubmit: async function (el) {
+    var a = fmAnswers();
+    if (a.bad) { $('fmMsg').innerHTML = '<div class="danger" role="alert"><b>Some answers need a look</b></div>'; if (a.bad.scrollIntoView) a.bad.scrollIntoView({ block: 'center' }); var inp = a.bad.querySelector('input,select,textarea'); if (inp) inp.focus(); return; }
+    el.disabled = true; el.textContent = 'Sending…'; $('fmMsg').innerHTML = '';
+    var r = await sb.rpc('pos_submit_form', { p_form: FM.cur.id, p_store: S.store, p_answers: a.answers });
+    if (r.error) { el.disabled = false; el.textContent = 'Submit'; $('fmMsg').innerHTML = '<div class="danger" role="alert"><b>' + esc(r.error.message) + '</b></div>'; return; }
+    var sent = await fmSend(r.data), name = FM.cur.name;
+    FM.view = 'list'; FM.cur = null; await loadForms(); renderForms(); window.scrollTo(0, 0);
+    if (sent.ok) toast(name + ' sent to ' + sent.to);
+    else toast(name + ' was saved but not emailed: ' + sent.error + ' Use Send again.', true);
+  },
+  fmResend: async function (el) {
+    el.disabled = true; var t = el.textContent; el.textContent = 'Sending…';
+    var sent = await fmSend(Number(el.dataset.id));
+    if (S.modal && S.modal.type === 'fmSub') closeModal();
+    await loadForms(); renderForms();
+    if (sent.ok) toast('Sent to ' + sent.to); else toast('Not sent: ' + sent.error, true);
+  },
+  fmView: async function (el) { var rows = await run(sb.from('pos_form_submissions').select('*').eq('id', Number(el.dataset.id)).limit(1)); if (rows[0]) fmViewSub(rows[0]); },
   tab: function (el) { S.consView = false; S.tab = el.dataset.tab; try { localStorage.setItem('counter_tab', S.tab); } catch (e) {} renderShell(); },
   signout: async function () { await sb.auth.signOut(); location.reload(); },
   dept: function (el) { S.dept = Number(el.dataset.id); S.q = ''; S.page = 0; S.deptMode = null; if ($('search')) $('search').value = ''; renderDeptNav(); renderDeptHead(); renderTable(); },
