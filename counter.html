@@ -3138,7 +3138,12 @@ async function renderConsRep() {
   var R = rxRange(), want = 'cons' + JSON.stringify([rxStores(), R]); S.rxWant = want;
   $('view').innerHTML = rxHead(rxWho() + ' · ' + esc(salDates(R.from, R.to)) + ' · what each consignor sold and is owed', rxPeriodCtl() + rxStoreCtl());
   rxWire(renderConsRep);
-  try { var r = await run(sb.rpc('pos_rep_consign', { p_stores: rxStores(), p_from: R.from, p_to: R.to })); if (S.rxWant !== want) return; S.rxData = r; drawConsRep(r); }
+  try {
+    var both = await Promise.all([run(sb.rpc('pos_rep_consign', { p_stores: rxStores(), p_from: R.from, p_to: R.to })),
+      sb.from('pos_consign_statement_sends').select('store_id,dept,sent_to,check_number,ok,error,created_at').in('store_id', rxStores()).eq('period_from', R.from).eq('period_to', R.to)
+        .order('created_at', { ascending: false }).then(function (x) { return x.error ? [] : (x.data || []); }, function () { return []; })]);
+    if (S.rxWant !== want) return; S.rxData = both[0]; S.rxSends = both[1]; drawConsRep(both[0]);
+  }
   catch (e) { rxFail(e, '46_counter_more_reports.sql'); }
 }
 function consCalc(s) {
@@ -3159,8 +3164,10 @@ function drawConsRep(r) {
     { k: function (s) { return esc(s.supplier) + (s.consignor_id ? '' : '<div class="sub" style="color:var(--pink)">No supplier on file at this store with this name</div>'); }, h: 'Consignor', html: true },
     { k: 'qty', h: 'Items', f: 'n' }, { k: 'sold', h: 'Sold', f: '$' }, { k: function (s) { return s.store_pct + '%'; }, h: 'Store keeps', r: true }, { k: 'share', h: 'Store share', f: '$' }, { k: 'owed', h: 'Owed', f: '$' },
     { k: function (s) { return fmtD(consDue(r, s.store_id)); }, h: 'Pay by' },
-    { k: function (s) { return '<button class="btn sm" data-act="rxConsPrint" data-i="' + sup.indexOf(s) + '">Statement</button>'; }, h: '', html: true }]), active) : '<div class="sub">No consignment sales in this period.</div>',
-    active.length ? rxCsvBtn('cons') : '');
+    { k: function (s) { var e = consSent(s); return e ? (e.ok ? '<span style="color:var(--green)">' + esc(fmtD(String(e.created_at).slice(0, 10))) + '</span><div class="sub">' + esc(e.sent_to || '') + (e.check_number ? ' · check #' + esc(e.check_number) : '') + '</div>'
+        : '<span style="color:var(--pink)">Not sent</span><div class="sub">' + esc(e.error || '') + '</div>') : '<span class="sub">—</span>'; }, h: 'Emailed', html: true },
+    { k: function (s) { var i = sup.indexOf(s); return '<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-act="rxConsPrint" data-i="' + i + '">Statement</button><button class="btn sm" data-act="rxConsEmail" data-i="' + i + '">Email</button></span>'; }, h: '', html: true }]), active) : '<div class="sub">No consignment sales in this period.</div>',
+    active.length ? '<span class="row" style="gap:8px"><button class="btn sm y" data-act="rxConsEmailAll">Email all statements</button>' + rxCsvBtn('cons') + '</span>' : '');
   var y = sup.filter(function (s) { return Number(s.year_sold) !== 0; }).sort(function (a, b) { return b.year_owed - a.year_owed; });
   if (y.length) html += rxSec(r.year + ' so far (for 1099s)', rtable([{ k: function (s) { return rxStoreName(s.store_id); }, h: 'Store' }, { k: 'supplier', h: 'Consignor' }, { k: 'year_sold', h: 'Sold this year', f: '$' }, { k: 'year_owed', h: 'Their share this year', f: '$' },
     { k: function (s) { return s.year_owed >= 600 ? '<b style="color:var(--y)">$600 or more: ask your accountant about a 1099</b>' : ''; }, h: '', html: true }], y), rxCsvBtn('cons1099'));
@@ -3178,6 +3185,65 @@ function consStatement(s) {
     '<table style="margin:14px 0 0 auto;min-width:260px"><tr><td>Total sold</td><td align="right">' + m$(s.sold) + '</td></tr><tr><td>Store keeps (' + s.store_pct + '%)</td><td align="right">−' + m$(s.share) + '</td></tr>' +
     '<tr><td><b>Paid to you</b></td><td align="right"><b>' + m$(s.owed) + '</b></td></tr><tr><td>Paid by</td><td align="right">' + esc(fmtD(consDue(r, s.store_id))) + '</td></tr></table>' +
     '<div style="margin-top:12px;color:#555">' + esc(r.year) + ' so far: sold ' + m$(s.year_sold) + ', your share ' + m$(s.year_owed) + '. Amounts are before sales tax.</div></div>';
+}
+
+// the latest email of this consignor's statement for the period shown
+function consSent(s) { return (S.rxSends || []).find(function (e) { return e.store_id === s.store_id && e.dept === s.dept; }) || null; }
+var EMAIL_OK = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+function consEmailModal(i) {
+  var s = S.rxCons[i]; if (!s) return; var r = S.rxData;
+  S.modal = { type: 'consEmail', i: i };
+  modal('<h2>Email statement</h2><div class="sub">' + esc(s.business_name || s.supplier) + ' · ' + esc(salDates(r.from, r.to)) + ' · paid to them <b>' + m$(s.owed) + '</b>. Sent from ' + esc(storeLabel(s.store_id)) + '’s email address.</div>' +
+    '<label class="lb"><span>Send to</span><span class="fld"><input id="ceTo" type="email" value="' + esc(s.email || '') + '" autocomplete="off" placeholder="consignor@example.com"></span></label>' +
+    '<label class="lb"><span>Check number (optional)</span><span class="fld"><input id="ceCheck" maxlength="20" autocomplete="off" placeholder="1042"></span></label>' +
+    '<label class="lb"><span>Note (optional)</span><span class="fld"><textarea id="ceNote" rows="2" maxlength="500" placeholder="Thanks for another great month!" style="color-scheme:dark"></textarea></span></label>' +
+    '<div class="sub">Without a check number, the email says it will be paid by ' + esc(fmtD(consDue(r, s.store_id))) + '.</div>' +
+    '<div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" data-act="closeModal">Cancel</button><button class="btn" data-act="rxConsPrint" data-i="' + i + '">Preview</button><button class="btn y" data-act="rxConsEmailGo">Send</button></div>');
+}
+async function consSend(s, to, check, note) {
+  var R = S.rxData, res;
+  try { res = await sb.functions.invoke('send-receipt', { body: { kind: 'consign_statement', store: s.store_id, dept: s.dept, from: R.from, to_date: R.to, to: to, check: check || null, note: note || null } }); } catch (e) { res = { error: e }; }
+  return await fnError(res);
+}
+async function consEmailGo() {
+  var M = S.modal, s = M && S.rxCons[M.i]; if (!s) return;
+  var to = ($('ceTo').value || '').trim(); if (!EMAIL_OK.test(to)) return toast('Enter the consignor’s email', true);
+  var b = document.querySelector('[data-act="rxConsEmailGo"]'); if (b) { b.disabled = true; b.textContent = 'Sending…'; }
+  var err = await consSend(s, to, $('ceCheck').value.trim(), $('ceNote').value.trim());
+  if (err) { if (b) { b.disabled = false; b.textContent = 'Send'; } return toast(err, true); }
+  closeModal(); toast('Statement emailed to ' + to); renderConsRep();
+}
+function consEmailAllModal() {
+  var r = S.rxData, list = S.rxCons.map(function (s, i) { return { s: s, i: i }; }).filter(function (x) { return Number(x.s.sold) !== 0; });
+  S.modal = { type: 'consAll' };
+  modal('<h2>Email all statements</h2><div class="sub">' + esc(salDates(r.from, r.to)) + '. Each consignor gets their own statement from their store’s email address. Already emailed ones are unticked.</div>' +
+    '<div class="tablebox" style="max-height:52vh;overflow:auto"><table class="t"><thead><tr><th scope="col"><span class="sr">Send</span></th><th scope="col">Consignor</th><th scope="col" class="r">Paid to them</th><th scope="col">Email</th><th scope="col">Check #</th><th scope="col"><span class="sr">Status</span></th></tr></thead><tbody>' +
+    list.map(function (x) { var s = x.s, sent = consSent(s), on = !!s.email && !(sent && sent.ok);
+      return '<tr data-ci="' + x.i + '"><td><input type="checkbox" class="ceOn" aria-label="Send to ' + esc(s.supplier) + '"' + (on ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"></td>' +
+        '<td>' + esc(s.supplier) + (rx().all ? '<div class="sub">' + esc(storeLabel(s.store_id)) + '</div>' : '') + (sent && sent.ok ? '<div class="sub" style="color:var(--green)">Emailed ' + esc(fmtD(String(sent.created_at).slice(0, 10))) + '</div>' : '') + '</td>' +
+        '<td class="r">' + m$(s.owed) + '</td><td><span class="fld"><input class="ceTo" type="email" value="' + esc(s.email || '') + '" aria-label="Email for ' + esc(s.supplier) + '" style="min-width:190px"></span></td>' +
+        '<td><span class="fld"><input class="ceCheck" maxlength="20" aria-label="Check number for ' + esc(s.supplier) + '" style="width:90px"></span></td><td class="ceSt sub"></td></tr>'; }).join('') + '</tbody></table></div>' +
+    '<label class="lb"><span>Note for everyone (optional)</span><span class="fld"><textarea id="ceNoteAll" rows="2" maxlength="500" style="color-scheme:dark"></textarea></span></label>' +
+    '<div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" data-act="closeModal">Close</button><button class="btn y" data-act="rxConsEmailAllGo">Send</button></div>', 'wide');
+}
+async function consEmailAllGo() {
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#modalRoot tr[data-ci]')).filter(function (tr) { return tr.querySelector('.ceOn').checked; });
+  if (!rows.length) return toast('Tick at least one consignor', true);
+  var bad = rows.filter(function (tr) { return !EMAIL_OK.test(tr.querySelector('.ceTo').value.trim()); });
+  if (bad.length) { bad.forEach(function (tr) { tr.querySelector('.ceSt').textContent = 'Add an email'; }); return toast('Add an email for every ticked consignor', true); }
+  var b = document.querySelector('[data-act="rxConsEmailAllGo"]'); b.disabled = true; b.textContent = 'Sending…';
+  var note = $('ceNoteAll').value.trim(), sent = 0, failed = 0;
+  for (var k = 0; k < rows.length; k++) {
+    var tr = rows[k], s = S.rxCons[Number(tr.dataset.ci)], st = tr.querySelector('.ceSt'); st.textContent = 'Sending…';
+    var err = await consSend(s, tr.querySelector('.ceTo').value.trim(), tr.querySelector('.ceCheck').value.trim(), note);
+    if (err) { failed++; st.innerHTML = '<span style="color:var(--pink)">' + esc(err) + '</span>'; } else { sent++; st.innerHTML = '<span style="color:var(--green)">Sent</span>'; tr.querySelector('.ceOn').checked = false; }
+  }
+  b.disabled = false; b.textContent = 'Send';
+  toast(sent + ' statement' + (sent === 1 ? '' : 's') + ' emailed' + (failed ? ', ' + failed + ' not sent' : ''), !!failed);
+  var R = rxRange();
+  S.rxSends = await sb.from('pos_consign_statement_sends').select('store_id,dept,sent_to,check_number,ok,error,created_at').in('store_id', rxStores()).eq('period_from', R.from).eq('period_to', R.to)
+    .order('created_at', { ascending: false }).then(function (x) { return x.data || []; }, function () { return S.rxSends; });
+  if (!failed) { closeModal(); drawConsRep(S.rxData); }
 }
 
 // ---- Mailboxes
@@ -3408,6 +3474,10 @@ Object.assign(ACT, {
   rxYear: function (el) { rx().year = Number(el.dataset.v); renderReports(); },
   rxCsv: function (el) { rxCsv(el.dataset.w); },
   rxConsPrint: function (el) { var x = S.rxCons[Number(el.dataset.i)]; if (x) printHtml(consStatement(x), true); },
+  rxConsEmail: function (el) { consEmailModal(Number(el.dataset.i)); },
+  rxConsEmailGo: consEmailGo,
+  rxConsEmailAll: consEmailAllModal,
+  rxConsEmailAllGo: consEmailAllGo,
   rxSaveCount: async function (el) {
     el.disabled = true;
     try { var r = await run(sb.rpc('pos_save_stock_count', { p_stores: rxStores() })); toast('Count saved: ' + r.map(function (x) { return storeLabel(x.store_id) + ' ' + x.items + ' products'; }).join(', ')); rx().inv = r[0] ? r[0].date : ''; renderReports(); }
