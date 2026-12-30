@@ -236,6 +236,7 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 #salBody table.t{min-width:0;border:0;background:transparent;border-radius:0}
 #salBody table.t th,#salBody table.t td{padding:8px 10px}
 #salBody .card .tablebox{margin:0 -6px}
+.t tr.tot td{border-top:1px solid rgba(255,255,255,0.25)}
 .skpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
 .skpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;min-width:0}
 .skpi b{font-size:22px}
@@ -471,7 +472,8 @@ var SECTIONS = [
   { id: 'tax', label: 'Tax and register', groups: [
     { title: 'Sales tax', note: 'Which departments are taxed is set per store on the Products screen, since state rules differ.', cols: ['Value'], rows: [
       { label: 'Sales tax ID', inputs: [{ k: 'sales_tax_id', type: 'text' }] },
-      { label: 'Sales tax rate', inputs: [{ k: 'sales_tax_rate', suf: '%', type: 'num' }] }] },
+      { label: 'Sales tax rate', inputs: [{ k: 'sales_tax_rate', suf: '%', type: 'num' }] },
+      { label: 'Parts of the rate', help: 'Optional, for the Sales tax report: each part and its %, separated by semicolons. For example: Colorado 2.9; RTD 1; Cultural District 0.1; Denver 4.81', inputs: [{ k: 'tax_breakdown', type: 'text' }] }] },
     { title: 'Register', cols: ['Amount'], rows: [
       { label: 'Starting float', help: 'Counted when the register is opened.', inputs: [money('register_float')] },
       { label: 'Over/short limit per day', help: 'A register that closes over or short by more than this emails the store’s managers and the owners, and fails the Cash gate on Goals.', inputs: [money('cash_os_limit')] }] }] },
@@ -2847,9 +2849,9 @@ function comVoidModal(id) {
 }
 function repTabs() {
   if (!isOwner()) return '';
-  return '<div class="seg reptabs" role="tablist" aria-label="Report"><button role="tab" data-act="repView" data-v="day" class="' + (S.repView !== 'sales' && S.repView !== 'commission' ? 'on' : '') + '" aria-selected="' + (S.repView !== 'sales' && S.repView !== 'commission') + '">Day summary</button>' +
-    '<button role="tab" data-act="repView" data-v="sales" class="' + (S.repView === 'sales' ? 'on' : '') + '" aria-selected="' + (S.repView === 'sales') + '">Sales</button>' +
-    '<button role="tab" data-act="repView" data-v="commission" class="' + (S.repView === 'commission' ? 'on' : '') + '" aria-selected="' + (S.repView === 'commission') + '">Commission</button></div>';
+  var cur = REP_VIEWS.some(function (v) { return v[0] === S.repView; }) ? S.repView : 'day';
+  return '<div class="seg reptabs" role="tablist" aria-label="Report" style="flex-wrap:wrap">' + REP_VIEWS.map(function (v) {
+    return '<button role="tab" data-act="repView" data-v="' + v[0] + '" class="' + (cur === v[0] ? 'on' : '') + '" aria-selected="' + (cur === v[0]) + '">' + v[1] + '</button>'; }).join('') + '</div>';
 }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function dAdd(s, n) { var d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return ymd(d); }
@@ -2985,9 +2987,361 @@ async function salEmailGo() {
   if (err) { if (b) { b.disabled = false; b.textContent = 'Send'; } return toast(err, true); }
   closeModal(); toast('Sent to ' + to); renderSales();
 }
+// ---------------------------------------------------------------------------
+// More owner reports: sales tax, inventory, consignment, mailboxes, store credit, card deposits,
+// discounts & voids, year in review. Each has the same header: period or date, this store / all stores, CSV.
+// ---------------------------------------------------------------------------
+var REP_VIEWS = [['day', 'Day summary'], ['sales', 'Sales'], ['tax', 'Sales tax'], ['inventory', 'Inventory'], ['consign', 'Consignment'], ['mailboxes', 'Mailboxes'],
+  ['credit', 'Store credit'], ['cards', 'Card deposits'], ['audit', 'Discounts & voids'], ['year', 'Year in review'], ['commission', 'Commission']];
+function rxPhone(p) { var d = String(p || '').replace(/\D/g, '').slice(-10); return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(p || ''); }
+function m$(v) { return $c(Math.round(Number(v || 0) * 100)); }
+function rnum(v) { return Number(v || 0).toLocaleString(); }
+function rx() {
+  if (!S.rx) { var t = todayLocal(); S.rx = { preset: 'lastmonth', from: t, to: t, all: false, year: Number(t.slice(0, 4)), asof: t, inv: '' }; }
+  return S.rx;
+}
+function rxStores(single) { return rx().all && !single ? S.myStores.slice() : [S.store]; }
+function rxRange() { var x = rx(), R = salRange(x.preset, x.from, x.to); return { from: R.from, to: R.to }; }
+function rxPeriodCtl() {
+  var x = rx(), R = rxRange();
+  return '<div class="seg salseg" role="group" aria-label="Period">' + SAL_PRESETS.map(function (p) {
+    return '<button data-act="rxPreset" data-v="' + p[0] + '" class="' + (x.preset === p[0] ? 'on' : '') + '" aria-pressed="' + (x.preset === p[0]) + '">' + p[1] + '</button>'; }).join('') + '</div>' +
+    (x.preset === 'custom' ? '<div class="row" style="gap:8px"><label class="fld" style="width:auto"><input id="rxFrom" type="date" value="' + esc(R.from) + '" aria-label="From" style="color-scheme:dark"></label><span class="sub">to</span>' +
+      '<label class="fld" style="width:auto"><input id="rxTo" type="date" value="' + esc(R.to) + '" aria-label="To" style="color-scheme:dark"></label></div>' : '');
+}
+function rxStoreCtl(single) {
+  if (single || S.myStores.length < 2) return '';
+  var a = rx().all;
+  return '<div class="seg salstores" role="group" aria-label="Stores"><button data-act="rxAll" data-v="0" class="' + (!a ? 'on' : '') + '" aria-pressed="' + !a + '">This store</button>' +
+    '<button data-act="rxAll" data-v="1" class="' + (a ? 'on' : '') + '" aria-pressed="' + a + '">All stores</button></div>';
+}
+function rxHead(sub, ctl) {
+  return '<div class="row" style="align-items:flex-start;flex-wrap:wrap;gap:12px"><div style="display:flex;flex-direction:column;gap:6px;flex:1 1 420px;min-width:0"><h1>Reports</h1>' + repTabs() +
+    '<div class="sub">' + sub + '</div></div><div style="margin-left:auto;display:flex;flex-direction:column;gap:8px;align-items:flex-end">' + ctl + '</div></div><div id="rxBody"><div class="spin">Loading…</div></div>';
+}
+function rxWire(redraw) {
+  if ($('rxFrom')) ['rxFrom', 'rxTo'].forEach(function (id) { $(id).addEventListener('change', function () { var x = rx(); x.from = $('rxFrom').value; x.to = $('rxTo').value; if (x.from && x.to) redraw(); }); });
+}
+function rxWho(single) { return rx().all && !single ? 'All stores' : esc(storeLabel(S.store)); }
+function rxStoreName(id) { return storeLabel(id); }
+// a table from column specs: { k, h, f: '$' | 'n' | 'd' | 't' | '%', r: right-aligned }
+function rtable(cols, rows, total) {
+  var cell = function (col, row) {
+    var v = typeof col.k === 'function' ? col.k(row) : row[col.k];
+    if (col.f === '$') return m$(v); if (col.f === 'n') return rnum(v); if (col.f === '%') return (v == null ? '—' : Math.round(Number(v)) + '%');
+    if (col.f === 'd') return v ? esc(fmtD(String(v).slice(0, 10))) : '—';
+    return col.html ? v : esc(v == null || v === '' ? '—' : String(v));
+  };
+  return '<div class="tablebox"><table class="t"><thead><tr>' + cols.map(function (c) { return '<th scope="col"' + (c.r || c.f === '$' || c.f === 'n' || c.f === '%' ? ' class="r"' : '') + '>' + esc(c.h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    rows.map(function (row) { return '<tr>' + cols.map(function (c) { return '<td' + (c.r || c.f === '$' || c.f === 'n' || c.f === '%' ? ' class="r"' : '') + '>' + cell(c, row) + '</td>'; }).join('') + '</tr>'; }).join('') +
+    (total ? '<tr class="tot">' + cols.map(function (c, i) { return '<td' + (c.r || c.f === '$' || c.f === 'n' || c.f === '%' ? ' class="r"' : '') + '><b>' + (i === 0 ? 'Total' : total[c.k] == null ? '' : cell(c, total)) + '</b></td>'; }).join('') + '</tr>' : '') +
+    '</tbody></table></div>';
+}
+function rsum(rows, keys) { var t = {}; keys.forEach(function (k) { t[k] = rows.reduce(function (n, r) { return n + Number(r[k] || 0); }, 0); }); return t; }
+// CSV download from the same column specs (money as plain numbers)
+function rcsv(name, cols, rows) {
+  var q = function (v) { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  var out = [cols.map(function (c) { return q(c.h); }).join(',')].concat(rows.map(function (row) {
+    return cols.map(function (c) { var v = typeof c.k === 'function' ? c.k(row) : row[c.k]; if (c.f === '$') v = Number(v || 0).toFixed(2); if (c.csv) v = c.csv(row); return q(v); }).join(',');
+  })).join('\r\n');
+  var url = URL.createObjectURL(new Blob(['\ufeff' + out], { type: 'text/csv' })), a = document.createElement('a');
+  a.href = url; a.download = name.replace(/[^\w.-]+/g, '-') + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 4000); toast('Downloaded ' + a.download);
+}
+function rxFail(e, sqlFile) {
+  var m = String((e && e.message) || e);
+  if ($('rxBody')) $('rxBody').innerHTML = '<div class="empty">' + (/Could not find the function|pos_rep_|pos_save_stock|does not exist/i.test(m) ? 'Run ' + sqlFile + ' in Supabase to turn on this report.' : 'Could not load the report: ' + esc(m)) + '</div>';
+}
+function rxSec(title, body, extra) { return '<section class="card" style="display:flex;flex-direction:column;gap:8px"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>' + title + '</h2>' + (extra || '') + '</div>' + body + '</section>'; }
+function rxCsvBtn(which, label) { return '<button class="btn sm" data-act="rxCsv" data-w="' + which + '">' + (label || 'Download (CSV)') + '</button>'; }
+function rxKpis(list) { return '<div class="skpis">' + list.map(function (k) { return '<div class="skpi"><span class="sub">' + k[0] + '</span><b>' + k[1] + '</b>' + (k[2] ? '<span class="sub" style="font-size:11px">' + k[2] + '</span>' : '') + '</div>'; }).join('') + '</div>'; }
+function monthName(d) { var x = new Date(String(d).slice(0, 10) + 'T12:00:00'); return x.toLocaleDateString([], { month: 'long', year: 'numeric' }); }
+// "Colorado 2.9; RTD 1; Denver 4.81" -> [{ name, pct }]
+function taxParts(s) {
+  return String(s || '').split(/[;\n]+/).map(function (p) { var m = p.trim().match(/^(.*?)[\s:=]+(\d+(?:\.\d+)?)\s*%?$/); return m ? { name: m[1].trim(), pct: Number(m[2]) } : null; }).filter(Boolean);
+}
+
+// ---- Sales tax
+async function renderTaxRep() {
+  var R = rxRange(), want = 'tax' + JSON.stringify([rxStores(), R]); S.rxWant = want;
+  $('view').innerHTML = rxHead(rxWho() + ' · ' + esc(salDates(R.from, R.to)) + ' · for your sales tax returns', rxPeriodCtl() + rxStoreCtl());
+  rxWire(renderTaxRep);
+  try { var r = await run(sb.rpc('pos_rep_tax', { p_stores: rxStores(), p_from: R.from, p_to: R.to })); if (S.rxWant !== want) return; S.rxData = r; drawTaxRep(r); }
+  catch (e) { rxFail(e, '46_counter_more_reports.sql'); }
+}
+var TAX_COLS = [{ k: function (r) { return monthName(r.month); }, h: 'Month' }, { k: 'gross', h: 'Gross sales', f: '$' }, { k: 'returns', h: 'Returns', f: '$' }, { k: 'net', h: 'Net sales', f: '$' },
+  { k: 'nontaxable', h: 'Non-taxable', f: '$' }, { k: 'exempt', h: 'Exempt', f: '$' }, { k: 'taxable', h: 'Taxable', f: '$' }, { k: function (r) { return r.rates ? r.rates + '%' : '—'; }, h: 'Rate' }, { k: 'tax', h: 'Tax collected', f: '$' }];
+function drawTaxRep(r) {
+  var html = '';
+  if (!r.months.length) html = '<div class="empty">No sales in this period.</div>';
+  r.stores.forEach(function (s) {
+    var ms = r.months.filter(function (m) { return m.store_id === s.id; }); if (!ms.length) return;
+    var tot = rsum(ms, ['gross', 'returns', 'net', 'nontaxable', 'exempt', 'taxable', 'tax']), parts = taxParts(s.breakdown), body = rtable(TAX_COLS, ms, ms.length > 1 ? tot : null);
+    if (parts.length) {
+      var sumPct = parts.reduce(function (n, p) { return n + p.pct; }, 0);
+      body += '<div class="sub" style="margin-top:4px">Tax by jurisdiction (taxable sales × each rate, from Settings > Tax):</div>' +
+        rtable([{ k: 'name', h: 'Jurisdiction' }, { k: function (p) { return p.pct + '%'; }, h: 'Rate', r: true }, { k: 'amt', h: 'Tax', f: '$' }],
+          parts.map(function (p) { return { name: p.name, pct: p.pct, amt: Math.round(tot.taxable * p.pct) / 100 }; }), { amt: Math.round(tot.taxable * sumPct) / 100, name: '' });
+    }
+    var nt = r.nontaxable_by_department.filter(function (d) { return d.store_id === s.id; });
+    if (nt.length) body += '<details><summary class="sub" style="cursor:pointer">Non-taxable sales by department</summary>' + rtable([{ k: 'dept', h: 'Department' }, { k: 'net', h: 'Net sales', f: '$' }], nt) + '</details>';
+    var ex = r.exempt_sales.filter(function (x) { return x.store_id === s.id; });
+    if (ex.length) body += '<details><summary class="sub" style="cursor:pointer">Tax-exempt sales (' + ex.length + ')</summary>' +
+      rtable([{ k: 'at', h: 'Date', f: 'd' }, { k: 'number', h: 'Ticket' }, { k: 'customer', h: 'Customer' }, { k: 'reason', h: 'Reason / certificate' }, { k: 'approved_by', h: 'Approved by' }, { k: 'taxable_amount', h: 'Amount', f: '$' }], ex) + '</details>';
+    html += rxSec(esc([s.name, s.location].filter(Boolean).join(' · ')) + (s.rate ? ' <span class="sub">· rate in Settings ' + esc(s.rate) + '%</span>' : ''), body);
+  });
+  html += '<div class="sub">Gross sales are after line discounts; returns are shown separately. Exempt = taxable items sold tax-free to an exempt customer (the reason is what the associate entered). ' +
+    'For a city or district that needs its own line (Denver, for example), add the parts of the rate in Settings &gt; Tax.</div>' +
+    '<div class="row" style="gap:8px;justify-content:flex-end">' + rxCsvBtn('tax', 'Months (CSV)') + rxCsvBtn('taxexempt', 'Exempt sales (CSV)') + '</div>';
+  $('rxBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' + html + '</div>';
+}
+
+// ---- Inventory
+async function renderInvRep() {
+  var x = rx(), want = 'inv' + JSON.stringify([rxStores(), x.inv]); S.rxWant = want;
+  $('view').innerHTML = rxHead(rxWho() + ' · ' + (x.inv ? 'count saved ' + esc(fmtD(x.inv)) : 'right now') + ' · on hand × cost',
+    '<div class="row" style="gap:8px"><select id="rxInv" aria-label="Count" class="sel" style="min-width:200px;width:auto"><option value="">Right now</option></select>' +
+    '<button class="btn" data-act="rxSaveCount">Save a count now</button></div>' + rxStoreCtl());
+  $('rxInv').addEventListener('change', function () { rx().inv = $('rxInv').value; renderInvRep(); });
+  try {
+    var r = await run(sb.rpc('pos_rep_inventory', { p_stores: rxStores(), p_date: x.inv || null })); if (S.rxWant !== want) return; S.rxData = r;
+    var seen = {}; r.counts.forEach(function (c) { if (seen[c.snap_date]) return; seen[c.snap_date] = 1; $('rxInv').insertAdjacentHTML('beforeend', '<option value="' + c.snap_date + '"' + (c.snap_date === x.inv ? ' selected' : '') + '>' + esc(fmtD(c.snap_date)) + (c.kind === 'month-end' ? ' · month-end' : '') + '</option>'); });
+    drawInvRep(r);
+  } catch (e) { rxFail(e, '46_counter_more_reports.sql'); }
+}
+var INV_COLS = [{ k: function (i) { return rxStoreName(i.store_id); }, h: 'Store' }, { k: 'department', h: 'Department' }, { k: 'product', h: 'Product' }, { k: 'sku', h: 'SKU' }, { k: 'on_hand', h: 'On hand', f: 'n' },
+  { k: 'cost', h: 'Cost', f: '$' }, { k: 'value', h: 'Value', f: '$' }, { k: 'reorder_level', h: 'Reorder at', f: 'n' }, { k: 'sold_90', h: 'Sold last 90 days', f: 'n' }, { k: 'last_sold', h: 'Last sold', f: 'd' },
+  { k: function (i) { return i.consignment ? 'Consignment (not counted in value)' : ''; }, h: 'Note' }];
+function drawInvRep(r) {
+  var items = r.items, own = items.filter(function (i) { return !i.consignment; }), dep = {};
+  own.forEach(function (i) { var k = i.store_id + '|' + i.department, d = dep[k] || (dep[k] = { store_id: i.store_id, department: i.department, items: 0, units: 0, value: 0 }); d.items++; d.units += Math.max(0, i.on_hand); d.value += Number(i.value); });
+  var deps = Object.keys(dep).map(function (k) { return dep[k]; }).sort(function (a, b) { return b.value - a.value; });
+  var totalV = own.reduce(function (n, i) { return n + Number(i.value); }, 0), units = own.reduce(function (n, i) { return n + Math.max(0, i.on_hand); }, 0);
+  var cons = items.filter(function (i) { return i.consignment && i.on_hand > 0; }).reduce(function (n, i) { return n + i.on_hand; }, 0);
+  var reorder = own.filter(function (i) { return i.reorder_level > 0 && i.on_hand <= i.reorder_level; }).sort(function (a, b) { return (a.on_hand - a.reorder_level) - (b.on_hand - b.reorder_level); });
+  var slow = own.filter(function (i) { return i.on_hand > 0 && !Number(i.sold_90); }).sort(function (a, b) { return b.value - a.value; });
+  var neg = items.filter(function (i) { return i.on_hand < 0; }), multi = rx().all;
+  var html = rxKpis([['Inventory value', m$(totalV), 'at cost, not counting consignment'], ['Units on hand', rnum(units)], ['Products in stock', rnum(own.filter(function (i) { return i.on_hand > 0; }).length)],
+    ['To reorder', rnum(reorder.length)], ['Not sold in 90 days', rnum(slow.length), m$(slow.reduce(function (n, i) { return n + Number(i.value); }, 0)) + ' tied up'], ['Consigned units', rnum(cons), 'belong to consignors']]);
+  if (neg.length) html += '<div class="danger"><b>' + neg.length + ' product' + (neg.length === 1 ? ' shows' : 's show') + ' less than zero on hand.</b><div class="sub">Count them and fix the number on the Products screen: ' + esc(neg.slice(0, 6).map(function (i) { return i.product; }).join(', ')) + (neg.length > 6 ? '…' : '') + '</div></div>';
+  html += rxSec('Value by department', rtable((multi ? [{ k: function (d) { return rxStoreName(d.store_id); }, h: 'Store' }] : []).concat([{ k: 'department', h: 'Department' }, { k: 'items', h: 'Products', f: 'n' }, { k: 'units', h: 'Units', f: 'n' }, { k: 'value', h: 'Value', f: '$' }]),
+    deps, { items: deps.reduce(function (n, d) { return n + d.items; }, 0), units: units, value: totalV }), rxCsvBtn('inv', 'Every product (CSV)'));
+  html += '<div class="sgrid">' + rxSec('Reorder list', reorder.length ? rtable((multi ? [{ k: function (i) { return rxStoreName(i.store_id); }, h: 'Store' }] : []).concat([{ k: 'product', h: 'Product' }, { k: 'on_hand', h: 'On hand', f: 'n' }, { k: 'reorder_level', h: 'Reorder at', f: 'n' }, { k: 'sold_90', h: 'Sold (90d)', f: 'n' }]), reorder) : '<div class="sub">Nothing is at or below its reorder level.</div>', reorder.length ? rxCsvBtn('reorder') : '') +
+    rxSec('Slow sellers', slow.length ? rtable((multi ? [{ k: function (i) { return rxStoreName(i.store_id); }, h: 'Store' }] : []).concat([{ k: 'product', h: 'Product' }, { k: 'on_hand', h: 'On hand', f: 'n' }, { k: 'value', h: 'Value', f: '$' }, { k: 'last_sold', h: 'Last sold', f: 'd' }]), slow.slice(0, 40)) +
+      (slow.length > 40 ? '<div class="sub">' + (slow.length - 40) + ' more in the CSV.</div>' : '') : '<div class="sub">Everything in stock sold in the last 90 days.</div>', slow.length ? rxCsvBtn('slow') : '') + '</div>';
+  html += '<div class="sub">A count is saved automatically at 11:55 PM on the last day of every month (each store’s own time), so December 31 is kept for year-end. Pick it from the list at the top to see it again.</div>';
+  $('rxBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' + html + '</div>';
+}
+
+// ---- Consignment payouts
+async function renderConsRep() {
+  var R = rxRange(), want = 'cons' + JSON.stringify([rxStores(), R]); S.rxWant = want;
+  $('view').innerHTML = rxHead(rxWho() + ' · ' + esc(salDates(R.from, R.to)) + ' · what each consignor sold and is owed', rxPeriodCtl() + rxStoreCtl());
+  rxWire(renderConsRep);
+  try { var r = await run(sb.rpc('pos_rep_consign', { p_stores: rxStores(), p_from: R.from, p_to: R.to })); if (S.rxWant !== want) return; S.rxData = r; drawConsRep(r); }
+  catch (e) { rxFail(e, '46_counter_more_reports.sql'); }
+}
+function consCalc(s) {
+  var share = Math.round(Number(s.sold) * Number(s.store_pct)) / 100, ysh = Math.round(Number(s.year_sold) * Number(s.store_pct)) / 100;
+  return { share: share, owed: Math.round((Number(s.sold) - share) * 100) / 100, year_owed: Math.round((Number(s.year_sold) - ysh) * 100) / 100 };
+}
+function consDue(r, storeId) {
+  var st = r.stores.find(function (s) { return s.id === storeId; }) || {}, d = new Date(r.to + 'T12:00:00'); d.setDate(1); d.setMonth(d.getMonth() + 1); d.setDate(Math.min(28, st.payout_day || 10));
+  return ymd(d);
+}
+function drawConsRep(r) {
+  var sup = r.suppliers.map(function (s) { return Object.assign({}, s, consCalc(s)); });
+  var active = sup.filter(function (s) { return Number(s.sold) !== 0; });
+  var owed = active.reduce(function (n, s) { return n + s.owed; }, 0);
+  var html = rxKpis([['Owed to consignors', m$(owed), 'for ' + esc(salDates(r.from, r.to))], ['Consignment sales', m$(active.reduce(function (n, s) { return n + Number(s.sold); }, 0))],
+    ['Store’s share', m$(active.reduce(function (n, s) { return n + s.share; }, 0))], ['Consignors with sales', rnum(active.length)]]);
+  html += rxSec('Payouts', active.length ? rtable((rx().all ? [{ k: function (s) { return rxStoreName(s.store_id); }, h: 'Store' }] : []).concat([
+    { k: function (s) { return esc(s.supplier) + (s.consignor_id ? '' : '<div class="sub" style="color:var(--pink)">No supplier on file at this store with this name</div>'); }, h: 'Consignor', html: true },
+    { k: 'qty', h: 'Items', f: 'n' }, { k: 'sold', h: 'Sold', f: '$' }, { k: function (s) { return s.store_pct + '%'; }, h: 'Store keeps', r: true }, { k: 'share', h: 'Store share', f: '$' }, { k: 'owed', h: 'Owed', f: '$' },
+    { k: function (s) { return fmtD(consDue(r, s.store_id)); }, h: 'Pay by' },
+    { k: function (s) { return '<button class="btn sm" data-act="rxConsPrint" data-i="' + sup.indexOf(s) + '">Statement</button>'; }, h: '', html: true }]), active) : '<div class="sub">No consignment sales in this period.</div>',
+    active.length ? rxCsvBtn('cons') : '');
+  var y = sup.filter(function (s) { return Number(s.year_sold) !== 0; }).sort(function (a, b) { return b.year_owed - a.year_owed; });
+  if (y.length) html += rxSec(r.year + ' so far (for 1099s)', rtable([{ k: function (s) { return rxStoreName(s.store_id); }, h: 'Store' }, { k: 'supplier', h: 'Consignor' }, { k: 'year_sold', h: 'Sold this year', f: '$' }, { k: 'year_owed', h: 'Their share this year', f: '$' },
+    { k: function (s) { return s.year_owed >= 600 ? '<b style="color:var(--y)">$600 or more: ask your accountant about a 1099</b>' : ''; }, h: '', html: true }], y), rxCsvBtn('cons1099'));
+  html += '<div class="sub">A consignment department is named “Consignment - [supplier]”, and it’s matched to the supplier with that name at the store. The store’s % comes from the supplier’s latest signed agreement, otherwise Settings &gt; Consignment. Amounts are before sales tax.</div>';
+  S.rxCons = sup;
+  $('rxBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' + html + '</div>';
+}
+function consStatement(s) {
+  var r = S.rxData, st = r.stores.find(function (x) { return x.id === s.store_id; }) || {};
+  var rows = s.lines.map(function (l) { return '<tr><td>' + esc(fmtD(l.at)) + '</td><td>#' + esc(l.ticket) + '</td><td>' + esc(l.item) + '</td><td style="text-align:right">' + l.qty + '</td><td style="text-align:right">' + m$(l.net) + '</td></tr>'; }).join('');
+  return '<div style="font-family:Arial,sans-serif;color:#111;font-size:12px"><h2 style="margin:0 0 4px;font-size:18px">Consignment statement</h2>' +
+    '<div>' + esc([st.name, st.location].filter(Boolean).join(' · ')) + ' · ' + esc(salDates(r.from, r.to)) + '</div>' +
+    '<div style="margin:12px 0"><b>' + esc(s.business_name || s.supplier) + '</b>' + (s.contact_name ? '<br>' + esc(s.contact_name) : '') + (s.address ? '<br>' + esc(s.address) : '') + (s.email ? '<br>' + esc(s.email) : '') + '</div>' +
+    '<table style="width:100%;border-collapse:collapse" border="0"><thead><tr style="border-bottom:1px solid #999"><th align="left">Date</th><th align="left">Ticket</th><th align="left">Item</th><th align="right">Qty</th><th align="right">Sold for</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<table style="margin:14px 0 0 auto;min-width:260px"><tr><td>Total sold</td><td align="right">' + m$(s.sold) + '</td></tr><tr><td>Store keeps (' + s.store_pct + '%)</td><td align="right">−' + m$(s.share) + '</td></tr>' +
+    '<tr><td><b>Paid to you</b></td><td align="right"><b>' + m$(s.owed) + '</b></td></tr><tr><td>Paid by</td><td align="right">' + esc(fmtD(consDue(r, s.store_id))) + '</td></tr></table>' +
+    '<div style="margin-top:12px;color:#555">' + esc(r.year) + ' so far: sold ' + m$(s.year_sold) + ', your share ' + m$(s.year_owed) + '. Amounts are before sales tax.</div></div>';
+}
+
+// ---- Mailboxes
+async function renderMbRep() {
+  var x = rx(), want = 'mb' + JSON.stringify([rxStores(), x.asof]); S.rxWant = want;
+  $('view').innerHTML = rxHead(rxWho() + ' · as of ' + esc(fmtD(x.asof)), '<div class="row" style="gap:8px"><span class="sub">As of</span><label class="fld" style="width:auto"><input id="rxAsof" type="date" value="' + esc(x.asof) + '" aria-label="As of" style="color-scheme:dark"></label></div>' + rxStoreCtl());
+  $('rxAsof').addEventListener('change', function () { if ($('rxAsof').value) { rx().asof = $('rxAsof').value; renderMbRep(); } });
+  try { var r = await run(sb.rpc('pos_rep_mailboxes', { p_stores: rxStores(), p_asof: x.asof })); if (S.rxWant !== want) return; S.rxData = r; drawMbRep(r); }
+  catch (e) { rxFail(e, '46_counter_more_reports.sql'); }
+}
+var MB_PEOPLE = [{ k: 'number', h: 'Box' }, { k: 'customer', h: 'Customer' }, { k: function (r) { return r.phone ? rxPhone(r.phone) : r.email || ''; }, h: 'Contact' }, { k: 'service_level', h: 'Plan' },
+  { k: function (r) { return r.term === 'm2m' ? 'Month to month' : r.term + ' months'; }, h: 'Term' }, { k: 'monthly_rate', h: 'Per month', f: '$' }, { k: 'paid_through', h: 'Paid through', f: 'd' }];
+function drawMbRep(r) {
+  var multi = rx().all, st = multi ? [{ k: function (x) { return rxStoreName(x.store_id); }, h: 'Store' }] : [];
+  var boxes = r.occupancy.reduce(function (n, o) { return n + Number(o.boxes); }, 0), rented = r.occupancy.reduce(function (n, o) { return n + Number(o.rented); }, 0);
+  var unearned = r.prepaid.reduce(function (n, p) { return n + Number(p.unearned); }, 0);
+  var html = rxKpis([['Boxes in service', rnum(boxes)], ['Rented', rnum(rented), boxes ? Math.round(rented / boxes * 100) + '% full' : ''], ['Empty', rnum(boxes - rented)],
+    ['Renewing in 30 days', rnum(r.renewals.length)], ['Past due', rnum(r.past_due.length)], ['Prepaid rent not yet earned', m$(unearned)]]);
+  html += '<div class="sgrid">' + rxSec('Rented and empty', rtable(st.concat([{ k: 'size', h: 'Size' }, { k: 'boxes', h: 'Boxes', f: 'n' }, { k: 'rented', h: 'Rented', f: 'n' }, { k: function (o) { return o.boxes - o.rented; }, h: 'Empty', f: 'n' },
+    { k: function (o) { return o.boxes ? o.rented / o.boxes * 100 : 0; }, h: 'Full', f: '%' }]), r.occupancy)) +
+    rxSec('Rent earned each month', r.earn_schedule.length ? rtable([{ k: function (m) { return monthName(m.month); }, h: 'Month' }, { k: 'amount', h: 'Prepaid rent earned', f: '$' }], mbSchedule(r.earn_schedule)) +
+      '<div class="sub">How the prepaid rent turns into earned rent over the next 12 months, if no one closes early.</div>' : '<div class="sub">No prepaid rent.</div>') + '</div>';
+  html += rxSec('Past due', r.past_due.length ? rtable(st.concat(MB_PEOPLE).concat([{ k: 'days_late', h: 'Days late', f: 'n' }]), r.past_due) : '<div class="sub">No boxes are past due.</div>', r.past_due.length ? rxCsvBtn('mbdue') : '');
+  html += rxSec('Renewing in the next 30 days', r.renewals.length ? rtable(st.concat(MB_PEOPLE), r.renewals) : '<div class="sub">No renewals due in the next 30 days.</div>', r.renewals.length ? rxCsvBtn('mbrenew') : '');
+  html += rxSec('Prepaid rent not yet earned', r.prepaid.length ? rtable(st.concat([{ k: 'number', h: 'Box' }, { k: 'customer', h: 'Customer' }, { k: 'monthly_rate', h: 'Per month', f: '$' }, { k: 'paid_through', h: 'Paid through', f: 'd' }, { k: 'unearned', h: 'Not yet earned', f: '$' }]),
+    r.prepaid, { unearned: unearned }) + '<div class="sub">Rent paid ahead for the days after ' + esc(fmtD(r.as_of)) + '. Many accountants book this as a liability and move it to income month by month.</div>' : '<div class="sub">No prepaid rent.</div>', r.prepaid.length ? rxCsvBtn('mbprepaid') : '');
+  $('rxBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' + html + '</div>';
+}
+function mbSchedule(rows) { var m = {}; rows.forEach(function (x) { m[x.month] = (m[x.month] || 0) + Number(x.amount); }); return Object.keys(m).sort().map(function (k) { return { month: k, amount: Math.round(m[k] * 100) / 100 }; }); }
+
+// ---- Store credit owed
+async function renderCreditRep() {
+  var R = rxRange(), want = 'cr' + JSON.stringify([rxStores(), R]); S.rxWant = want;
+  $('view').innerHTML = rxHead(rxWho() + ' · balances at the end of ' + esc(fmtD(R.to)) + ' · activity ' + esc(salDates(R.from, R.to)), rxPeriodCtl() + rxStoreCtl());
+  rxWire(renderCreditRep);
+  try { var r = await run(sb.rpc('pos_rep_credit', { p_stores: rxStores(), p_from: R.from, p_to: R.to })); if (S.rxWant !== want) return; S.rxData = r; drawCreditRep(r); }
+  catch (e) { rxFail(e, '46_counter_more_reports.sql'); }
+}
+function drawCreditRep(r) {
+  var owed = r.programs.reduce(function (n, p) { return n + Number(p.owed || 0); }, 0);
+  var html = rxKpis([['Store credit owed', m$(owed), 'what customers can still spend'], ['Customers with credit', rnum(r.programs.reduce(function (n, p) { return n + Number(p.customers || 0); }, 0))]]);
+  html += rxSec('By program', r.programs.length ? rtable([{ k: 'program', h: 'Program' }, { k: 'stores', h: 'Stores' }, { k: 'issued_refunds', h: 'Refunded to credit', f: '$' }, { k: 'manual', h: 'Manager added', f: '$' },
+    { k: function (p) { return -Number(p.used || 0); }, h: 'Spent', f: '$' }, { k: 'owed', h: 'Owed now', f: '$' }], r.programs) + '<div class="sub">Refunded, added and spent are for the period; owed is the balance at its end. Store credit is shared by all stores in a program.</div>' : '<div class="sub">No store credit yet.</div>');
+  html += rxSec('Customers', r.balances.length ? rtable([{ k: 'customer', h: 'Customer' }, { k: function (b) { return rxPhone(b.phone10); }, h: 'Phone' }, { k: 'program', h: 'Program' }, { k: 'last_activity', h: 'Last used or added', f: 'd' }, { k: 'balance', h: 'Balance', f: '$' }], r.balances) : '<div class="sub">No one has a balance.</div>',
+    r.balances.length ? rxCsvBtn('credit') : '');
+  $('rxBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' + html + '</div>';
+}
+
+// ---- Card deposits (one store; Square)
+async function renderCardsRep() {
+  var R = rxRange(), want = 'cards' + JSON.stringify([S.store, R]); S.rxWant = want;
+  $('view').innerHTML = rxHead(esc(storeLabel(S.store)) + ' · ' + esc(salDates(R.from, R.to)) + ' · card sales here and in Square, fees and deposits', rxPeriodCtl());
+  rxWire(renderCardsRep);
+  try {
+    var both = await Promise.all([run(sb.rpc('pos_sales_report', { p_stores: [S.store], p_from: R.from, p_to: R.to })), (async function () {
+      var st = (S.stores || []).find(function (s) { return s.id === S.store; }) || {};
+      var tz = st.timezone || (/\b(CA|WA|OR|NV)\b/.test(st.location || '') ? 'America/Los_Angeles' : 'America/Denver');
+      return sqCall('deposits', { from: R.from, to: R.to, tz: tz });
+    })()]);
+    if (S.rxWant !== want) return; S.rxData = { pos: both[0], sq: both[1], from: R.from, to: R.to }; drawCardsRep(S.rxData);
+  } catch (e) {
+    var m = String((e && e.message) || e);
+    if ($('rxBody')) $('rxBody').innerHTML = '<div class="empty">' + esc(m) + (/linked|location/i.test(m) ? '' : ' Deploy the latest square function to turn on this report.') + '</div>';
+  }
+}
+function drawCardsRep(d) {
+  var days = {}, add = function (k) { return days[k] || (days[k] = { day: k, pos: 0, square: 0, refunds: 0, fees: 0, count: 0 }); };
+  (d.pos.by_day || []).forEach(function (x) { if (Number(x.card)) add(x.day).pos += Number(x.card); });
+  (d.sq.days || []).forEach(function (x) { var r = add(x.day); r.square = x.gross / 100; r.refunds = x.refunds / 100; r.fees = x.fees / 100; r.count = x.count; });
+  var rows = Object.keys(days).sort().map(function (k) { var r = days[k]; r.diff = Math.round((r.square - r.pos) * 100) / 100; r.net = Math.round((r.square - r.refunds - r.fees) * 100) / 100; return r; });
+  var T = rsum(rows, ['pos', 'square', 'diff', 'refunds', 'fees', 'net', 'count']), off = rows.filter(function (r) { return Math.abs(r.diff) >= 0.01; });
+  S.rxCards = rows;
+  var html = rxKpis([['Card sales in the POS', m$(T.pos)], ['Card payments in Square', m$(T.square), rnum(T.count) + ' payments'], ['Square fees', m$(T.fees), T.square ? (T.fees / T.square * 100).toFixed(2) + '% of card payments' : ''],
+    ['Refunded in Square', m$(T.refunds)], ['Days that don’t match', rnum(off.length)]]);
+  html += rxSec('By day', rows.length ? rtable([{ k: 'day', h: 'Day', f: 'd' }, { k: 'pos', h: 'POS card sales', f: '$' }, { k: 'square', h: 'Square payments', f: '$' },
+    { k: function (r) { return Math.abs(r.diff) < 0.01 ? '<span style="color:var(--green)">matches</span>' : '<b style="color:var(--pink)">' + m$(r.diff) + '</b>'; }, h: 'Difference', html: true, r: true },
+    { k: 'refunds', h: 'Refunds', f: '$' }, { k: 'fees', h: 'Fees', f: '$' }, { k: 'net', h: 'Net from Square', f: '$' }], rows, T) +
+    '<div class="sub">A difference usually means a card payment taken on the Terminal but not rung up here, or the other way round.</div>' : '<div class="sub">No card sales in this period.</div>', rows.length ? rxCsvBtn('cards') : '');
+  html += rxSec('Deposits to the bank', d.sq.payouts ? (d.sq.payouts.length ? rtable([{ k: 'arrival_date', h: 'Arrives', f: 'd' }, { k: function (p) { return p.amount / 100; }, h: 'Amount', f: '$' }, { k: 'status', h: 'Status' }, { k: 'id', h: 'Square deposit ID' }], d.sq.payouts) : '<div class="sub">No deposits in this period.</div>')
+    : '<div class="sub">' + esc(d.sq.payouts_error || 'Deposits are not available.') + '</div>');
+  $('rxBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' + html + '</div>';
+}
+
+// ---- Discounts, returns and voids
+async function renderAuditRep() {
+  var R = rxRange(), want = 'aud' + JSON.stringify([rxStores(), R]); S.rxWant = want;
+  $('view').innerHTML = rxHead(rxWho() + ' · ' + esc(salDates(R.from, R.to)) + ' · discounts, returns, voids and drawer opens by associate', rxPeriodCtl() + rxStoreCtl());
+  rxWire(renderAuditRep);
+  try { var r = await run(sb.rpc('pos_rep_audit', { p_stores: rxStores(), p_from: R.from, p_to: R.to })); if (S.rxWant !== want) return; S.rxData = r; drawAuditRep(r); }
+  catch (e) { rxFail(e, '46_counter_more_reports.sql'); }
+}
+var AUDIT_COLS = [{ k: 'name', h: 'Associate' }, { k: 'tickets', h: 'Sales', f: 'n' }, { k: 'sales', h: 'Net sales', f: '$' }, { k: 'discounts', h: 'Discounts', f: '$' },
+  { k: function (a) { return Number(a.sales) + Number(a.discounts) ? Number(a.discounts) / (Number(a.sales) + Number(a.discounts)) * 100 : 0; }, h: 'Discount %', f: '%' },
+  { k: 'returns', h: 'Returns', f: '$' }, { k: 'voids', h: 'Voided items', f: 'n' }, { k: 'cancelled', h: 'Cancelled sales', f: 'n' }, { k: 'no_sales', h: 'No sales', f: 'n' },
+  { k: 'paid_outs', h: 'Paid outs', f: '$' }, { k: 'exempt_sales', h: 'Tax-exempt sales', f: 'n' }, { k: 'approvals', h: 'Manager approvals', f: 'n' }];
+var AUDIT_TYPES = { void_item: 'Voided item', cancel_sale: 'Cancelled sale', no_sale: 'No sale', paid_out: 'Paid out', discount: 'Discount', tax_override: 'Tax exempt', 'return': 'Return' };
+function drawAuditRep(r) {
+  var a = r.associates, T = rsum(a, ['tickets', 'sales', 'discounts', 'returns', 'voids', 'cancelled', 'no_sales', 'paid_outs', 'exempt_sales', 'approvals']);
+  var html = rxKpis([['Discounts', m$(T.discounts)], ['Returns', m$(T.returns)], ['Voided items', rnum(T.voids)], ['No sales', rnum(T.no_sales)], ['Paid outs', m$(T.paid_outs)]]);
+  html += rxSec('By associate', a.length ? rtable(AUDIT_COLS, a, a.length > 1 ? T : null) : '<div class="sub">No activity in this period.</div>', a.length ? rxCsvBtn('audit') : '');
+  html += rxSec('Every event', r.events.length ? rtable([{ k: 'at', h: 'When' }].concat(rx().all ? [{ k: function (e) { return rxStoreName(e.store_id); }, h: 'Store' }] : []).concat([{ k: 'associate', h: 'Associate' },
+    { k: function (e) { return AUDIT_TYPES[e.type] || e.type; }, h: 'What' }, { k: 'amount', h: 'Amount', f: '$' }, { k: 'description', h: 'Item' }, { k: 'reason', h: 'Reason' }, { k: 'approved_by', h: 'Approved by' }]), r.events.slice(0, 200)) +
+    (r.events.length > 200 ? '<div class="sub">Showing the latest 200 of ' + r.events.length + '. The CSV has them all.</div>' : '') : '<div class="sub">No events in this period.</div>', r.events.length ? rxCsvBtn('auditev') : '');
+  $('rxBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' + html + '</div>';
+}
+
+// ---- Year in review
+async function renderYearRep() {
+  var x = rx(), y0 = Number(todayLocal().slice(0, 4)), want = 'yr' + JSON.stringify([rxStores(), x.year]); S.rxWant = want;
+  $('view').innerHTML = rxHead(rxWho() + ' · ' + x.year, '<div class="seg" role="group" aria-label="Year">' + [y0 - 2, y0 - 1, y0].map(function (y) {
+    return '<button data-act="rxYear" data-v="' + y + '" class="' + (x.year === y ? 'on' : '') + '" aria-pressed="' + (x.year === y) + '">' + y + '</button>'; }).join('') + '</div>' + rxStoreCtl());
+  try { var r = await run(sb.rpc('pos_rep_year', { p_stores: rxStores(), p_year: x.year })); if (S.rxWant !== want) return; S.rxData = r; drawYearRep(r); }
+  catch (e) { rxFail(e, '46_counter_more_reports.sql'); }
+}
+function drawYearRep(r) {
+  var bym = {}; r.months.forEach(function (m) { var k = m.month, t = bym[k] || (bym[k] = { month: k, tickets: 0, net: 0, tax: 0, cost: 0 }); t.tickets += Number(m.tickets); t.net += Number(m.net); t.tax += Number(m.tax); t.cost += Number(m.cost); });
+  var months = Object.keys(bym).sort().map(function (k) { var t = bym[k]; t.gp = t.net - t.cost; t.margin = t.net ? t.gp / t.net * 100 : null; return t; });
+  var T = rsum(months, ['tickets', 'net', 'tax', 'cost', 'gp']); T.margin = T.net ? T.gp / T.net * 100 : null;
+  var best = months.slice().sort(function (a, b) { return b.net - a.net; })[0];
+  var html = rxKpis([['Net sales', m$(T.net)], ['Tickets', rnum(T.tickets)], ['Average ticket', m$(T.tickets ? T.net / T.tickets : 0)], ['Gross profit', m$(T.gp), T.margin == null ? '' : Math.round(T.margin) + '% margin'], ['Sales tax', m$(T.tax)],
+    ['Best month', best ? monthName(best.month).split(' ')[0] : '—', best ? m$(best.net) : '']]);
+  if (!months.length) { $('rxBody').innerHTML = html + '<div class="empty">No sales in ' + r.year + '.</div>'; return; }
+  var mcols = [{ k: function (m) { return monthName(m.month); }, h: 'Month' }, { k: 'tickets', h: 'Tickets', f: 'n' }, { k: 'net', h: 'Net sales', f: '$' }, { k: 'tax', h: 'Sales tax', f: '$' }, { k: 'cost', h: 'Product cost', f: '$' }, { k: 'gp', h: 'Gross profit', f: '$' }, { k: 'margin', h: 'Margin', f: '%' }];
+  html += rxSec('By month', rtable(mcols, months, T), rxCsvBtn('year'));
+  if (rx().all && r.stores.length > 1) {
+    var cols = [{ k: function (m) { return monthName(m.month).split(' ')[0]; }, h: 'Month' }].concat(r.stores.map(function (s) { return { k: s.id, h: s.name, f: '$' }; }));
+    var mat = months.map(function (m) { var row = { month: m.month }; r.months.filter(function (x) { return x.month === m.month; }).forEach(function (x) { row[x.store_id] = x.net; }); return row; });
+    var tot = {}; r.stores.forEach(function (s) { tot[s.id] = mat.reduce(function (n, x) { return n + Number(x[s.id] || 0); }, 0); });
+    html += rxSec('Net sales by store', rtable(cols, mat, tot));
+  }
+  html += '<div class="sgrid">' + rxSec('Departments', rtable([{ k: 'name', h: 'Department' }, { k: 'qty', h: 'Qty', f: 'n' }, { k: 'net', h: 'Net sales', f: '$' }, { k: function (d) { return T.net ? d.net / T.net * 100 : 0; }, h: 'Share', f: '%' },
+    { k: function (d) { return Number(d.net) - Number(d.cost); }, h: 'Gross profit', f: '$' }], r.departments), rxCsvBtn('yeardept', 'By month (CSV)')) +
+    '<div style="display:flex;flex-direction:column;gap:16px;min-width:0">' + rxSec('Top products', rtable([{ k: 'name', h: 'Product' }, { k: 'qty', h: 'Qty', f: 'n' }, { k: 'net', h: 'Net sales', f: '$' }], r.products)) +
+    rxSec('Associates', rtable([{ k: 'name', h: 'Associate' }, { k: 'tickets', h: 'Tickets', f: 'n' }, { k: 'net', h: 'Net sales', f: '$' }], r.associates)) + '</div></div>';
+  $('rxBody').innerHTML = '<div style="display:flex;flex-direction:column;gap:16px">' + html + '</div>';
+}
+
+// CSV downloads for every view
+function rxCsv(which) {
+  var d = S.rxData, st = { k: function (x) { return rxStoreName(x.store_id); }, h: 'Store' }, R = rxRange(), tag = (rx().all ? 'all-stores' : S.store);
+  if (which === 'tax') return rcsv(tag + '-sales-tax-' + R.from + '-to-' + R.to, [st].concat(TAX_COLS.map(function (c, i) { return i === 0 ? { k: function (r) { return String(r.month).slice(0, 7); }, h: 'Month' } : c; })), d.months);
+  if (which === 'taxexempt') return rcsv(tag + '-tax-exempt-' + R.from + '-to-' + R.to, [st, { k: 'at', h: 'Date' }, { k: 'number', h: 'Ticket' }, { k: 'customer', h: 'Customer' }, { k: 'reason', h: 'Reason' }, { k: 'approved_by', h: 'Approved by' }, { k: 'associate', h: 'Associate' }, { k: 'taxable_amount', h: 'Amount', f: '$' }], d.exempt_sales);
+  if (which === 'inv') return rcsv(tag + '-inventory-' + (rx().inv || todayLocal()), INV_COLS, d.items);
+  if (which === 'reorder') return rcsv(tag + '-reorder-' + todayLocal(), INV_COLS, d.items.filter(function (i) { return !i.consignment && i.reorder_level > 0 && i.on_hand <= i.reorder_level; }));
+  if (which === 'slow') return rcsv(tag + '-slow-sellers-' + todayLocal(), INV_COLS, d.items.filter(function (i) { return !i.consignment && i.on_hand > 0 && !Number(i.sold_90); }));
+  if (which === 'cons') return rcsv(tag + '-consignment-' + R.from + '-to-' + R.to, [st, { k: 'supplier', h: 'Consignor' }, { k: 'contact_name', h: 'Contact' }, { k: 'email', h: 'Email' }, { k: 'qty', h: 'Items' }, { k: 'sold', h: 'Sold', f: '$' }, { k: 'store_pct', h: 'Store keeps %' }, { k: 'share', h: 'Store share', f: '$' }, { k: 'owed', h: 'Owed', f: '$' }, { k: function (s) { return consDue(d, s.store_id); }, h: 'Pay by' }], S.rxCons.filter(function (s) { return Number(s.sold) !== 0; }));
+  if (which === 'cons1099') return rcsv(tag + '-consignment-' + d.year, [st, { k: 'supplier', h: 'Consignor' }, { k: 'contact_name', h: 'Contact' }, { k: 'address', h: 'Address' }, { k: 'year_sold', h: 'Sold this year', f: '$' }, { k: 'year_owed', h: 'Their share this year', f: '$' }], S.rxCons.filter(function (s) { return Number(s.year_sold) !== 0; }));
+  if (which === 'mbdue') return rcsv(tag + '-mailboxes-past-due-' + d.as_of, [st].concat(MB_PEOPLE).concat([{ k: 'days_late', h: 'Days late' }]), d.past_due);
+  if (which === 'mbrenew') return rcsv(tag + '-mailboxes-renewing-' + d.as_of, [st].concat(MB_PEOPLE), d.renewals);
+  if (which === 'mbprepaid') return rcsv(tag + '-mailboxes-prepaid-' + d.as_of, [st, { k: 'number', h: 'Box' }, { k: 'customer', h: 'Customer' }, { k: 'monthly_rate', h: 'Per month', f: '$' }, { k: 'paid_through', h: 'Paid through' }, { k: 'unearned', h: 'Not yet earned', f: '$' }], d.prepaid);
+  if (which === 'credit') return rcsv(tag + '-store-credit-' + d.to, [{ k: 'customer', h: 'Customer' }, { k: 'phone10', h: 'Phone' }, { k: 'program', h: 'Program' }, { k: 'last_activity', h: 'Last activity' }, { k: 'balance', h: 'Balance', f: '$' }], d.balances);
+  if (which === 'cards') return rcsv(S.store + '-card-deposits-' + d.from + '-to-' + d.to, [{ k: 'day', h: 'Day' }, { k: 'pos', h: 'POS card sales', f: '$' }, { k: 'square', h: 'Square payments', f: '$' }, { k: 'diff', h: 'Difference', f: '$' }, { k: 'refunds', h: 'Refunds', f: '$' }, { k: 'fees', h: 'Fees', f: '$' }, { k: 'net', h: 'Net from Square', f: '$' }], S.rxCards);
+  if (which === 'audit') return rcsv(tag + '-discounts-voids-' + R.from + '-to-' + R.to, AUDIT_COLS, d.associates);
+  if (which === 'auditev') return rcsv(tag + '-events-' + R.from + '-to-' + R.to, [{ k: 'at', h: 'When' }, st, { k: 'associate', h: 'Associate' }, { k: function (e) { return AUDIT_TYPES[e.type] || e.type; }, h: 'What' }, { k: 'amount', h: 'Amount', f: '$' }, { k: 'description', h: 'Item' }, { k: 'reason', h: 'Reason' }, { k: 'approved_by', h: 'Approved by' }], d.events);
+  if (which === 'year') return rcsv(tag + '-year-' + d.year, [{ k: function (m) { return String(m.month).slice(0, 7); }, h: 'Month' }, st, { k: 'tickets', h: 'Tickets' }, { k: 'net', h: 'Net sales', f: '$' }, { k: 'tax', h: 'Sales tax', f: '$' }, { k: 'cost', h: 'Product cost', f: '$' }, { k: function (m) { return (Number(m.net) - Number(m.cost)).toFixed(2); }, h: 'Gross profit' }], d.months);
+  if (which === 'yeardept') { var mm = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
+    return rcsv(tag + '-departments-' + d.year, [{ k: 'name', h: 'Department' }, { k: 'qty', h: 'Qty' }, { k: 'net', h: 'Net sales', f: '$' }].concat(mm.map(function (m) { return { k: function (x) { return Number((x.by_month || {})[m] || 0).toFixed(2); }, h: monthName(d.year + '-' + m + '-01').split(' ')[0] }; })), d.departments); }
+}
+
 async function renderReports() {
   if (isOwner() && S.repView === 'sales') return renderSales();
   if (isOwner() && S.repView === 'commission') return renderCommission();
+  var more = { tax: renderTaxRep, inventory: renderInvRep, consign: renderConsRep, mailboxes: renderMbRep, credit: renderCreditRep, cards: renderCardsRep, audit: renderAuditRep, year: renderYearRep };
+  if (isOwner() && more[S.repView]) return more[S.repView]();
   S.repDay = S.repDay || todayLocal();
   $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px">' + (isOwner() ? '<div class="row" style="gap:14px"><h1>Reports</h1>' + repTabs() + '</div>' : '<h1>Day summary</h1>') + '<div class="sub">' + esc(storeLabel(S.store)) + (isOwner() ? ' · pick another store at the top' : '') + '</div></div>' +
     '<div style="margin-left:auto" class="row"><label class="fld" style="width:auto"><input id="repDay" type="date" value="' + esc(S.repDay) + '" aria-label="Day" style="color-scheme:dark"></label><button class="btn" data-act="printReport">Print</button></div></div><div id="repBody"><div class="spin">Loading…</div></div>';
@@ -3049,6 +3403,16 @@ async function renderPin() {
 function lineByKey(el) { return T.lines.find(function (l) { return l.key === Number(el.dataset.key); }); }
 Object.assign(ACT, {
   repView: function (el) { S.repView = el.dataset.v; renderReports(); },
+  rxPreset: function (el) { rx().preset = el.dataset.v; renderReports(); },
+  rxAll: function (el) { rx().all = el.dataset.v === '1'; renderReports(); },
+  rxYear: function (el) { rx().year = Number(el.dataset.v); renderReports(); },
+  rxCsv: function (el) { rxCsv(el.dataset.w); },
+  rxConsPrint: function (el) { var x = S.rxCons[Number(el.dataset.i)]; if (x) printHtml(consStatement(x), true); },
+  rxSaveCount: async function (el) {
+    el.disabled = true;
+    try { var r = await run(sb.rpc('pos_save_stock_count', { p_stores: rxStores() })); toast('Count saved: ' + r.map(function (x) { return storeLabel(x.store_id) + ' ' + x.items + ' products'; }).join(', ')); rx().inv = r[0] ? r[0].date : ''; renderReports(); }
+    catch (e) { toast(String((e && e.message) || e), true); el.disabled = false; }
+  },
   myComm: myCommission,
   comPreset: function (el) { S.com.preset = el.dataset.v; if (el.dataset.v === 'custom' && S.com.range) { S.com.from = S.com.range.from; S.com.to = S.com.range.to; } renderCommission(); },
   comAll: function (el) { S.com.all = el.dataset.v === '1'; renderCommission(); },
