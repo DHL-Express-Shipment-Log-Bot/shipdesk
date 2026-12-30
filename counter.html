@@ -464,8 +464,15 @@ var SECTIONS = [
       { label: 'Unclaimed packages returned after', inputs: [cnt('hold_return_days', 'days')] },
       { label: 'Liability limit per package', inputs: [money('hold_liability_cap')] }] }] },
   { id: 'ship', label: 'Shipping and sales', groups: [
-    { title: 'USPS labels from Stamps.com', cols: ['Value'], rows: [
-      { label: 'Markup on Stamps.com cost', help: 'Added at the counter when the label cost is entered.', inputs: [{ k: 'usps_markup_pct', suf: '%', type: 'num' }] }] },
+    { title: 'USPS labels from Stamps.com', cols: ['Value'], note: 'Link this store’s Stamps.com account in Settings > USPS.', rows: [
+      { label: 'Markup on Stamps.com cost', help: 'The customer pays the Stamps.com cost plus this %.', inputs: [{ k: 'usps_markup_pct', suf: '%', type: 'num' }] },
+      { label: 'Ship-from name', help: 'Used as the sender when the customer has no address on file', inputs: [{ k: 'ship_from_name', type: 'text' }] },
+      { label: 'Ship-from street', inputs: [{ k: 'ship_from_address1', type: 'text' }] },
+      { label: 'Ship-from suite or unit', inputs: [{ k: 'ship_from_address2', type: 'text' }] },
+      { label: 'Ship-from city', inputs: [{ k: 'ship_from_city', type: 'text' }] },
+      { label: 'Ship-from state', help: '2 letters', inputs: [{ k: 'ship_from_state', type: 'text' }] },
+      { label: 'Ship-from ZIP', inputs: [{ k: 'ship_from_zip', type: 'text' }] },
+      { label: 'Ship-from phone', inputs: [{ k: 'ship_from_phone', type: 'text' }] }] },
     { title: 'Discounts', cols: ['Value'], rows: [
       { label: 'Discounts above this need a manager PIN', inputs: [{ k: 'discount_pin_pct', suf: '%', type: 'num' }] }] },
     { title: 'Product and service prices', note: 'Product prices for this store are set on the Products screen.', rows: [], link: 'products' }] },
@@ -522,6 +529,7 @@ var SECTIONS = [
       { label: 'Differences', help: 'Only used if payments and sales don\u2019t match to the cent', inputs: [{ k: 'qb_acct_diff', type: 'text' }] },
       { label: 'Location', help: 'The QuickBooks location for this store. Leave empty to use the store name.', inputs: [{ k: 'qb_location', type: 'text' }] }] }] },
   { id: 'square', label: 'Square', groups: [] },
+  { id: 'usps', label: 'USPS', groups: [] },
   { id: 'pin', label: 'My approval PIN', groups: [] },
   { id: 'log', label: 'Change log', groups: [] }
 ];
@@ -626,20 +634,22 @@ async function afterLogin() {
   var saved = null; try { saved = localStorage.getItem('counter_store'); } catch (e) {}
   // opened from ShipDesk with a store or a screen in mind (counter.html?store=store003&tab=reports)
   try { var qs = new URLSearchParams(location.search), qStore = qs.get('store'), qTab = qs.get('tab');
-    if (!qs.get('square') && (qStore || qTab)) {
+    if (!qs.get('square') && !qs.get('stamps') && (qStore || qTab)) {
       if (qStore && S.myStores.indexOf(qStore) > -1) { saved = qStore; localStorage.setItem('counter_store', qStore); }
       if (qTab) localStorage.setItem('counter_tab', qTab);
       history.replaceState(null, '', location.pathname);
     } } catch (e) {}
-  var back = null; try { var qp = new URLSearchParams(location.search); if (qp.get('square')) { back = { square: qp.get('square'), store: qp.get('store'), msg: qp.get('msg') }; history.replaceState(null, '', location.pathname); } } catch (e) {}
+  var back = null; try { var qp = new URLSearchParams(location.search); if (qp.get('square')) { back = { square: qp.get('square'), store: qp.get('store'), msg: qp.get('msg') }; history.replaceState(null, '', location.pathname); }
+    else if (qp.get('stamps')) { back = { stamps: qp.get('stamps'), store: qp.get('store'), msg: qp.get('msg') }; history.replaceState(null, '', location.pathname); } } catch (e) {}
   if (back && back.store && S.myStores.indexOf(back.store) > -1) { saved = back.store; try { localStorage.setItem('counter_store', saved); } catch (e) {} }
   S.store = S.myStores.indexOf(saved) > -1 ? saved : (S.myStores.indexOf(S.profile.store_id) > -1 ? S.profile.store_id : (S.stores[0] && S.stores[0].id));
   try { var t = localStorage.getItem('counter_tab'); if (t === 'products' || t === 'customers' || t === 'mailboxes' || t === 'packages' || ((t === 'settings' || t === 'reports') && isAdmin())) S.tab = t; } catch (e) {}
   await loadCatalog();
   await loadStore();
-  if (back && isAdmin()) { S.tab = 'settings'; S.section = 'square'; }
+  if (back && isAdmin()) { S.tab = 'settings'; S.section = back.stamps ? 'usps' : 'square'; }
   renderShell();
-  if (back) toast(back.square === 'linked' ? 'Square linked for ' + storeLabel(S.store) : (back.msg || 'Square was not linked'), back.square !== 'linked');
+  if (back && back.stamps) toast(back.stamps === 'linked' ? 'Stamps.com linked for ' + storeLabel(S.store) : (back.msg || 'Stamps.com was not linked'), back.stamps !== 'linked');
+  else if (back) toast(back.square === 'linked' ? 'Square linked for ' + storeLabel(S.store) : (back.msg || 'Square was not linked'), back.square !== 'linked');
 }
 
 async function loadCatalog() {
@@ -1240,6 +1250,7 @@ function renderSettings() {
   renderSetBar();
   if (sec.id === 'log') return renderLog();
   if (sec.id === 'square') return renderSquare();
+  if (sec.id === 'usps') return renderUspsSettings();
   if (sec.id === 'pin') return renderPin();
   var edit = canEditStore();
   $('setBody').innerHTML = sec.groups.map(function (g) {
@@ -1325,6 +1336,166 @@ async function renderLog() {
       }).join('') + '</tbody></table></div>' + (rows.length === 300 ? '<div class="sub">Showing the latest 300 changes.</div>' : '') : '<div class="empty">No changes logged yet.</div>');
     if ($('logStore')) $('logStore').addEventListener('change', function (e) { S.logStore = e.target.value; renderLog(); });
   } catch (e) { fail(e); body.innerHTML = '<div class="empty">Could not load the change log.</div>'; }
+}
+
+// ---------------------------------------------------------------------------
+// USPS labels: each store's own Stamps.com account (Supabase function "stamps")
+// ---------------------------------------------------------------------------
+async function stCall(action, extra) {
+  var r; try { r = await sb.functions.invoke('stamps', { body: Object.assign({ action: action, store: S.store }, extra || {}) }); } catch (e) { r = { error: e }; }
+  if (r.error) {
+    var msg = r.error.message || 'Stamps.com request failed';
+    try { if (r.error.context && r.error.context.json) { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } } catch (x) {}
+    if (r.error.name === 'FunctionsFetchError' || /Failed to send a request/i.test(msg)) msg = 'Couldn’t reach the stamps function in Supabase. Check it is deployed with exactly that name.';
+    else if (r.error.context && r.error.context.status === 404 && /Requested function was not found|NOT_FOUND/i.test(msg)) msg = 'There is no function named stamps in Supabase yet.';
+    throw new Error(msg);
+  }
+  if (r.data && r.data.error) throw new Error(r.data.error);
+  return r.data;
+}
+var USPS_PACK = [['package', 'Box or package'], ['large_envelope', 'Large envelope (flat)'], ['usps_flat_rate_envelope', 'Flat Rate Envelope'], ['usps_padded_flat_rate_envelope', 'Padded Flat Rate Envelope'],
+  ['usps_legal_flat_rate_envelope', 'Legal Flat Rate Envelope'], ['usps_small_flat_rate_box', 'Small Flat Rate Box'], ['usps_medium_flat_rate_box', 'Medium Flat Rate Box'], ['usps_large_flat_rate_box', 'Large Flat Rate Box']];
+var USPS_CONF = [['tracking', 'Tracking only'], ['signature', 'Signature'], ['adult_signature', 'Adult signature']];
+function uspsDept(service) {
+  var n = /international/.test(service) ? 'USPS International' : /priority/.test(service) ? 'USPS Priority' : 'USPS Ground';
+  var d = deptByName(n) || deptByName('Shipping'); return d ? d.id : shipDept();
+}
+function storeFrom() {
+  return { name: setVal('ship_from_name') || storeLabel(S.store), company: '', address1: setVal('ship_from_address1'), address2: setVal('ship_from_address2'), city: setVal('ship_from_city'),
+    state: setVal('ship_from_state'), zip: setVal('ship_from_zip'), phone: setVal('ship_from_phone') };
+}
+function uspsUuid() { try { return crypto.randomUUID(); } catch (e) { return 'u' + Date.now() + Math.random().toString(16).slice(2); } }
+async function uspsOpen() {
+  var c = null;
+  if (T.customer && T.customer.id) { try { var rows = await run(sb.from('pos_customers').select('first_name,last_name,business_name,phone,address_line1,address_line2,city,state,zip').eq('id', T.customer.id).limit(1)); c = rows && rows[0]; } catch (e) { c = null; } }
+  var custFrom = c && c.address_line1 && c.zip ? { name: custPerson(c) || c.business_name || '', company: custPerson(c) ? (c.business_name || '') : '', address1: c.address_line1, address2: c.address_line2 || '', city: c.city || '', state: c.state || '', zip: c.zip, phone: c.phone || '' } : null;
+  S.modal = { type: 'usps', fromKind: custFrom ? 'customer' : 'store', custFrom: custFrom, from: custFrom || storeFrom(), to: { residential: true }, pkg: { packaging: 'package', lb: '', oz: '', length: '', width: '', height: '' },
+    confirmation: 'tracking', insured: '', rates: null, pick: null, idem: uspsUuid(), busy: false, err: '' };
+  uspsRender();
+}
+function uspsF(prefix, a, k, label, attrs) { return '<label class="lb"><span>' + label + '</span><span class="fld"><input id="' + prefix + k + '" value="' + esc(a[k] || '') + '"' + (attrs || '') + '></span></label>'; }
+function uspsAddr(prefix, a, title, extra) {
+  return '<div style="display:flex;flex-direction:column;gap:6px;flex:1 1 300px;min-width:0"><div class="row" style="justify-content:space-between"><b>' + title + '</b>' + (extra || '') + '</div>' +
+    uspsF(prefix, a, 'name', 'Name', ' autocomplete="off"') + uspsF(prefix, a, 'company', 'Company (optional)', ' autocomplete="off"') + uspsF(prefix, a, 'address1', 'Street', ' autocomplete="off"') +
+    uspsF(prefix, a, 'address2', 'Apt, suite or unit', ' autocomplete="off"') +
+    '<div class="row" style="gap:6px"><div style="flex:2">' + uspsF(prefix, a, 'city', 'City', ' autocomplete="off"') + '</div><div style="flex:1">' + uspsF(prefix, a, 'state', 'State', ' maxlength="2" autocomplete="off" style="text-transform:uppercase"') + '</div>' +
+    '<div style="flex:1.3">' + uspsF(prefix, a, 'zip', 'ZIP', ' inputmode="numeric" maxlength="10" autocomplete="off"') + '</div></div>' + uspsF(prefix, a, 'phone', 'Phone (optional)', ' inputmode="tel" autocomplete="off"') + '</div>';
+}
+function uspsRead() {
+  var M = S.modal; if (!M || M.type !== 'usps') return;
+  var rd = function (p, a) { ['name', 'company', 'address1', 'address2', 'city', 'state', 'zip', 'phone'].forEach(function (k) { if ($(p + k)) a[k] = $(p + k).value.trim(); }); return a; };
+  rd('uf_', M.from); rd('ut_', M.to); if ($('ut_res')) M.to.residential = $('ut_res').checked;
+  ['packaging', 'lb', 'oz', 'length', 'width', 'height'].forEach(function (k) { if ($('up_' + k)) M.pkg[k] = $('up_' + k).value.trim(); });
+  if ($('u_conf')) M.confirmation = $('u_conf').value; if ($('u_ins')) M.insured = $('u_ins').value.trim();
+}
+function uspsReq() { var M = S.modal; return { from: M.from, to: M.to, package: { packaging: M.pkg.packaging, lb: Number(M.pkg.lb || 0), oz: Number(M.pkg.oz || 0), length: Number(M.pkg.length || 0), width: Number(M.pkg.width || 0), height: Number(M.pkg.height || 0) },
+  confirmation: M.confirmation, insured_value: Number(String(M.insured || '').replace(/[$,]/g, '')) || 0 }; }
+function uspsRender() {
+  var M = S.modal; if (!M || M.type !== 'usps') return;
+  var flat = /flat_rate/.test(M.pkg.packaging);
+  var fromSw = M.custFrom ? '<div class="seg" role="group" aria-label="Sender"><button data-act="uspsFrom" data-v="customer" class="' + (M.fromKind === 'customer' ? 'on' : '') + '" aria-pressed="' + (M.fromKind === 'customer') + '">Customer</button><button data-act="uspsFrom" data-v="store" class="' + (M.fromKind === 'store' ? 'on' : '') + '" aria-pressed="' + (M.fromKind === 'store') + '">Store</button></div>' : '';
+  var rates = M.rates ? (M.rates.length ? '<div style="display:flex;flex-direction:column;gap:6px" role="radiogroup" aria-label="USPS service">' + M.rates.map(function (r, i) {
+      var on = M.pick === i;
+      return '<button class="btn" role="radio" aria-checked="' + on + '" data-act="uspsPick" data-i="' + i + '" style="height:auto;padding:10px 14px;justify-content:space-between;text-align:left;' + (on ? 'border-color:var(--y);background:rgba(255,204,0,0.12)' : '') + '">' +
+        '<span style="display:flex;flex-direction:column;gap:2px"><b>' + esc(r.name) + '</b><span class="sub">' + (r.days ? r.days + ' day' + (r.days === 1 ? '' : 's') : 'Delivery time varies') + (r.guaranteed ? ' · guaranteed' : '') + ' · cost ' + m$(r.cost) + '</span></span>' +
+        '<b style="font-size:20px">' + m$(r.price) + '</b></button>';
+    }).join('') + '</div>' : '<div class="sub">No USPS services for this package.</div>') : '';
+  modal('<h2>USPS label</h2><div class="sub">Live rates from ' + esc(storeLabel(S.store)) + '’s Stamps.com account. The customer pays the cost plus the store’s ' + esc(setVal('usps_markup_pct') || '0') + '% markup.</div>' +
+    '<div class="row" style="gap:16px;align-items:flex-start;flex-wrap:wrap">' + uspsAddr('uf_', M.from, 'From', fromSw) + uspsAddr('ut_', M.to, 'To',
+      '<label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="ut_res"' + (M.to.residential !== false ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:var(--y)"><span class="sub">Home address</span></label>') + '</div>' +
+    '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">' +
+      '<label class="lb" style="flex:2 1 200px"><span>Packaging</span><select class="sel" id="up_packaging">' + USPS_PACK.map(function (p) { return '<option value="' + p[0] + '"' + (M.pkg.packaging === p[0] ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="lb" style="flex:1 1 70px"><span>Pounds</span><span class="fld"><input id="up_lb" inputmode="numeric" value="' + esc(M.pkg.lb) + '"></span></label>' +
+      '<label class="lb" style="flex:1 1 70px"><span>Ounces</span><span class="fld"><input id="up_oz" inputmode="decimal" value="' + esc(M.pkg.oz) + '"></span></label>' +
+      (flat ? '' : ['length', 'width', 'height'].map(function (k) { return '<label class="lb" style="flex:1 1 70px"><span>' + k.charAt(0).toUpperCase() + k.slice(1) + ' (in)</span><span class="fld"><input id="up_' + k + '" inputmode="decimal" value="' + esc(M.pkg[k]) + '"></span></label>'; }).join('')) +
+    '</div><div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">' +
+      '<label class="lb" style="flex:1 1 180px"><span>Delivery confirmation</span><select class="sel" id="u_conf">' + USPS_CONF.map(function (p) { return '<option value="' + p[0] + '"' + (M.confirmation === p[0] ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="lb" style="flex:1 1 160px"><span>Insure for (optional)</span><span class="fld"><span class="pre">$</span><input id="u_ins" inputmode="decimal" value="' + esc(M.insured) + '"></span></label>' +
+      '<button class="btn" style="flex:1 1 140px;height:44px" data-act="uspsRates"' + (M.busy ? ' disabled' : '') + '>' + (M.busy === 'rates' ? 'Getting rates…' : M.rates ? 'Update rates' : 'Get rates') + '</button></div>' +
+    '<div id="uspsRatesBox" style="display:flex;flex-direction:column;gap:8px">' + (M.err ? '<div class="danger" role="alert"><b>' + esc(M.err) + '</b></div>' : '') + rates + '</div>' +
+    '<div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><button class="btn" data-act="uspsList">Today’s labels</button><span class="row" style="gap:8px"><button class="btn" data-act="closeModal">Cancel</button>' +
+    '<button class="btn y" data-act="uspsBuy"' + (M.pick == null || M.busy ? ' disabled' : '') + '>' + (M.busy === 'buy' ? 'Buying…' : M.pick == null ? 'Pick a service' : 'Buy label · ' + m$(M.rates[M.pick].price)) + '</button></span></div>', 'wide');
+  ['up_packaging'].forEach(function (id) { if ($(id)) $(id).addEventListener('change', function () { uspsRead(); M.rates = null; M.pick = null; uspsRender(); }); });
+  // a change to anything after rates are shown needs new rates
+  Array.prototype.forEach.call(document.querySelectorAll('#modalRoot input, #modalRoot select'), function (el) { if (el.id !== 'up_packaging') el.addEventListener('input', function () {
+    if (!M.rates) return;
+    M.rates = null; M.pick = null;
+    if ($('uspsRatesBox')) $('uspsRatesBox').innerHTML = '<div class="sub">Something changed: get rates again.</div>';
+    var bb = document.querySelector('[data-act="uspsBuy"]'); if (bb) { bb.disabled = true; bb.textContent = 'Pick a service'; }
+    var rb = document.querySelector('[data-act="uspsRates"]'); if (rb) rb.textContent = 'Get rates';
+  }); });
+}
+async function uspsRates() {
+  var M = S.modal; uspsRead(); M.err = ''; M.busy = 'rates'; M.rates = null; M.pick = null; uspsRender();
+  try { var out = await stCall('rates', uspsReq()); M.rates = out.rates; if (out.rates.length) M.pick = 0; }
+  catch (e) { M.err = e.message; }
+  M.busy = false; if (S.modal === M) uspsRender();
+}
+async function uspsPrint(out) {
+  var bin = atob(out.label_data || '');
+  if (out.label_format === 'zpl') {
+    var zb = await zbFind(); if (zb.state !== 'ok') zb = await zbFind(true);
+    if (zb.state === 'ok') { try { await zbWrite(bin); toast('USPS label sent to ' + (zb.device.name || 'the Zebra')); return; } catch (e) { toast('Zebra: ' + (e.message || 'not reachable') + '. Reprint it from Today’s labels.', true); return; } }
+    toast('The Zebra isn’t connected. Reprint the label from Today’s labels once it is.', true); return;
+  }
+  var bytes = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  var url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' })), w = window.open(url, '_blank');
+  if (!w) toast('Allow pop-ups to print the label as a PDF', true);
+}
+async function uspsBuy() {
+  var M = S.modal; if (!M || M.pick == null) return;
+  var r = M.rates[M.pick]; uspsRead(); M.busy = 'buy'; M.err = ''; uspsRender();
+  var zb = await zbFind(), fmt = zb.state === 'ok' ? 'zpl' : 'pdf', out;
+  try { out = await stCall('buy', Object.assign(uspsReq(), { service_type: r.service_type, format: fmt, idem: M.idem, reference: T.customer && T.customer.name ? T.customer.name : 'Counter' })); }
+  catch (e) { M.busy = false; M.err = e.message; if (S.modal === M) uspsRender(); return; }
+  var to = M.to, where = [to.city, to.state].filter(Boolean).join(', ');
+  T.lines.push({ key: ++_lineKey, product_id: null, department_id: uspsDept(r.service_type), description: out.service_name + ' · ' + out.tracking + (where ? ' · to ' + where : ''), qty: 1,
+    price: Math.round(out.price * 100), disc: null, return_reason: null, shipmentId: out.id, tracking: out.tracking });
+  closeModal(); renderTicket();
+  toast((out.site === 'staging' ? 'TEST label (not real postage): ' : 'Label bought: ') + out.service_name + ' · ' + out.tracking);
+  await uspsPrint(out);
+}
+async function uspsVoid(id, quiet) {
+  try { await stCall('void', { id: id }); if (!quiet) toast('USPS label voided. Stamps.com refunds it to the balance.'); return true; }
+  catch (e) { toast('Label not voided: ' + e.message + '. Void it in Stamps.com.', true); return false; }
+}
+async function uspsList() {
+  S.modal = { type: 'uspsList' };
+  modal('<h2>Today’s USPS labels</h2><div id="uspsListBody"><div class="spin">Loading…</div></div><div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" data-act="uspsOpen">New label</button><button class="btn" data-act="closeModal">Close</button></div>', 'wide');
+  var since = new Date(); since.setHours(0, 0, 0, 0);
+  var rows = await run(sb.from('pos_shipments').select('id,service_name,tracking,ship_to,price,cost,status,ticket_id,created_by_name,created_at,void_error,env').eq('store_id', S.store).gte('created_at', since.toISOString()).order('created_at', { ascending: false }));
+  if (!$('uspsListBody')) return;
+  $('uspsListBody').innerHTML = rows.length ? rtable([{ k: function (x) { return new Date(x.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }, h: 'Time' },
+    { k: function (x) { return esc(x.service_name) + (x.env === 'staging' ? ' <span class="tag y">TEST</span>' : '') + '<div class="sub">' + esc(x.tracking) + '</div>'; }, h: 'Label', html: true },
+    { k: function (x) { var t = x.ship_to || {}; return [t.name, [t.city, t.state_province].filter(Boolean).join(', ')].filter(Boolean).join(' · '); }, h: 'To' }, { k: 'price', h: 'Price', f: '$' },
+    { k: function (x) { return x.status === 'voided' ? '<span class="sub">Voided</span>' : x.status === 'void_failed' ? '<span style="color:var(--pink)">Void refused</span><div class="sub">' + esc(x.void_error || '') + '</div>' : x.ticket_id ? '<span style="color:var(--green)">Paid</span>' : '<span style="color:var(--y)">Not rung up yet</span>'; }, h: 'Status', html: true },
+    { k: function (x) { return x.status === 'voided' ? '' : '<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-act="uspsReprint" data-id="' + x.id + '">Reprint</button>' + (x.status === 'printed' ? '<button class="btn sm red" data-act="uspsVoidAsk" data-id="' + x.id + '">Void</button>' : '') + '</span>'; }, h: '', html: true }], rows)
+    : '<div class="sub">No USPS labels yet today.</div>';
+}
+
+// Settings > USPS: link this store's Stamps.com account; balance
+async function renderUspsSettings() {
+  var body = $('setBody'); if (!body) return;
+  body.innerHTML = '<div class="spin">Checking Stamps.com…</div>';
+  var d; try { d = await stCall('status'); } catch (e) { d = { linked: false, unavailable: e.message }; }
+  if (!$('setBody') || S.section !== 'usps') return;
+  var h = '<section class="card" style="display:flex;flex-direction:column;gap:12px"><h2>Stamps.com for ' + esc(storeLabel(S.store)) + '</h2>' +
+    '<div class="sub">Each store links its own Stamps.com account. You sign in on Stamps.com’s own page, so ShipDesk never sees the password. Labels are paid from that account’s postage balance.</div>';
+  if (d.unavailable) h += '<div class="danger"><b>Stamps.com isn’t set up in Supabase yet</b><div class="sub">' + esc(d.unavailable) + '</div></div>';
+  else {
+    if (d.site === 'staging') h += '<div class="card" style="background:rgba(255,204,0,0.12);border-color:var(--y)"><b>Test mode</b><div class="sub">The stamps function is on Stamps.com’s test site: labels are TEST labels with play money and can’t be mailed. Switch STAMPS_ENV to production in Supabase to go live, then link each store again.</div></div>';
+    h += d.linked ? '<div class="sub">Linked' + (d.connected_by ? ' by ' + esc(d.connected_by) : '') + (d.connected_at ? ' · ' + esc(new Date(d.connected_at).toLocaleDateString()) : '') + (d.env !== d.site ? ' · <b style="color:var(--pink)">linked on the ' + esc(d.env) + ' site: link again</b>' : '') + '</div>' +
+        (isOwner() ? '<div class="row" style="gap:8px"><button class="btn sm" data-act="uspsLink">Link again</button><button class="btn sm red" data-act="uspsUnlink">Unlink</button></div>' : '') +
+        '<div id="uspsBal" class="sub">Checking the postage balance…</div>'
+      : isOwner() ? '<div class="sub">Stamps.com opens. Sign in with <b>this store’s</b> Stamps.com account and allow ShipDesk.</div><button class="btn y" style="align-self:flex-start" data-act="uspsLink">Link Stamps.com</button>'
+        : '<div class="sub">The owner links this store’s Stamps.com account.</div>';
+  }
+  h += '<div class="sub">The markup and ship-from address are in Settings &gt; Shipping and sales.</div></section>';
+  body.innerHTML = h;
+  if (d.linked && d.env === d.site && $('uspsBal')) {
+    try { var b = await stCall('balance'); if ($('uspsBal')) $('uspsBal').innerHTML = 'Postage balance: <b style="font-size:18px;color:#fff">' + m$(b.available) + '</b>' + (isOwner() ? ' <span class="row" style="gap:6px;display:inline-flex;margin-left:8px"><span class="fld" style="width:110px"><span class="pre">$</span><input id="uspsAdd" inputmode="decimal" placeholder="100" aria-label="Amount to add"></span><button class="btn sm" data-act="uspsAddFunds">Add postage</button></span>' : ''); }
+    catch (e) { if ($('uspsBal')) $('uspsBal').textContent = 'Balance: ' + e.message; }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1652,7 +1823,7 @@ function renderCounter() {
     '<div class="pos"><section class="left">' +
     '<label class="fld" style="height:50px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="ctrSearch" type="search" aria-label="Search or scan a product" placeholder="Scan a barcode, or search by name or SKU" value="' + esc(CTR.q) + '" autocomplete="off"></label>' +
-    '<div class="row" style="gap:8px"><button class="btn" style="flex:1;height:48px" data-act="ctrView" data-v="all">Item Lookup</button><button class="btn" style="flex:1;height:48px" data-act="customItem">Custom amount</button></div>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1;height:48px" data-act="ctrView" data-v="all">Item Lookup</button><button class="btn" style="flex:1;height:48px" data-act="uspsOpen">USPS label</button><button class="btn" style="flex:1;height:48px" data-act="customItem">Custom amount</button></div>' +
     '<div id="ctrArea"></div></section>' +
     '<aside class="ticket" id="ticket" aria-label="Ticket"></aside></div>';
   $('ctrSearch').addEventListener('input', function (e) { CTR.q = e.target.value; renderArea(); });
@@ -2162,6 +2333,8 @@ async function completeSale() {
   if (r.error) { receiptStep(t); return fail(r.error); }
   var res = r.data;
   T.credit = null;
+  var shipIds = T.lines.filter(function (l) { return l.shipmentId; }).map(function (l) { return l.shipmentId; });
+  if (shipIds.length) sb.rpc('pos_link_shipments', { p_ticket: res.id, p_ids: shipIds }).then(function (x) { if (x.error) console.warn('Labels not tied to the ticket', x.error); });
   var sqPays = M.pays.filter(function (p) { return p.sq; });
   if (sqPays.length) sb.rpc('pos_ticket_square', { p_ticket: res.id, p_payments: sqPays.map(function (p) { return { amount: p.amount / 100, reference: p.reference, payment_id: p.sq.payment_id, checkout_id: p.sq.checkout_id, brand: p.sq.brand }; }) }).then(function () {}, function () {});
   var clubM = T.club && T.club.member;
@@ -3589,6 +3762,12 @@ Object.assign(ACT, {
   },
   voidLine: async function (el) {
     var l = lineByKey(el); if (!l) return;
+    if (l.shipmentId && !el.dataset.sure) {
+      S.modal = { type: 'uspsVoidLine' };
+      return modal('<h2>Void this USPS label?</h2><div class="sub">' + esc(l.description) + '. The label is voided in Stamps.com and the postage goes back to the balance. Throw the printed label away.</div>' +
+        '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Keep it</button><button class="btn redf" style="flex:1" data-act="voidLine" data-key="' + l.key + '" data-sure="1">Void label</button></div>');
+    }
+    if (l.shipmentId) { closeModal(); if (!(await uspsVoid(l.shipmentId))) return; }
     var gone = l.mbGroup ? T.lines.filter(function (x) { return x.mbGroup === l.mbGroup; }) : [l];
     T.lines = T.lines.filter(function (x) { return gone.indexOf(x) < 0; });
     renderTicket();
@@ -3691,12 +3870,35 @@ Object.assign(ACT, {
     if (role() === 'associate' && !T.pin) { return askPin('Tax exempt sales need approval.', apply); }
     closeModal(); apply();
   },
+  uspsOpen: function () { return uspsOpen(); },
+  uspsFrom: function (el) { var M = S.modal; uspsRead(); M.fromKind = el.dataset.v; M.from = M.fromKind === 'customer' && M.custFrom ? Object.assign({}, M.custFrom) : storeFrom(); M.rates = null; M.pick = null; uspsRender(); },
+  uspsRates: uspsRates,
+  uspsPick: function (el) { S.modal.pick = Number(el.dataset.i); uspsRead(); uspsRender(); },
+  uspsBuy: uspsBuy,
+  uspsList: uspsList,
+  uspsReprint: async function (el) { try { var out = await stCall('reprint', { id: Number(el.dataset.id) }); await uspsPrint(out); } catch (e) { toast(e.message, true); } },
+  uspsVoidAsk: function (el) { var id = Number(el.dataset.id); el.outerHTML = '<button class="btn sm redf" data-act="uspsVoidGo" data-id="' + id + '">Void it?</button>'; },
+  uspsVoidGo: async function (el) {
+    var id = Number(el.dataset.id); el.disabled = true;
+    if (await uspsVoid(id)) { T.lines = T.lines.filter(function (l) { return l.shipmentId !== id; }); renderTicket(); }
+    return uspsList();
+  },
+  uspsLink: async function () { try { var out = await stCall('link'); location.href = out.url; } catch (e) { toast(e.message, true); } },
+  uspsUnlink: async function () { try { await stCall('unlink'); toast('Stamps.com unlinked'); renderUspsSettings(); } catch (e) { toast(e.message, true); } },
+  uspsAddFunds: async function (el) {
+    var amt = Number(($('uspsAdd').value || '').replace(/[$,]/g, '')); if (!(amt >= 10)) return toast('Add at least $10', true);
+    el.disabled = true;
+    try { await stCall('add_funds', { amount: amt, idem: uspsUuid() }); toast('Added ' + m$(amt) + ' postage'); renderUspsSettings(); } catch (e) { el.disabled = false; toast(e.message, true); }
+  },
   cancelSale: function () {
     S.modal = { type: 'cancel' };
-    modal('<h2>Cancel this sale?</h2><div class="sub">All items come off the ticket. This is logged.</div><div class="row"><button class="btn" style="flex:1" data-act="closeModal">Keep ticket</button><button class="btn redf" style="flex:1" data-act="cancelOk">Cancel sale</button></div>');
+    modal('<h2>Cancel this sale?</h2><div class="sub">All items come off the ticket. This is logged.' + (T.lines.some(function (l) { return l.shipmentId; }) ? ' Its USPS labels are voided in Stamps.com.' : '') + '</div><div class="row"><button class="btn" style="flex:1" data-act="closeModal">Keep ticket</button><button class="btn redf" style="flex:1" data-act="cancelOk">Cancel sale</button></div>');
   },
   cancelOk: async function () {
     var t = ticketTotals(), n = T.lines.reduce(function (a, l) { return a + Math.abs(l.qty); }, 0), was = T.lines, club = T.club;
+    var labels = was.filter(function (l) { return l.shipmentId; });
+    for (var li = 0; li < labels.length; li++) await uspsVoid(labels[li].shipmentId, true);
+    if (labels.length) toast(labels.length === 1 ? 'The USPS label was voided too' : labels.length + ' USPS labels were voided too');
     T = newTicket(); closeModal(); renderTicket();
     if (club && club.member) { var keep = T; T = { lines: [], club: club }; clubReleased(was); T = keep; }
     await logEvent('cancel_sale', t.total / 100, n + (n === 1 ? ' item' : ' items'), null);
