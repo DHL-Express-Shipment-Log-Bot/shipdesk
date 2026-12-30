@@ -819,7 +819,6 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
   }
 
-  // a consignor's statement for a period (owner only), from the store's address
   // a form submitted at the Counter: email it to the form's recipients from the store's address
   if (body.kind === 'form') {
     const res = await rpc('pos_form_email_data', { p_id: Number(body.submission_id) });
@@ -841,6 +840,7 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     return fails.length ? json(502, { error: 'Email not sent: ' + fails.join('; ') }) : json(200, { ok: true, to: list.join(', ') });
   }
 
+  // a consignor's statement for a period (owner only), from the store's address
   if (body.kind === 'consign_statement') {
     const args = { p_store: String(body.store || ''), p_dept: String(body.dept || ''), p_from: body.from, p_to: body.to_date };
     const res = await rpc('pos_consign_statement_data', args);
