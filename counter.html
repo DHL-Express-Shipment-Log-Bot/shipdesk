@@ -1610,7 +1610,7 @@ function renderCounter() {
     '<div class="pos"><section class="left">' +
     '<label class="fld" style="height:50px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="ctrSearch" type="search" aria-label="Search or scan a product" placeholder="Scan a barcode, or search by name or SKU" value="' + esc(CTR.q) + '" autocomplete="off"></label>' +
-    '<div class="row" style="gap:8px"><button class="btn" style="flex:1;height:48px" data-act="ctrView" data-v="depts">Departments</button><button class="btn" style="flex:1;height:48px" data-act="ctrView" data-v="all">All products</button><button class="btn" style="flex:1;height:48px" data-act="customItem">Custom amount</button></div>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1;height:48px" data-act="ctrView" data-v="all">Item Lookup</button><button class="btn" style="flex:1;height:48px" data-act="customItem">Custom amount</button></div>' +
     '<div id="ctrArea"></div></section>' +
     '<aside class="ticket" id="ticket" aria-label="Ticket"></aside></div>';
   $('ctrSearch').addEventListener('input', function (e) { CTR.q = e.target.value; renderArea(); });
@@ -1628,7 +1628,7 @@ function byName(a, b) { return a.name.localeCompare(b.name, undefined, { numeric
 
 function renderArea() {
   var el = $('ctrArea'); if (!el) return;
-  document.querySelectorAll('[data-act=ctrView]').forEach(function (b) { b.classList.toggle('y', !CTR.q.trim() && b.dataset.v === CTR.view); });
+  document.querySelectorAll('[data-act=ctrView]').forEach(function (b) { b.classList.toggle('y', !CTR.q.trim() && (b.dataset.v === CTR.view || (b.dataset.v === 'all' && CTR.view === 'depts'))); });
   var q = CTR.q.trim().toLowerCase();
   if (q) {
     var list = S.prods.filter(function (p) { return p.name.toLowerCase().indexOf(q) > -1 || (p.sku || '').toLowerCase().indexOf(q) > -1; }).sort(byName).slice(0, 50);
@@ -3029,7 +3029,7 @@ Object.assign(ACT, {
     if (T.mode === 'return' && !T.returnReason) return askReturnReason(function () { customItemModal(dept); });
     customItemModal(dept);
   },
-  ctrView: function (el) { CTR.view = el.dataset.v === CTR.view ? 'home' : el.dataset.v; CTR.q = ''; CTR.bq = ''; if ($('ctrSearch')) $('ctrSearch').value = ''; renderArea(); if ($('browseQ')) $('browseQ').focus(); },
+  ctrView: function (el) { var open = CTR.view === 'all' || CTR.view === 'depts'; CTR.view = (el.dataset.v === 'all' && open) || el.dataset.v === CTR.view ? 'home' : el.dataset.v; CTR.q = ''; CTR.bq = ''; if ($('ctrSearch')) $('ctrSearch').value = ''; renderArea(); if ($('browseQ')) $('browseQ').focus(); },
   clearSearch: function () { CTR.q = ''; $('ctrSearch').value = ''; renderArea(); $('ctrSearch').focus(); },
   findCustomer: function () { customerModal(); },
   pkHoldNew: function () { customerModal('hold'); },
