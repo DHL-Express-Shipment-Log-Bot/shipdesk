@@ -77,6 +77,47 @@ nav { display: flex; gap: 2px; }
 .body { max-width: 1060px; margin: 0 auto; padding: 2rem 1.5rem; }
 .page-title { font-size: 22px; font-weight: 700; letter-spacing: -0.5px; margin-bottom: 4px; color: #fff; }
 .page-sub { color: rgba(255,255,255,0.5); font-size: 14px; margin-bottom: 1.75rem; }
+/* Can I Ship? */
+#tab-canship .cs-card{background:#1e1e1e;border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:16px 18px;color:#fff}
+#tab-canship .cs-form{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+#tab-canship .cs-lb{display:flex;flex-direction:column;gap:6px;flex:1 1 220px;min-width:0}
+#tab-canship .cs-lb span{font-size:12px;font-weight:600;color:rgba(255,255,255,0.6)}
+#tab-canship .cs-lb input,#tab-canship .cs-filter{height:44px;padding:0 12px;border-radius:9px;border:1.5px solid rgba(255,255,255,0.18);background:#141414;color:#fff;font-size:15px;font-weight:600;font-family:inherit;outline:none;box-sizing:border-box;width:100%}
+#tab-canship .cs-lb input:focus,#tab-canship .cs-filter:focus{border-color:#ffca05}
+#tab-canship .cs-go{height:44px;padding:0 20px;border-radius:9px;border:none;background:#ffca05;color:#1a1a1a;font-weight:700;font-size:15px;font-family:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+#tab-canship .cs-go:disabled{opacity:.5}
+#tab-canship .cs-link{background:none;border:none;color:#ffca05;font-weight:700;font-family:inherit;font-size:13px;cursor:pointer;padding:0;display:inline-flex;align-items:center;gap:6px}
+#tab-canship .cs-muted{color:rgba(255,255,255,0.55);font-size:13px}
+#tab-canship .cs-err{color:#ff8a8a;font-weight:600}
+#tab-canship #cs-results{display:flex;flex-direction:column;gap:14px;margin-top:16px}
+#tab-canship .cs-sum{padding:12px 16px;border-radius:10px;font-weight:700;font-size:15px;display:flex;align-items:center;gap:8px}
+#tab-canship .cs-sum.ok{background:rgba(34,197,94,0.14);color:#4ade80}
+#tab-canship .cs-sum.warn{background:rgba(255,202,5,0.14);color:#ffca05}
+#tab-canship .cs-sum.no{background:rgba(215,23,54,0.18);color:#ff7a8a}
+#tab-canship .cs-q{display:flex;flex-direction:column;gap:6px}
+#tab-canship .cs-qh{font-weight:700;color:#fff;font-size:14px}
+#tab-canship .cs-item{background:#1e1e1e;border:1px solid rgba(255,255,255,0.1);border-left:4px solid rgba(255,255,255,0.3);border-radius:10px;color:#fff}
+#tab-canship .cs-item.ok{border-left-color:#22c55e}#tab-canship .cs-item.warn{border-left-color:#ffca05}#tab-canship .cs-item.no{border-left-color:#d71736}
+#tab-canship div.cs-item{padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#tab-canship .cs-item summary{list-style:none;cursor:pointer;padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#tab-canship .cs-item summary::-webkit-details-marker{display:none}
+#tab-canship .cs-pill{font-size:12px;font-weight:800;padding:3px 10px;border-radius:20px;white-space:nowrap}
+#tab-canship .cs-pill.ok{background:rgba(34,197,94,0.18);color:#4ade80}#tab-canship .cs-pill.warn{background:rgba(255,202,5,0.18);color:#ffca05}
+#tab-canship .cs-pill.no{background:rgba(215,23,54,0.25);color:#ff8a9a}#tab-canship .cs-pill.none{background:rgba(255,255,255,0.12);color:#ddd}
+#tab-canship .cs-name{font-weight:700;font-size:15px}
+#tab-canship .cs-how{color:rgba(255,255,255,0.6);font-size:13px;flex:1;min-width:180px}
+#tab-canship .cs-car{color:rgba(255,255,255,0.5);transition:transform .15s}
+#tab-canship details[open] .cs-car{transform:rotate(180deg)}
+#tab-canship .cs-notes{padding:0 14px 12px;display:flex;flex-direction:column;gap:8px}
+#tab-canship .cs-note{font-size:13px;line-height:1.5;color:rgba(255,255,255,0.85);background:rgba(255,255,255,0.04);border-radius:8px;padding:8px 10px;white-space:pre-wrap}
+#tab-canship .cs-note b{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:rgba(255,255,255,0.5);margin-bottom:2px}
+#tab-canship .cs-note.no b{color:#ff8a9a}
+#tab-canship .cs-browse{margin-top:18px;display:flex;flex-direction:column;gap:8px}
+#tab-canship #cs-browse-body{display:flex;flex-direction:column;gap:6px}
+#tab-canship .cs-foot{margin-top:18px;font-size:12px;color:rgba(255,255,255,0.45)}
+#tab-canship .cs-steps{margin:8px 0 12px 18px;padding:0;color:rgba(255,255,255,0.8);font-size:14px;line-height:1.6}
+#tab-canship .cs-steps a{color:#ffca05;font-weight:700}
+
 
 /* ── Cards ── */
 .card { background: #fff; border-radius: 12px; border: none; padding: 1.5rem; margin-bottom: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
@@ -698,6 +739,15 @@ tr:hover td { background: #fafaf8; }
     </div>
     <div id="vault-list" style="display:flex;flex-direction:column;gap:8px;"></div>
     <div id="vault-empty" style="display:none;text-align:center;padding:3rem;color:rgba(255,255,255,0.4);font-size:15px;">No entries yet. Add your first entry above.</div>
+  </div>
+
+  <!-- CAN I SHIP? TAB (DHL restricted & prohibited list) -->
+  <div id="tab-canship" class="hidden">
+    <div style="margin-bottom:1.25rem;">
+      <p class="page-title" style="margin-bottom:4px;">🌍 Can I Ship?</p>
+      <p class="page-sub" style="margin-bottom:0;">Type what the customer wants to send and where. ShipDesk checks DHL’s restricted and prohibited list.</p>
+    </div>
+    <div id="cs-body"></div>
   </div>
 
   <!-- STORE INFO TAB (associate read-only) -->
@@ -2002,7 +2052,7 @@ async function onSignedIn(user) {
           var lastTab = 'dashboard';
           try { lastTab = localStorage.getItem('dhl_active_tab') || 'dashboard'; } catch(e) {}
           // Associates can't see reconcile/history/settings/vault/overview/goals
-          var assocAllowed = ['dashboard','log','customers','ideas','goals','training','storeinfo','sops','tasks'];
+          var assocAllowed = ['dashboard','log','canship','customers','ideas','goals','training','storeinfo','sops','tasks'];
           if (assocAllowed.indexOf(lastTab) === -1) lastTab = 'dashboard';
           if (lastTab !== 'log') _tabInitialized[lastTab] = false;
           showTab(lastTab);
@@ -2061,7 +2111,7 @@ async function onSignedIn(user) {
 
 function showTabImmediate(tab) {
   try { localStorage.setItem('dhl_active_tab', tab); } catch(e) {}
-  ['reconcile','history','dashboard','overview','settings','log','customers','goals','ideas','training','vault','storeinfo','sops','tasks'].forEach(function(t) {
+  ['reconcile','history','dashboard','overview','settings','log','canship','customers','goals','ideas','training','vault','storeinfo','sops','tasks'].forEach(function(t) {
     var el = document.getElementById('tab-' + t);
     if (el) el.classList.toggle('hidden', t !== tab);
     var btn = document.getElementById('btn-tab-' + t);
@@ -4525,7 +4575,7 @@ async function showTab(tab) {
   // Save active tab
   try { localStorage.setItem('dhl_active_tab', tab); } catch(e) {}
 
-  ['reconcile','history','dashboard','overview','settings','log','customers','goals','ideas','training','vault','storeinfo','sops','tasks'].forEach(function(t) {
+  ['reconcile','history','dashboard','overview','settings','log','canship','customers','goals','ideas','training','vault','storeinfo','sops','tasks'].forEach(function(t) {
     var el = document.getElementById('tab-' + t);
     if (el) el.classList.toggle('hidden', t !== tab);
     var btn = document.getElementById('btn-tab-' + t);
@@ -4604,6 +4654,9 @@ async function showTab(tab) {
   }
   if (tab === 'storeinfo') {
     await loadStoreInfo();
+  }
+  if (tab === 'canship') {
+    await loadCanShip();
   }
   if (tab === 'sops') {
     await loadSops();
@@ -10121,6 +10174,365 @@ function escHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
+// What customers say -> DHL's commodity names (lower case words; a phrase matches when it appears in what was typed)
+var CS_WORDS = {
+  'Activated Credit/Debit/ATM Card': 'credit card, debit card, atm card, bank card, activated card',
+  'Activated sim cards': 'sim card, sim cards, sim, esim',
+  'Advertising Brochures': 'flyer, flyers, brochure, brochures, advertising, pamphlet, leaflet',
+  'Air Guns': 'air gun, airsoft, bb gun, pellet gun, air rifle, paintball gun',
+  'Alcoholic beverages': 'alcohol, wine, beer, liquor, whiskey, whisky, vodka, tequila, rum, champagne, spirits, sake, bourbon, gin',
+  'Animal fur(real)': 'fur, fur coat, mink',
+  'Animal products': 'animal product, honey, bone, bones, feathers, wool, horn, antler',
+  'Animal skins': 'animal skin, hide, hides, leather hide, pelt',
+  'Animals, fish, birds (live)': 'live animal, pet, dog, cat, bird, fish, puppy, kitten, reptile, insects, live',
+  'Antiques and work of art': 'antique, antiques, art, artwork, painting, paintings, sculpture, canvas, print art, statue',
+  'Biological Substance Cat B, UN3373': 'blood sample, specimen, biological, un3373, lab sample',
+  'Blueprints': 'blueprint, blueprints',
+  'Books (non-commercial use)': 'book, books, novel, bible, textbook, textbooks',
+  'Bullion (of any precious metal)': 'bullion, gold bar, silver bar, gold bars, ingot',
+  'Business cards': 'business card, business cards',
+  'Calendars': 'calendar, calendars',
+  'Cash (current legal tender)': 'cash, money, currency, bills, banknotes, dollars',
+  'Cashlike Negotiable Instruments': 'negotiable, bearer bond, securities',
+  'Catalogues': 'catalog, catalogue, catalogs',
+  'Ceramic products': 'ceramic, ceramics, pottery, porcelain, mug, mugs, plates, dishes, tile',
+  'Certificates': 'certificate, certificates, diploma, birth certificate, marriage certificate, apostille',
+  'Chemicals, non-hazardous': 'chemical, chemicals',
+  'Cigarettes, cigars and e-cigar': 'cigarette, cigarettes, cigar, cigars, vape, vapes, e-cig, e-cigarette, juul, vape pen, e-liquid, vape juice',
+  'Circuits & circuit boards': 'circuit board, pcb, motherboard, circuit',
+  'Clocks': 'clock, clocks',
+  'Coffee (include samples)': 'coffee, coffee beans, espresso',
+  'Commerative coins and medals': 'coin, coins, medal, medals, commemorative coin',
+  'Communications equipment': 'radio equipment, walkie talkie, router, modem',
+  'Completed Forms': 'form, forms, application, filled form, completed form, paperwork',
+  'Computer components & parts': 'computer parts, graphics card, gpu, cpu, ram, memory, keyboard, mouse, monitor, computer part',
+  'Computer software': 'software, cd-rom, video game disc',
+  'Computer storage devices': 'hard drive, ssd, usb drive, flash drive, thumb drive, external drive, memory card, sd card',
+  'Contract': 'contract, contracts, agreement, signed agreement',
+  'Cosmetics': 'cosmetics, makeup, make up, lipstick, skincare, skin care, lotion, cream, shampoo, soap, nail polish, perfume, cologne, fragrance',
+  'Dangerous goods, haz. or comb. mats': 'dangerous goods, hazmat, hazardous, flammable, aerosol, spray can, paint, lighter, gas, propane, butane, nail polish, nail polish remover, acetone, bleach, matches, fireworks, dry ice, perfume, perfumes, cologne, fragrance',
+  'Deeds': 'deed, deeds, title, property deed',
+  'Diaries': 'diary, diaries, journal, planner',
+  'Documents, general business': 'documents, document, papers, business documents, letters, paper, files',
+  'Drugs(in pharmacy w/o prescription)': 'medicine, otc, vitamins, supplements, tylenol, ibuprofen, aspirin, pain reliever, cough syrup',
+  'Drugs: prescription': 'prescription, prescriptions, rx, medication, medications, pills, insulin',
+  'Educational material (printed)': 'educational material, worksheets, study material, school papers',
+  'Electronic equipment': 'electronics, electronic, laptop, laptops, tablet, ipad, camera, headphones, speaker, game console, playstation, xbox, nintendo, drone, printer, kindle, smart watch, gopro',
+  'Electronic games': 'video game, video games, game console, handheld game',
+  'Electro-shockers (tasers)': 'taser, stun gun, electroshock',
+  'Event tickets': 'event ticket, concert ticket, tickets',
+  'Explosives and weapons': 'explosive, explosives, weapon, weapons, knife, knives, sword, machete, pepper spray, mace, brass knuckles, dagger',
+  'Eye glasses and contact lenses': 'glasses, eyeglasses, sunglasses, contact lenses, contacts, lenses',
+  'Fabrics(incl. Samples,swatches)': 'fabric, fabrics, swatch, swatches, cloth, textile sample',
+  'Films: entertainment (dvd,vhs)': 'dvd, dvds, blu-ray, vhs, movie, movies',
+  'Finished leather goods': 'leather, purse, handbag, wallet, belt, leather bag, leather jacket',
+  'Fire extinguishers': 'fire extinguisher, extinguisher',
+  'Firearms (complete), ammunition': 'gun, guns, firearm, firearms, pistol, rifle, shotgun, ammo, ammunition, bullets',
+  'Firearms, parts of': 'gun parts, firearm parts, scope, magazine clip, gun barrel, holster',
+  'Foodstuffs(incl. Grain)': 'food, snacks, candy, chocolate, cookies, rice, spices, sauce, chips, canned food, grain, flour, nuts, jerky, cereal, baby formula, dog food, cat food, pet food, pet treats',
+  'Gambling device(incl. Playing card)': 'playing cards, poker chips, slot machine, gambling, deck of cards',
+  'Gift cards': 'gift card, gift cards',
+  'Glass products': 'glass, glassware, vase, mirror, glass bottle',
+  'Human remains, including ashes': 'ashes, cremains, remains, urn, cremated',
+  'Hunting trophies,animal part/remain': 'trophy mount, taxidermy, antlers, hunting trophy',
+  'Identity document': 'id card, identity document, driver license, drivers license, id',
+  'Illegal goods(counterfeit,narcotic)': 'counterfeit, fake, replica designer, narcotics, drugs illegal, marijuana, weed, cbd, thc',
+  'Imitation(replica) firearms,weapons': 'replica gun, fake gun, prop gun',
+  'Industrial equipment': 'machinery, industrial equipment, tools, power tools, generator, compressor',
+  'Invoices, not blank': 'invoice, invoices, receipt, receipts',
+  'Isopropanol': 'isopropyl, rubbing alcohol, isopropanol, hand sanitizer',
+  'Ivory': 'ivory',
+  'Jewellery': 'jewelry, jewellery, necklace, ring, rings, earrings, bracelet, gold jewelry, silver jewelry, diamond ring',
+  'Labels': 'labels, stickers, sticker',
+  'Letter or correspondence': 'letter, letters, card, greeting card, postcard, correspondence, mail',
+  'Liquids, non-hazardous': 'liquid, liquids, water, juice, syrup, olive oil, honey jar, drinks',
+  'Lithium batteries': 'battery, batteries, lithium, power bank, lithium battery, li-ion, e-bike battery, laptop, laptops, tablet, ipad, phone, phones, cell phone, iphone, smartphone, camera, drone, e-bike, scooter, vape, vapes, smart watch, apple watch, headphones',
+  'Loose (semi)precious stones': 'gemstone, gemstones, semi precious stones, crystals, loose stones',
+  'LOOSE PRECIOUS STONES': 'diamonds, loose diamonds, rubies, sapphires, emeralds',
+  'Lottery tickets': 'lottery, lottery ticket, scratch ticket',
+  'Magazines, periodicals, journals': 'magazine, magazines, newspaper, newspapers, periodical',
+  'Manuals, technical': 'manual, manuals, instructions',
+  'Maps': 'map, maps',
+  'Measuring apparatus': 'scale, thermometer, measuring, gauge, meter',
+  'Media storage device': 'cd, cds, vinyl, records, cassette, tapes',
+  'Medical samples': 'medical sample, samples lab, urine sample, saliva sample, dna kit, dna sample',
+  'Medical/dental supplies & equipment': 'medical supplies, medical equipment, dental, syringe, needles, bandages, masks, gloves, wheelchair, cpap',
+  'Medicinal Cannabis': 'medical marijuana, medicinal cannabis, cannabis',
+  'Military equipment': 'military, body armor, night vision, tactical gear',
+  'Mobile phones,accessories&component': 'phone, phones, cell phone, cellphone, iphone, android, samsung, smartphone, phone case, charger, phone accessories',
+  'Money or Postal Orders': 'money order, postal order',
+  'Negatives, including x-rays, films': 'x-ray, xray, negatives, film negatives',
+  'Oil products': 'oil, motor oil, lubricant, essential oil, cooking oil',
+  'Parts, machine & electronic': 'parts, machine parts, auto parts, car parts, spare parts, engine parts',
+  'Passports': 'passport, passports',
+  'Perishables(fruit/flower/vegetable)': 'fruit, fruits, vegetables, flowers, fresh food, perishable, meat, cheese, seafood, frozen',
+  'Personal effects': 'personal effects, personal items, used clothing, used clothes, used items, household goods, belongings, clothes used, toiletries',
+  'Personal mail': 'personal mail, personal letter',
+  'Photographs': 'photo, photos, photographs, pictures, prints',
+  'Plant products': 'dried flowers, herbs, wood, bamboo, straw, plant product',
+  'Plants': 'plant, plants, live plant, cutting, bulbs, succulent',
+  'Plastic and Articles Thereof': 'plastic, plastics, plastic items',
+  'Pornography': 'pornography, adult material, adult toys',
+  'PRECIOUS METALS (NOT BULLION)': 'gold, silver, platinum, precious metal, scrap gold',
+  'Pre-paid phone cards': 'phone card, prepaid card, calling card',
+  'Printed matter': 'printed matter, posters, poster, prints, printed material',
+  'Printed music or manuscript': 'sheet music, music book',
+  'Radios, radio equipment or parts': 'radio, radios, ham radio, cb radio',
+  'Rubber made products': 'rubber, rubber products',
+  'Seeds': 'seed, seeds',
+  'Shoes': 'shoes, sneakers, boots, sandals, heels, footwear',
+  'Soil samples': 'soil, dirt, sand, soil sample',
+  'Sports equipment': 'sports equipment, golf clubs, bike, bicycle, skateboard, ball, balls, gym equipment, weights, fishing rod, ski, snowboard, helmet',
+  'Stationery': 'stationery, pens, pencils, notebook, notebooks, envelopes, office supplies',
+  'Stone/mineral samples for analysis': 'rock, rocks, mineral, minerals, stone sample',
+  'Tea': 'tea, tea leaves, matcha',
+  'Technical Plans and Drawings': 'technical drawing, plans, drawings, schematics',
+  'Telecommunication equipment': 'telecom, telephone, landline, satellite phone',
+  'Televisions, television equipment': 'tv, television, televisions, monitor screen',
+  'Textile articles': 'clothes, clothing, shirt, shirts, pants, dress, dresses, jacket, coat, t-shirt, apparel, blanket, towels, bedding, hats, scarf, socks, uniform, costume',
+  'Tobacco and tobacco products': 'tobacco, hookah, shisha, chewing tobacco, snuff, pipe tobacco',
+  'Toy guns': 'toy gun, nerf, water gun, cap gun',
+  'Toys': 'toy, toys, doll, dolls, lego, stuffed animal, plush, games, board game, puzzle',
+  "Traveller's Cheques": 'travelers checks, traveler cheques',
+  'Tyres': 'tire, tires, tyre, tyres, wheel, wheels',
+  'Unused stamps': 'stamps, postage stamps, unused stamps',
+  'Visa applications': 'visa, visa application',
+  'Vouchers/tokens': 'voucher, vouchers, token, tokens, coupon',
+  'Watches': 'watch, watches, wristwatch, rolex, apple watch',
+  'Wigs/hair pieces': 'wig, wigs, hair extensions, hair piece, weave, hair',
+  'X-ray machines': 'x-ray machine'
+};
+
+/* ══════════════════════════════════════════════
+   CAN I SHIP? — DHL's restricted & prohibited commodities list, by destination country
+   (tables dhl_restr*, 50_dhl_restrictions.sql). Owners update it from DHL's sheet.
+══════════════════════════════════════════════ */
+var CS = { meta: null, country: '', rows: {}, texts: {}, results: null, browse: false, bq: '', upd: null };
+var CS_CAT = {
+  'Document':     { cls: 'ok',   label: 'OK to ship', how: 'as a document (DOX)' },
+  'Non-Document': { cls: 'ok',   label: 'OK to ship', how: 'as a package (WPX)' },
+  'Restricted':   { cls: 'warn', label: 'Restricted', how: 'only if the conditions below are met' },
+  'Prohibited':   { cls: 'no',   label: "Can't ship", how: 'DHL won’t take it to this country' }
+};
+var CS_ORDER = { 'Prohibited': 0, 'Restricted': 1, 'Non-Document': 2, 'Document': 3 };
+var CS_SHEET = 'https://docs.google.com/spreadsheets/d/1Y5xx3JdaMlmYTEi0PAGEorUML9anja-b';
+function csTitle(s) { return String(s || '').toLowerCase().replace(/(^|[\s,(\/-])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); }); }
+function csNorm(s) { return ' ' + String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' '; }
+function csSplit(q) {
+  return String(q || '').split(/[,;\n]+|\s+and\s+|\s*&\s*|\s+\+\s+/i).map(function (x) { return x.trim(); }).filter(function (x) { return x.length > 1; });
+}
+// best DHL commodities for one thing the customer said
+function csMatch(phrase, items) {
+  var p = csNorm(phrase).trim(), ps = ' ' + p + ' ', sing = p.replace(/s$/, ''), out = [];
+  if (!p) return out;
+  items.forEach(function (name) {
+    var score = 0, nn = csNorm(name);
+    if (nn.trim() === p) score = 100;
+    else if (nn.indexOf(ps) > -1 || (sing.length > 3 && nn.indexOf(' ' + sing) > -1)) score = 70;
+    (String(CS_WORDS[name] || '').split(',')).forEach(function (w) {
+      var k = w.trim().toLowerCase(); if (!k) return;
+      var kn = csNorm(k).trim();
+      if (kn === p || kn === sing) score = Math.max(score, 95);
+      else if (ps.indexOf(' ' + kn + ' ') > -1) score = Math.max(score, 60 + Math.min(20, kn.length));
+      else if (p.length >= 4 && (' ' + kn).indexOf(' ' + p) > -1) score = Math.max(score, 45);
+    });
+    if (score) out.push({ name: name, score: score });
+  });
+  out.sort(function (a, b) { return b.score - a.score || a.name.length - b.name.length; });
+  var top = out.length ? out[0].score : 0;
+  return out.filter(function (x) { return x.score >= Math.max(45, top - 25); }).slice(0, 3).map(function (x) { return x.name; });
+}
+async function loadCanShip() {
+  var el = document.getElementById('cs-body'); if (!el) return;
+  if (!CS.meta) {
+    el.innerHTML = '<div class="cs-muted">Loading DHL’s list…</div>';
+    var r = await getSB().from('dhl_restr_meta').select('*').eq('id', 1).maybeSingle();
+    if (r.error) { el.innerHTML = '<div class="cs-err">' + (/dhl_restr|does not exist|schema cache/i.test(r.error.message) ? 'The DHL list isn’t set up yet: run 50_dhl_restrictions.sql in Supabase.' : escHtml(r.error.message)) + '</div>'; return; }
+    CS.meta = r.data || { countries: [], row_count: 0 };
+    try { CS.country = localStorage.getItem('cs_country') || ''; } catch (e) {}
+    if (CS.meta.countries.indexOf(CS.country) === -1) CS.country = '';
+  }
+  csRender();
+}
+async function csCountryRows(c) {
+  if (CS.rows[c]) return CS.rows[c];
+  var r = await getSB().from('dhl_restr').select('item,category,global,origin,footnote,remark').eq('country', c).limit(2000);
+  if (r.error) throw r.error;
+  // one row per commodity: the one for all origins (or the US) wins
+  var by = {};
+  r.data.forEach(function (x) { if (x.origin && x.origin !== 'ALL COUNTRIES' && !/UNITED STATES/.test(x.origin)) return; if (!by[x.item] || x.origin !== 'ALL COUNTRIES') by[x.item] = x; });
+  var need = [];
+  Object.keys(by).forEach(function (k) { [by[k].footnote, by[k].remark].forEach(function (id) { if (id != null && CS.texts[id] == null && need.indexOf(id) === -1) need.push(id); }); });
+  for (var i = 0; i < need.length; i += 200) {
+    var t = await getSB().from('dhl_restr_texts').select('id,body').in('id', need.slice(i, i + 200));
+    if (t.error) throw t.error;
+    t.data.forEach(function (x) { CS.texts[x.id] = x.body; });
+  }
+  CS.rows[c] = by; return by;
+}
+function csNotes(x) {
+  var h = '';
+  if (x.footnote != null && CS.texts[x.footnote]) {
+    String(CS.texts[x.footnote]).split(/\n+/).map(function (s) { return s.trim(); }).filter(Boolean).forEach(function (s) {
+      var m = /^(Internal|General)\s*-\s*/i.exec(s);
+      h += '<div class="cs-note"><b>' + (m ? (m[1].toLowerCase() === 'general' ? 'Country rule' : 'DHL note') : 'Note') + '</b>' + escHtml(m ? s.slice(m[0].length) : s) + '</div>';
+    });
+  }
+  if (x.remark != null && CS.texts[x.remark]) h += '<div class="cs-note"><b>DHL network rule</b>' + escHtml(String(CS.texts[x.remark]).replace(/^PRCP (Restricted|Prohibited) Commodity\.\s*/i, '')) + '</div>';
+  if (x.global) h += '<div class="cs-note no"><b>Worldwide</b>Prohibited everywhere in DHL’s network.</div>';
+  return h;
+}
+function csItemCard(x, open) {
+  var c = CS_CAT[x.category] || { cls: 'warn', label: x.category, how: '' }, notes = csNotes(x);
+  return '<details class="cs-item ' + c.cls + '"' + (open ? ' open' : '') + '><summary><span class="cs-pill ' + c.cls + '">' + c.label + '</span><span class="cs-name">' + escHtml(x.item) + '</span><span class="cs-how">' + escHtml(c.how) + '</span>' + (notes ? '<i class="ti ti-chevron-down cs-car"></i>' : '') + '</summary>' + (notes ? '<div class="cs-notes">' + notes + '</div>' : '') + '</details>';
+}
+function csRender() {
+  var el = document.getElementById('cs-body'); if (!el) return;
+  var m = CS.meta, isOwner = _currentProfile && _currentProfile.role === 'owner';
+  if (!m.row_count) {
+    el.innerHTML = '<div class="cs-card"><b>DHL’s list hasn’t been loaded yet.</b><div class="cs-muted" style="margin-top:6px">' + (isOwner ? 'Use Update from DHL below to load it.' : 'Ask the owner to load it.') + '</div></div>' + (isOwner ? csUpdateHtml() : '');
+    return;
+  }
+  var opts = m.countries.slice().sort().map(function (c) { return '<option value="' + escHtml(csTitle(c)) + '"></option>'; }).join('');
+  el.innerHTML =
+    '<div class="cs-card cs-form">' +
+      '<label class="cs-lb"><span>Shipping to</span><input id="cs-country" list="cs-countries" placeholder="Type a country" autocomplete="off" value="' + escHtml(CS.country ? csTitle(CS.country) : '') + '"><datalist id="cs-countries">' + opts + '</datalist></label>' +
+      '<label class="cs-lb" style="flex:3 1 340px"><span>What’s in the box? Separate items with commas</span><input id="cs-items" placeholder="e.g. clothes, perfume, phone charger, vitamins" autocomplete="off" value="' + escHtml(CS.q || '') + '"></label>' +
+      '<button class="cs-go" onclick="csCheck()"><i class="ti ti-search"></i> Check</button>' +
+    '</div>' +
+    '<div id="cs-results">' + (CS.results || '') + '</div>' +
+    (CS.country ? '<div class="cs-browse"><button class="cs-link" onclick="csToggleBrowse()"><i class="ti ti-list"></i> ' + (CS.browse ? 'Hide' : 'Browse') + ' all ' + Object.keys(CS.rows[CS.country] || {}).length + ' DHL items for ' + escHtml(csTitle(CS.country)) + '</button><div id="cs-browse-body"></div></div>' : '') +
+    '<div class="cs-foot">DHL list: ' + escHtml(m.title || '') + ' · ' + m.row_count.toLocaleString() + ' rules · ' + m.countries.length + ' countries · updated ' + (m.loaded_at ? new Date(m.loaded_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '') + (m.loaded_by ? ' by ' + escHtml(m.loaded_by) : '') +
+      '. Always follow DHL’s current rules; ask your manager when unsure.' + (isOwner ? ' <button class="cs-link" onclick="csShowUpdate()">Update from DHL</button>' : '') + '</div>' +
+    (isOwner && CS.upd ? csUpdateHtml() : '');
+  var ce = document.getElementById('cs-country'), ie = document.getElementById('cs-items');
+  ce.addEventListener('change', function () { csSetCountry(ce.value); });
+  ie.addEventListener('keydown', function (e) { if (e.key === 'Enter') csCheck(); });
+  ce.addEventListener('keydown', function (e) { if (e.key === 'Enter') { csSetCountry(ce.value); ie.focus(); } });
+  if (CS.browse) csRenderBrowse();
+}
+function csFindCountry(v) {
+  var t = String(v || '').trim().toUpperCase(); if (!t) return '';
+  var list = CS.meta.countries, exact = list.find(function (c) { return c === t; });
+  if (exact) return exact;
+  var alias = { 'USA': 'UNITED STATES OF AMERICA', 'US': 'UNITED STATES OF AMERICA', 'UNITED STATES': 'UNITED STATES OF AMERICA', 'UK': 'UNITED KINGDOM', 'ENGLAND': 'UNITED KINGDOM', 'CHINA': 'CHINA, PEOPLES REPUBLIC', 'KOREA': 'KOREA, REPUBLIC OF (SOUTH K.)', 'SOUTH KOREA': 'KOREA, REPUBLIC OF (SOUTH K.)', 'RUSSIA': 'RUSSIAN FEDERATION, THE', 'UAE': 'UNITED ARAB EMIRATES', 'DUBAI': 'UNITED ARAB EMIRATES' };
+  if (alias[t] && list.indexOf(alias[t]) > -1) return alias[t];
+  var starts = list.filter(function (c) { return c.indexOf(t) === 0; });
+  if (starts.length === 1) return starts[0];
+  var has = list.filter(function (c) { return c.indexOf(t) > -1; });
+  return has.length === 1 ? has[0] : '';
+}
+async function csSetCountry(v) {
+  var c = csFindCountry(v);
+  if (!c) { if (String(v || '').trim()) showToast('Pick a country from the list', 'error'); return; }
+  if (c === CS.country && CS.rows[c]) return;
+  CS.country = c; try { localStorage.setItem('cs_country', c); } catch (e) {}
+  try { await csCountryRows(c); } catch (e) { showToast(e.message, 'error'); return; }
+  if ((document.getElementById('cs-items') || {}).value) return csCheck();
+  CS.results = null; csRender();
+}
+async function csCheck() {
+  var ce = document.getElementById('cs-country'), ie = document.getElementById('cs-items');
+  var c = csFindCountry(ce.value);
+  if (!c) { showToast('Pick the country it’s going to first', 'error'); ce.focus(); return; }
+  CS.country = c; try { localStorage.setItem('cs_country', c); } catch (e) {}
+  CS.q = ie.value;
+  var items = csSplit(ie.value);
+  if (!items.length) { showToast('Type what the customer wants to ship', 'error'); ie.focus(); return; }
+  document.getElementById('cs-results').innerHTML = '<div class="cs-muted">Checking…</div>';
+  var rows; try { rows = await csCountryRows(c); } catch (e) { showToast(e.message, 'error'); return; }
+  var names = Object.keys(rows), worst = { no: 0, warn: 0, ok: 0, none: 0 };
+  var blocks = items.map(function (it) {
+    var found = csMatch(it, names).map(function (n) { return rows[n]; }).filter(Boolean);
+    found.sort(function (a, b) { return CS_ORDER[a.category] - CS_ORDER[b.category]; });
+    if (!found.length) { worst.none++; return '<div class="cs-q"><div class="cs-qh">“' + escHtml(it) + '”</div><div class="cs-item none"><span class="cs-pill none">Not on DHL’s list</span><span class="cs-how">Try another word (for example “clothes” or “electronics”), or browse all items below. Check with your manager before accepting it.</span></div></div>'; }
+    var cls = (CS_CAT[found[0].category] || {}).cls || 'warn'; worst[cls]++;
+    return '<div class="cs-q"><div class="cs-qh">“' + escHtml(it) + '”' + (found.length > 1 ? ' <span class="cs-muted">· ' + found.length + ' possible DHL items</span>' : '') + '</div>' + found.map(function (x, i) { return csItemCard(x, i === 0 && x.category !== 'Document' && x.category !== 'Non-Document'); }).join('') + '</div>';
+  });
+  var sum = worst.no ? '<div class="cs-sum no"><i class="ti ti-ban"></i> ' + worst.no + ' item' + (worst.no > 1 ? 's' : '') + ' can’t go to ' + escHtml(csTitle(c)) + '</div>'
+    : worst.warn ? '<div class="cs-sum warn"><i class="ti ti-alert-triangle"></i> Restricted items: read the conditions before accepting</div>'
+    : worst.none ? '<div class="cs-sum warn"><i class="ti ti-help"></i> Some items aren’t on DHL’s list</div>'
+    : '<div class="cs-sum ok"><i class="ti ti-circle-check"></i> Everything can ship to ' + escHtml(csTitle(c)) + '</div>';
+  CS.results = sum + blocks.join('');
+  csRender();
+}
+function csToggleBrowse() { CS.browse = !CS.browse; csRender(); }
+function csRenderBrowse() {
+  var b = document.getElementById('cs-browse-body'), rows = CS.rows[CS.country]; if (!b || !rows) return;
+  var q = (CS.bq || '').toLowerCase(), list = Object.keys(rows).map(function (k) { return rows[k]; })
+    .filter(function (x) { return !q || x.item.toLowerCase().indexOf(q) > -1 || (CS_WORDS[x.item] || '').indexOf(q) > -1 || x.category.toLowerCase().indexOf(q) > -1; })
+    .sort(function (a, b) { return a.item.localeCompare(b.item); });
+  b.innerHTML = '<input class="cs-filter" id="cs-bq" placeholder="Filter items" value="' + escHtml(CS.bq || '') + '" autocomplete="off">' + list.map(function (x) { return csItemCard(x, false); }).join('');
+  var f = document.getElementById('cs-bq');
+  f.addEventListener('input', function () { CS.bq = f.value; var pos = f.selectionStart; csRenderBrowse(); var g = document.getElementById('cs-bq'); g.focus(); g.setSelectionRange(pos, pos); });
+}
+
+// ---- owner: replace the list with DHL's latest sheet ----
+function csShowUpdate() { CS.upd = CS.upd || { state: 'pick' }; csRender(); var u = document.getElementById('cs-upd'); if (u && u.scrollIntoView) u.scrollIntoView({ block: 'center' }); }
+function csUpdateHtml() {
+  var u = CS.upd || { state: 'pick' }, url = CS_SHEET + '/gviz/tq?tqx=out:csv&gid=1534093786';
+  return '<div class="cs-card" id="cs-upd" style="margin-top:14px"><b>Update from DHL’s sheet</b>' +
+    '<ol class="cs-steps"><li>Sign in to Google with the account DHL shared the sheet with, then <a href="' + url + '" target="_blank" rel="noopener">download DHL’s list</a>. It saves a .csv file.</li>' +
+    '<li>Pick that file here. ShipDesk replaces the old list for every store.</li></ol>' +
+    '<input type="file" id="cs-file" accept=".csv,.xlsx,.json" onchange="csReadFile(this.files[0])">' +
+    '<div id="cs-upd-msg" class="cs-muted" style="margin-top:8px">' + (u.msg || '') + '</div>' +
+    (u.state === 'ready' ? '<button class="cs-go" style="margin-top:10px" onclick="csUpload()"><i class="ti ti-upload"></i> Replace the list (' + u.p.rows.length.toLocaleString() + ' rules)</button>' : '') + '</div>';
+}
+function csParseCsv(s) {
+  var rows = [], row = [], f = '', q = false;
+  for (var i = 0; i < s.length; i++) {
+    var c = s[i];
+    if (q) { if (c === '"') { if (s[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true; else if (c === ',') { row.push(f); f = ''; } else if (c === '\n') { row.push(f); rows.push(row); row = []; f = ''; } else if (c !== '\r') f += c;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  return rows;
+}
+// rows of the sheet (title row, header row, data) -> what dhl_restr_replace takes
+function csBuild(grid) {
+  var h = grid.findIndex(function (r) { return String(r[0] || '').trim() === 'Destination Country Name'; });
+  if (h < 0) throw new Error('This file has no “Destination Country Name” column. Download the list with the link above.');
+  var head = grid[h].map(function (x) { return String(x || '').trim(); });
+  var col = function (n) { var i = head.findIndex(function (x) { return x.indexOf(n) === 0; }); if (i < 0) throw new Error('Column missing: ' + n); return i; };
+  var cC = col('Destination Country Name'), cK = col('Category'), cM = col('Commodity Name'), cO = col('Origin Country Name'), cG = col('IS Globally Prohibited'), cF = col('Local Commodity Footnote'), cR = col('Commodity Restriction Remark');
+  var ix = function () { var m = {}, a = []; return { a: a, get: function (v) { v = String(v == null ? '' : v).trim(); if (!v || v === '-') return -1; if (!(v in m)) { m[v] = a.length; a.push(v); } return m[v]; } }; };
+  var C = ix(), M = ix(), K = ix(), O = ix(), T = ix(), rows = [];
+  grid.slice(h + 1).forEach(function (r) {
+    var c = String(r[cC] || '').trim(); if (!c || c === 'Destination Country Name') return;
+    rows.push([C.get(c), M.get(r[cM]), K.get(r[cK]), String(r[cG]).trim() === 'Y' ? 1 : 0, T.get(r[cF]), T.get(r[cR]), Math.max(0, O.get(r[cO] || 'ALL COUNTRIES'))]);
+  });
+  var title = grid[0] && h > 0 ? String(grid[0][0] || '').trim() : '';
+  return { title: title, countries: C.a, items: M.a, cats: K.a, origins: O.a.length ? O.a : ['ALL COUNTRIES'], texts: T.a, rows: rows, sheet_url: CS_SHEET + '/edit?gid=1534093786' };
+}
+async function csReadFile(file) {
+  if (!file) return;
+  var msg = document.getElementById('cs-upd-msg'); msg.textContent = 'Reading ' + file.name + '…';
+  try {
+    var p;
+    if (/\.json$/i.test(file.name)) {
+      var o = JSON.parse(await file.text());
+      if (o.rows && o.texts) p = o;
+      else { var nf = o.footnotes.length; p = { title: o.title, countries: o.countries, items: o.commodities, cats: o.cats, origins: o.origins, texts: o.footnotes.concat(o.remarks), sheet_url: CS_SHEET + '/edit?gid=1534093786',
+        rows: o.rows.map(function (r) { return [r[0], r[1], r[2], r[3], r[4], r[5] < 0 ? -1 : r[5] + nf, r[6]]; }) }; }
+    } else if (/\.xlsx$/i.test(file.name)) {
+      var wb = XLSX.read(await file.arrayBuffer(), { type: 'array' }), ws = wb.Sheets['Data'] || wb.Sheets[wb.SheetNames[0]];
+      p = csBuild(XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' }));
+    } else p = csBuild(csParseCsv(await file.text()));
+    if (p.rows.length < 1000) throw new Error('Only ' + p.rows.length + ' rows: that isn’t the whole DHL list.');
+    CS.upd = { state: 'ready', p: p, msg: escHtml(file.name) + ': ' + (p.title ? escHtml(p.title) + ' · ' : '') + p.rows.length.toLocaleString() + ' rules, ' + p.countries.length + ' countries, ' + p.items.length + ' items.' };
+  } catch (e) { CS.upd = { state: 'pick', msg: '<span class="cs-err">' + escHtml(e.message) + '</span>' }; }
+  csRender();
+}
+async function csUpload() {
+  var u = CS.upd; if (!u || !u.p) return;
+  var btn = document.querySelector('#cs-upd .cs-go'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  var r = await getSB().rpc('dhl_restr_replace', { p: u.p });
+  if (r.error) { CS.upd.msg = '<span class="cs-err">' + escHtml(r.error.message) + '</span>'; csRender(); return; }
+  showToast('DHL list updated: ' + r.data.rows.toLocaleString() + ' rules', 'success');
+  CS.meta = null; CS.rows = {}; CS.texts = {}; CS.results = null; CS.upd = null;
+  await loadCanShip();
+}
+
 /* ══════════════════════════════════════════════
    ROLE-AWARE NAV
 ══════════════════════════════════════════════ */
@@ -10139,6 +10551,7 @@ function buildNav(role) {
       { tab:'goals',     icon:'ti-target',       label:'Goals' },
       { tab:'customers', icon:'ti-users',        label:'Customers', badge:true },
       { tab:'log',       icon:'ti-tool',         label:'Log Package' },
+      { tab:'canship',   icon:'ti-world-search',  label:'Can I Ship?' },
     ];
     more = [
       { tab:'overview',  icon:'ti-building-store', label:'All Stores' },
@@ -10151,11 +10564,12 @@ function buildNav(role) {
       { tab:'settings',  icon:'ti-settings',        label:'Settings' },
     ];
   } else {
-    // Associate — main bar: Dashboard, Customers, Log Package, Goals, SOPs, More
+    // Associate — main bar: Dashboard, Customers, Log Package, Can I Ship?, Goals, SOPs, More
     primary = [
       { tab:'dashboard', icon:'ti-chart-bar',      label:'Dashboard' },
       { tab:'customers', icon:'ti-users',           label:'Customers', badge:true },
       { tab:'log',       icon:'ti-tool',            label:'Log Package' },
+      { tab:'canship',   icon:'ti-world-search',    label:'Can I Ship?' },
       { tab:'goals',     icon:'ti-trophy',          label:'Goals' },
       { tab:'sops',      icon:'ti-clipboard-list',  label:'SOPs' },
       { tab:'tasks',     icon:'ti-checklist',       label:'Tasks' },
