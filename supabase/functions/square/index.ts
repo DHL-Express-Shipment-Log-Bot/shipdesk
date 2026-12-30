@@ -12,7 +12,7 @@ const CORS = {
 };
 const SQ = 'https://connect.squareup.com';
 const SQ_VERSION = '2025-01-23';
-const SCOPES = ['MERCHANT_PROFILE_READ', 'PAYMENTS_READ', 'PAYMENTS_WRITE', 'DEVICE_CREDENTIAL_MANAGEMENT'];
+const SCOPES = ['MERCHANT_PROFILE_READ', 'PAYMENTS_READ', 'PAYMENTS_WRITE', 'DEVICE_CREDENTIAL_MANAGEMENT', 'PAYOUTS_READ'];
 
 export type Env = {
   url: string; key: string; serviceKey: string;
@@ -29,6 +29,18 @@ function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 }
 function redirect(to: string) { return new Response(null, { status: 302, headers: { Location: to } }); }
+// midnight at the start of a YYYY-MM-DD day in a time zone, as an ISO time
+export function zonedStart(day: string, tz: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, d);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(new Date(guess)).filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
+  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  return new Date(guess - (asUtc - guess)).toISOString();
+}
+export function localDay(iso: string, tz: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+}
 function rnd(n = 24) { const b = new Uint8Array(n); crypto.getRandomValues(b); return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(''); }
 
 export async function handle(req: Request, env: Env, doFetch: typeof fetch = fetch): Promise<Response> {
@@ -142,11 +154,11 @@ export async function handle(req: Request, env: Env, doFetch: typeof fetch = fet
   // ---- POS requests: signed-in user, checked by the database
   const auth = req.headers.get('Authorization');
   if (!auth) return json(401, { error: 'Sign in first' });
-  let body: { action?: string; store?: string; location_id?: string; name?: string; amount?: number; reference?: string; note?: string; checkout_id?: string };
+  let body: { action?: string; store?: string; location_id?: string; name?: string; amount?: number; reference?: string; note?: string; checkout_id?: string; from?: string; to?: string; tz?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
   const store = String(body.store || '');
   if (!store) return json(400, { error: 'Missing store' });
-  const need = ({ link: 'owner', unlink: 'owner', locations: 'owner', set_location: 'owner', pair: 'manage', pair_status: 'manage', test: 'manage' } as Record<string, string>)[body.action || ''] || 'sell';
+  const need = ({ link: 'owner', unlink: 'owner', locations: 'owner', set_location: 'owner', deposits: 'owner', pair: 'manage', pair_status: 'manage', test: 'manage' } as Record<string, string>)[body.action || ''] || 'sell';
   const chk = await doFetch(`${env.url}/rest/v1/rpc/pos_square_check`, {
     method: 'POST', headers: { apikey: req.headers.get('apikey') || env.key, Authorization: auth, 'Content-Type': 'application/json' },
     body: JSON.stringify({ p_store: store, p_need: need }),
@@ -240,6 +252,49 @@ export async function handle(req: Request, env: Env, doFetch: typeof fetch = fet
         const a = await account(store);
         const out = await sq(a, 'POST', `/v2/terminals/checkouts/${encodeURIComponent(String(body.checkout_id || ''))}/cancel`) as { checkout: { status: string } };
         return json(200, { status: out.checkout.status });
+      }
+
+      // card sales, refunds and Square's fees by day, and the deposits (payouts) Square sent to the bank
+      case 'deposits': {
+        const a = await account(store);
+        if (!a.location_id) throw new Error('Pick the Square location for this store in Settings > Square.');
+        const day = /^\d{4}-\d{2}-\d{2}$/;
+        if (!day.test(String(body.from)) || !day.test(String(body.to))) throw new Error('Pick a start and end date');
+        const tz = String(body.tz || 'America/Denver');
+        const next = new Date(Date.parse(String(body.to) + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
+        const begin = zonedStart(String(body.from), tz), end = zonedStart(next, tz);
+        type Money = { amount?: number };
+        const days: Record<string, { day: string; count: number; gross: number; refunds: number; fees: number }> = {};
+        let cursor = '', pages = 0;
+        do {
+          const q = new URLSearchParams({ begin_time: begin, end_time: end, location_id: a.location_id, limit: '100', sort_order: 'ASC' });
+          if (cursor) q.set('cursor', cursor);
+          const out = await sq(a, 'GET', '/v2/payments?' + q.toString()) as { payments?: { created_at: string; status: string; amount_money?: Money; refunded_money?: Money; processing_fee?: { amount_money?: Money }[] }[]; cursor?: string };
+          for (const p of out.payments || []) {
+            if (p.status !== 'COMPLETED') continue;
+            const k = localDay(p.created_at, tz), x = days[k] || (days[k] = { day: k, count: 0, gross: 0, refunds: 0, fees: 0 });
+            x.count++; x.gross += Number(p.amount_money?.amount || 0); x.refunds += Number(p.refunded_money?.amount || 0);
+            x.fees += (p.processing_fee || []).reduce((n, f) => n + Number(f.amount_money?.amount || 0), 0);
+          }
+          cursor = out.cursor || ''; pages++;
+        } while (cursor && pages < 30);
+        let payouts: { id: string; arrival_date: string | null; status: string; amount: number }[] | null = [], payouts_error: string | null = null;
+        try {
+          let pc = '', pp = 0;
+          do {
+            const q = new URLSearchParams({ location_id: a.location_id, begin_time: begin, end_time: zonedStart(new Date(Date.parse(next + 'T12:00:00Z') + 7 * 864e5).toISOString().slice(0, 10), tz), limit: '100' });
+            if (pc) q.set('cursor', pc);
+            const out = await sq(a, 'GET', '/v2/payouts?' + q.toString()) as { payouts?: { id: string; arrival_date?: string; status: string; amount_money?: Money }[]; cursor?: string };
+            for (const p of out.payouts || []) payouts!.push({ id: p.id, arrival_date: p.arrival_date || null, status: p.status, amount: Number(p.amount_money?.amount || 0) });
+            pc = out.cursor || ''; pp++;
+          } while (pc && pp < 10);
+        } catch (e) {
+          payouts = null;
+          payouts_error = /scope|permission|forbidden|not authorized|insufficient/i.test((e as Error).message)
+            ? 'To see deposits, link Square again for this store in Settings > Square (it now asks to read deposits too).'
+            : (e as Error).message;
+        }
+        return json(200, { days: Object.values(days).sort((x, y) => x.day.localeCompare(y.day)), payouts, payouts_error, location_name: a.location_name });
       }
 
       default: return json(400, { error: 'Unknown action' });

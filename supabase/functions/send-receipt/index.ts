@@ -409,6 +409,55 @@ ${where || d.phone ? `<div style="color:#666;font-size:13px;margin-top:16px">${e
   return { html, text, subject: `${title} · ${d.from_name || d.store_name}` };
 }
 
+// ---------- consignment statements (one consignor, one period) ----------
+export type ConsignStatement = {
+  store_id: string; from: string; to: string; year: number; store_name: string; location: string | null; address: string | null; payout_day: number;
+  from_email: string | null; from_name: string | null; reply_to: string | null;
+  supplier: { dept: string; supplier: string; business_name: string | null; contact_name: string | null; email: string | null; address: string | null; store_pct: number;
+    sold: number; qty: number; year_sold: number; lines: { at: string; ticket: number; item: string; qty: number; net: number }[] };
+};
+export function consignAmounts(d: ConsignStatement) {
+  const s = d.supplier, share = Math.round(Number(s.sold) * Number(s.store_pct)) / 100, ysh = Math.round(Number(s.year_sold) * Number(s.store_pct)) / 100;
+  return { share, owed: Math.round((Number(s.sold) - share) * 100) / 100, year_owed: Math.round((Number(s.year_sold) - ysh) * 100) / 100 };
+}
+export function buildConsignStatement(d: ConsignStatement, opts: { check?: string | null; note?: string | null } = {}) {
+  const s = d.supplier, a = consignAmounts(d), name = d.from_name || d.store_name;
+  const first = String(s.contact_name || s.business_name || s.supplier || '').trim().split(/\s+/)[0];
+  const ld = (iso: string) => longDate(iso);
+  const month = d.from.slice(8) === '01' && d.from.slice(0, 7) === d.to.slice(0, 7) && Number(d.to.slice(8)) === new Date(Date.UTC(Number(d.to.slice(0, 4)), Number(d.to.slice(5, 7)), 0)).getUTCDate();
+  const period = month ? new Date(d.from + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : `${ld(d.from)} – ${ld(d.to)}`;
+  const pay = new Date(Date.UTC(Number(d.to.slice(0, 4)), Number(d.to.slice(5, 7)), Math.min(28, d.payout_day || 10))).toISOString().slice(0, 10);
+  const check = String(opts.check || '').trim(), note = String(opts.note || '').trim();
+  const payLine = check ? `Your payment of <b>${money(a.owed)}</b> is check #${esc(check)}.` : `Your payment of <b>${money(a.owed)}</b> will be paid by ${esc(ld(pay))}.`;
+  const items = s.lines.map((l) => `<tr><td style="padding:6px 0;border-top:1px solid #eee;color:#555;white-space:nowrap">${esc(ld(l.at).replace(/, \d{4}$/, ''))}</td><td style="padding:6px 8px;border-top:1px solid #eee">${esc(l.item)}${Number(l.qty) < 0 ? ' <span style="color:#b91c1c">(return)</span>' : Number(l.qty) !== 1 ? ` <span style="color:#666">× ${l.qty}</span>` : ''}</td><td style="padding:6px 0;border-top:1px solid #eee;text-align:right">${money(l.net)}</td></tr>`).join('');
+  const row = (k: string, v: string, strong = false) => `<tr><td style="padding:4px 0;${strong ? 'font-weight:700;font-size:16px' : 'color:#444'}">${k}</td><td style="padding:4px 0;text-align:right;${strong ? 'font-weight:700;font-size:16px' : ''}">${v}</td></tr>`;
+  const where = [d.address, d.location].filter(Boolean).join(', ');
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:10px;overflow:hidden">
+<tr><td style="background:#ffcc00;padding:18px 24px;font-size:18px;font-weight:700;color:#d40511">${esc(name)}</td></tr>
+<tr><td style="padding:20px 24px">
+<div style="font-size:17px;font-weight:700">Consignment statement · ${esc(period)}</div>
+<div style="color:#666;font-size:13px;margin-top:4px">${esc(s.business_name || s.supplier)}</div>
+<div style="font-size:15px;margin-top:14px">${first ? 'Hi ' + esc(first) + ', h' : 'H'}ere is what sold at ${esc(name)} for ${esc(period)}. ${payLine}</div>
+${note ? `<div style="font-size:14px;margin-top:12px;padding:12px;background:#f7f7f7;border-radius:8px;white-space:pre-line">${esc(note)}</div>` : ''}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:16px;font-size:14px">
+<tr><td style="padding:0 0 6px;color:#666;font-size:12px">Date</td><td style="padding:0 8px 6px;color:#666;font-size:12px">Item</td><td style="padding:0 0 6px;color:#666;font-size:12px;text-align:right">Sold for</td></tr>${items}</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:12px;font-size:14px;border-top:2px solid #111;padding-top:8px">
+${row(`Total sold (${s.qty} item${Number(s.qty) === 1 ? '' : 's'})`, money(s.sold))}${row(`Store keeps (${s.store_pct}%)`, money(-a.share))}${row('Paid to you', money(a.owed), true)}${check ? row('Check number', esc(check)) : row('Paid by', esc(ld(pay)))}
+</table>
+<div style="font-size:13px;color:#555;margin-top:14px">${esc(d.year)} so far: sold ${money(s.year_sold)}, your share ${money(a.year_owed)}. Amounts are before sales tax.</div>
+${where ? `<div style="color:#666;font-size:13px;margin-top:14px">${esc(where)}</div>` : ''}
+<div style="color:#666;font-size:12px;margin-top:20px">Questions about your statement? Just reply to this email.</div>
+</td></tr></table></td></tr></table></body></html>`;
+  const text = [name, `Consignment statement · ${period}`, s.business_name || s.supplier, '',
+    `${first ? 'Hi ' + first + ', h' : 'H'}ere is what sold at ${name} for ${period}. ` + (check ? `Your payment of ${money(a.owed)} is check #${check}.` : `Your payment of ${money(a.owed)} will be paid by ${ld(pay)}.`),
+    ...(note ? ['', note] : []), '', ...s.lines.map((l) => `${ld(l.at)}  ${l.item}${Number(l.qty) !== 1 ? ' x ' + l.qty : ''}  ${money(l.net)}`), '',
+    `Total sold: ${money(s.sold)}`, `Store keeps (${s.store_pct}%): ${money(-a.share)}`, `Paid to you: ${money(a.owed)}`, check ? `Check number: ${check}` : `Paid by: ${ld(pay)}`, '',
+    `${d.year} so far: sold ${money(s.year_sold)}, your share ${money(a.year_owed)}. Amounts are before sales tax.`, ...(where ? ['', where] : [])].join('\n');
+  return { html, text, subject: `Your consignment statement · ${period} · ${name}`, owed: a.owed };
+}
+
 // ---------------------------------------------------------------------------
 // Bookkeeping: sales downloads (CSV / Excel / QuickBooks Online journal) and the month-end email
 // ---------------------------------------------------------------------------
@@ -524,7 +573,7 @@ export function booksEmail(r: SalesReport, c: BookConfig) {
 export async function handle(req: Request, env: { url: string; key: string; resendKey: string; pauseMs?: number }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
-  let body: { ticket_id?: number; to?: string; kind?: string; stores?: string[]; store?: string; from?: string; to_date?: string; format?: string; package_ids?: number[]; again?: boolean; held_id?: number; register_id?: number; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
+  let body: { ticket_id?: number; to?: string; kind?: string; stores?: string[]; store?: string; from?: string; to_date?: string; format?: string; package_ids?: number[]; again?: boolean; held_id?: number; register_id?: number; agreement_id?: number; dept?: string; check?: string; note?: string; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
   // the daily automatic mailbox notices come from the database schedule with the job's key instead of a signed-in user
   const isAuto = body.kind === 'auto_notices' || body.kind === 'books_auto';
@@ -727,6 +776,22 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     const text = `${first ? 'Hi ' + first + ', h' : 'H'}ere is a copy of your signed Package Hold Service Agreement (hold ${hn}). Please keep it for your records. Open this email in a browser or email app that shows pictures to see the full agreement.`;
     const r = await sendMail(a.from_email, a.from_name || a.store_name, to, a.reply_to, { html, text, subject: `Your Package Hold agreement · ${hn} · ${a.from_name || a.store_name}` },
       [{ filename: 'customer-signature.png', content: b64(a.customer_signature), content_id: 'sig-customer' }, { filename: 'associate-signature.png', content: b64(a.associate_signature), content_id: 'sig-associate' }]);
+    return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
+  }
+
+  // a consignor's statement for a period (owner only), from the store's address
+  if (body.kind === 'consign_statement') {
+    const args = { p_store: String(body.store || ''), p_dept: String(body.dept || ''), p_from: body.from, p_to: body.to_date };
+    const res = await rpc('pos_consign_statement_data', args);
+    if (!res.ok) return await dbError(res, '47_counter_consign_statements.sql');
+    const d = await res.json() as ConsignStatement;
+    const to = String(body.to || d.supplier.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(to)) return json(400, { error: 'Enter the consignor’s email' });
+    if (!d.from_email || !EMAIL_RE.test(d.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
+    const m = buildConsignStatement(d, { check: body.check, note: body.note });
+    const ex = await getExtras(d.store_id);
+    const r = await sendMail(d.from_email, d.from_name || d.store_name, to, d.reply_to, branded({ html: m.html, text: m.text, subject: m.subject }, { ...ex, html: '', text: '' }), ex.attachments.filter((x) => x.content_id === 'store-logo'));
+    await rpc('pos_consign_statement_mark', { ...args, p_to_email: to, p_check: body.check || null, p_amount: m.owed, p_ok: r.ok, p_error: r.ok ? null : r.error });
     return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
   }
 
