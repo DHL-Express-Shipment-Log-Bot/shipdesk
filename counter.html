@@ -171,6 +171,15 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .qbtn{min-height:68px;border-radius:12px;border:1px solid rgba(255,255,255,0.14);background:var(--panel);color:#fff;font-weight:700;font-size:14px;cursor:pointer;padding:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center}
 .qbtn small{font-weight:600;color:var(--mute);font-size:12px}
 .qbtn:active{background:#2a2a2a}
+.ctabs{display:flex;gap:6px;margin-bottom:10px}
+.ctab{flex:1;min-width:0;height:44px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);border-top:3px solid var(--c);background:var(--panel);color:rgba(255,255,255,0.75);font-weight:700;font-size:14px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}
+.ctab.on{background:var(--c);border-color:var(--c);color:#fff}
+.qbtn.tc{background:color-mix(in srgb,var(--c) 16%,var(--panel));border-color:color-mix(in srgb,var(--c) 70%,transparent)}
+.qbtn.tc small{color:color-mix(in srgb,var(--c) 40%,#fff)}
+.qbtn.tc:active{background:color-mix(in srgb,var(--c) 32%,var(--panel))}
+.swatches{display:flex;gap:8px;flex-wrap:wrap}
+.swatch{width:30px;height:30px;border-radius:50%;border:2px solid transparent;background:var(--c);cursor:pointer;padding:0}
+.swatch.on{border-color:#fff;box-shadow:0 0 0 2px var(--c)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{height:36px;padding:0 13px;border-radius:18px;border:0;background:rgba(255,255,255,0.08);color:#fff;font-weight:700;font-size:13px;cursor:pointer}
 .chip.on{background:var(--y);color:var(--on-y)}
@@ -363,7 +372,15 @@ function openOtherApp(url, name) {
 })();
 var sb = window.__COUNTER_SB__ || supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 var PER_PAGE = 25;
-var MAX_BUTTONS = 12;
+var MAX_BUTTONS = 12, MAX_TABS = 6;
+var TAB_COLORS = { teal: ['#1D9E75', 'Teal'], purple: ['#7F77DD', 'Purple'], green: ['#639922', 'Green'], coral: ['#D85A30', 'Coral'],
+  blue: ['#378ADD', 'Blue'], pink: ['#D4537E', 'Pink'], amber: ['#BA7517', 'Amber'], gray: ['#878787', 'Gray'] };
+function tabHex(t) { return (TAB_COLORS[t && t.color] || TAB_COLORS.gray)[0]; }
+function tabButtons(tid) {
+  return S.buttons.filter(function (b) { return b.tab_id === tid; }).sort(function (a, b) { return a.position - b.position; })
+    .map(function (b) { return S.prods.find(function (x) { return x.id === b.product_id; }); }).filter(Boolean);
+}
+function tabsOf(pid) { return (S.tabs || []).filter(function (t) { return S.buttons.some(function (b) { return b.tab_id === t.id && b.product_id === pid; }); }); }
 
 // Settings fields (keys are stored in pos_store_settings.settings)
 // package types: code, name, size (Pak is checked in as Padded envelope / Pak)
@@ -637,13 +654,15 @@ async function loadStore() {
     fetchAll(function () { return sb.from('pos_product_prices').select('product_id,price').eq('store_id', st); }),
     fetchAll(function () { return sb.from('pos_department_tax').select('department_id,taxable').eq('store_id', st); }),
     fetchAll(function () { return sb.from('pos_stock').select('product_id,on_hand').eq('store_id', st); }),
-    run(sb.from('pos_counter_buttons').select('product_id,position').eq('store_id', st).order('position')),
-    run(sb.from('pos_store_settings').select('settings').eq('store_id', st).limit(1))
+    run(sb.from('pos_counter_buttons').select('product_id,position,tab_id').eq('store_id', st).order('position')),
+    run(sb.from('pos_store_settings').select('settings').eq('store_id', st).limit(1)),
+    run(sb.from('pos_button_tabs').select('id,name,color,position').eq('store_id', st).order('position'))
   ]);
   S.prices = {}; res[0].forEach(function (r) { S.prices[r.product_id] = Number(r.price); });
   S.tax = {}; res[1].forEach(function (r) { S.tax[r.department_id] = r.taxable; });
   S.stock = {}; res[2].forEach(function (r) { S.stock[r.product_id] = r.on_hand; });
   S.buttons = res[3] || [];
+  S.tabs = res[5] || [];
   S.settings = (res[4] && res[4][0] && res[4][0].settings) || {};
   S.edits = {}; S.setEdits = {};
   S.square = null; loadSquare().catch(function () {});
@@ -949,13 +968,12 @@ function renderTable() {
   var pages = Math.max(1, Math.ceil(list.length / PER_PAGE));
   if (S.page > pages - 1) S.page = pages - 1;
   var shown = list.slice(S.page * PER_PAGE, S.page * PER_PAGE + PER_PAGE);
-  var pinned = {}; S.buttons.forEach(function (b) { pinned[b.product_id] = true; });
   var rows = shown.map(function (p) {
     var v = priceOf(p), n = num(v), oh = S.stock[p.id] || 0, low = p.reorder_level > 0 && oh <= p.reorder_level;
     var dirty = (p.id in S.edits) && S.edits[p.id] !== (S.prices[p.id] != null ? Number(S.prices[p.id]).toFixed(2) : '');
     var margin = (n === null || isNaN(n) || n <= 0) ? '—' : (!p.cost ? 'No cost' : Math.round((n - p.cost) / n * 100) + '%');
     var mc = margin.indexOf('%') < 0 ? 'var(--dim)' : (parseInt(margin, 10) < 30 ? 'var(--pink)' : 'var(--green)');
-    var sub = [q ? (deptById(p.department_id) || {}).name : '', p.sku ? 'SKU ' + p.sku : 'No SKU', pinned[p.id] ? 'Counter button' : ''].filter(Boolean).join(' · ');
+    var sub = [q ? (deptById(p.department_id) || {}).name : '', p.sku ? 'SKU ' + p.sku : 'No SKU', tabsOf(p.id).length ? 'Button: ' + tabsOf(p.id).map(function (t) { return t.name; }).join(', ') : ''].filter(Boolean).join(' · ');
     var cls = 'fld pricebox' + (dirty ? ' edited' : '') + (v === '' ? ' empty' : '') + ((n !== null && (isNaN(n) || n < 0)) ? ' bad' : '');
     return '<tr class="' + (S.drawer && S.drawer.id === p.id ? 'sel' : '') + '"><th scope="row"><div class="pname">' + esc(p.name) + '</div><div class="psub">' + esc(sub) + '</div></th>' +
       '<td class="r"><b class="' + (low ? 'low' : '') + '">' + oh + '</b>' + (low ? '<div class="psub low">Reorder</div>' : '') + '</td>' +
@@ -986,25 +1004,14 @@ function renderDrawer() {
       '<label class="lb"><span>Reorder level</span><span class="fld"><input id="f_ro" value="' + esc(f.reorder_level) + '" inputmode="numeric"></span></label>' +
       '<div class="lb" style="display:flex;flex-direction:column;gap:6px"><span style="font-size:12px;font-weight:600;color:var(--mute)">On hand here</span><b style="height:44px;display:flex;align-items:center;font-size:15px">' + (isNew ? 0 : (S.stock[f.id] || 0)) + '</b></div></div>' +
       '<div class="sub">The product list is shared by all stores. Price and counter button are for this store only. On hand changes through receiving stock or an adjustment with a reason.</div>' +
-      (canEditStore() ? '<label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="f_pin"' + (f.pinned ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>Counter button at this store</span></label>' : '') +
+      (canEditStore() && S.tabs.length ? '<label class="lb"><span>Counter button at this store</span><select class="sel" id="f_tab"><option value="">None</option>' +
+        S.tabs.map(function (t) { return '<option value="' + t.id + '"' + (t.id === f.tab ? ' selected' : '') + '>' + esc(t.name) + ' tab</option>'; }).join('') + '</select></label>' : '') +
       '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="closeDrawer">Cancel</button><button class="btn y" style="flex:1" data-act="saveProduct"' + (S.busy ? ' disabled' : '') + '>' + (isNew ? 'Add product' : 'Save product') + '</button></div>' +
       (!isNew ? (S.confirmDel
         ? '<div class="danger"><b>Delete ' + esc(f.name) + '?</b><div class="sub">It comes off the product list and counter buttons at every store. Past sales keep their record. The deletion is logged.</div><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="keepProduct">Keep it</button><button class="btn redf" style="flex:1" data-act="deleteProduct">Delete</button></div></div>'
         : '<button class="btn red" data-act="askDelete">Delete product</button>') : '') + '</section>';
   }
-  var live = S.buttons.map(function (b) { return S.prods.find(function (x) { return x.id === b.product_id; }); }).filter(Boolean);
-  var canOrder = canEditStore();
-  h += '<section class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between"><h2>Counter buttons</h2><span class="sub">' + live.length + ' of ' + MAX_BUTTONS + ' used</span></div>' +
-    '<div class="sub">For ' + esc(storeLabel(S.store)) + ', in the order they show on the Counter.' + (canOrder ? ' Drag them, or use the arrows. Add one from a product’s Edit panel.' : '') + '</div>' +
-    (live.length ? (canOrder
-      ? '<div class="btnlist" id="btnList">' + live.map(function (p, i) {
-          return '<div class="btnrow" draggable="true" data-bi="' + i + '"><span class="handle" aria-hidden="true">⋮⋮</span><span class="pos sub">' + (i + 1) + '</span><span class="nm">' + esc(p.name) + '</span>' +
-            '<button class="icon" data-act="btnMove" data-i="' + i + '" data-d="-1" aria-label="Move ' + esc(p.name) + ' up"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
-            '<button class="icon" data-act="btnMove" data-i="' + i + '" data-d="1" aria-label="Move ' + esc(p.name) + ' down"' + (i === live.length - 1 ? ' disabled' : '') + '>↓</button>' +
-            '<button class="icon x" data-act="btnRemove" data-i="' + i + '" aria-label="Remove ' + esc(p.name) + ' from counter buttons">×</button></div>';
-        }).join('') + '</div>'
-      : '<div class="slots">' + live.map(function (p) { return '<div class="slot">' + esc(p.name) + '</div>'; }).join('') + '</div>')
-      : '<div class="sub">None yet.</div>') + '</section>';
+  h += tabManager();
   el.innerHTML = h;
   wireButtonDrag();
 }
@@ -1021,14 +1028,55 @@ function wireButtonDrag() {
   });
 }
 
-async function saveButtonOrder(ids) {
-  await run(sb.rpc('pos_set_counter_buttons', { p_store: S.store, p_products: ids }));
-  S.buttons = ids.map(function (id, i) { return { product_id: id, position: i + 1 }; });
+// Counter button tabs (Products screen): pick a tab, rename it, color it, order and remove its buttons
+function mgrTab() { return (S.tabs || []).find(function (t) { return t.id === S.btab; }) || (S.tabs || [])[0] || null; }
+function tabManager() {
+  var canEdit = canEditStore(), t = mgrTab(), tabs = S.tabs || [];
+  var h = '<section class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between"><h2>Counter buttons</h2><span class="sub">' + tabs.length + ' of ' + MAX_TABS + ' tabs</span></div>' +
+    '<div class="sub">For ' + esc(storeLabel(S.store)) + '. Tabs show across the top of the Counter, in this order.' + (canEdit ? ' Add a product to a tab from its Edit panel.' : '') + '</div>';
+  h += '<div class="ctabs" role="tablist" aria-label="Button tabs" style="flex-wrap:wrap">' + tabs.map(function (x) {
+    var on = t && x.id === t.id;
+    return '<button class="ctab' + (on ? ' on' : '') + '" style="--c:' + tabHex(x) + ';flex:1 1 45%" role="tab" aria-selected="' + on + '" data-act="mgrTab" data-id="' + x.id + '">' + esc(x.name) + '</button>';
+  }).join('') + (canEdit && tabs.length < MAX_TABS ? '<button class="btn sm" data-act="tabNew" style="flex:1 1 45%;height:44px">+ New tab</button>' : '') + '</div>';
+  if (!t) return h + '<div class="sub">No tabs yet.</div></section>';
+  var live = tabButtons(t.id), i;
+  if (canEdit) {
+    h += '<label class="lb"><span>Tab name</span><span class="row" style="gap:8px"><span class="fld" style="flex:1"><input id="tabName" maxlength="20" value="' + esc(t.name) + '"></span><button class="btn" data-act="tabSave">Save name</button></span></label>' +
+      '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Color</span><div class="swatches" role="radiogroup" aria-label="Tab color">' +
+      Object.keys(TAB_COLORS).map(function (k) { return '<button class="swatch' + (k === t.color ? ' on' : '') + '" style="--c:' + TAB_COLORS[k][0] + '" role="radio" aria-checked="' + (k === t.color) + '" aria-label="' + TAB_COLORS[k][1] + '" data-act="tabColor" data-c="' + k + '"></button>'; }).join('') + '</div></div>' +
+      '<div class="row" style="justify-content:space-between"><b style="font-size:13px">Buttons on ' + esc(t.name) + '</b><span class="sub">' + live.length + ' of ' + MAX_BUTTONS + '</span></div>';
+    h += live.length ? '<div class="btnlist" id="btnList">' + live.map(function (p, i) {
+      return '<div class="btnrow" draggable="true" data-bi="' + i + '"><span class="handle" aria-hidden="true">⋮⋮</span><span class="pos sub">' + (i + 1) + '</span><span class="nm">' + esc(p.name) + '</span>' +
+        '<button class="icon" data-act="btnMove" data-i="' + i + '" data-d="-1" aria-label="Move ' + esc(p.name) + ' up"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+        '<button class="icon" data-act="btnMove" data-i="' + i + '" data-d="1" aria-label="Move ' + esc(p.name) + ' down"' + (i === live.length - 1 ? ' disabled' : '') + '>↓</button>' +
+        '<button class="icon x" data-act="btnRemove" data-i="' + i + '" aria-label="Remove ' + esc(p.name) + ' from the ' + esc(t.name) + ' tab">×</button></div>';
+    }).join('') + '</div>' : '<div class="sub">No buttons on this tab yet.</div>';
+    i = tabs.indexOf(t);
+    h += '<div class="row" style="gap:8px"><button class="btn sm" data-act="tabMove" data-d="-1"' + (i === 0 ? ' disabled' : '') + '>← Move tab left</button><button class="btn sm" data-act="tabMove" data-d="1"' + (i === tabs.length - 1 ? ' disabled' : '') + '>Move tab right →</button></div>' +
+      (S.tabDel ? '<div class="danger"><b>Delete the ' + esc(t.name) + ' tab?</b><div class="sub">Its ' + live.length + ' button' + (live.length === 1 ? '' : 's') + ' come off the Counter at this store. The products stay on the list.</div><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="tabKeep">Keep it</button><button class="btn redf" style="flex:1" data-act="tabDelete">Delete tab</button></div></div>'
+        : '<button class="btn red sm" data-act="tabAskDel">Delete tab</button>');
+  } else {
+    h += live.length ? '<div class="slots">' + live.map(function (p) { return '<div class="slot">' + esc(p.name) + '</div>'; }).join('') + '</div>' : '<div class="sub">No buttons on this tab yet.</div>';
+  }
+  return h + '</section>';
+}
+async function reloadButtons() {
+  var r = await Promise.all([
+    run(sb.from('pos_counter_buttons').select('product_id,position,tab_id').eq('store_id', S.store).order('position')),
+    run(sb.from('pos_button_tabs').select('id,name,color,position').eq('store_id', S.store).order('position'))]);
+  S.buttons = r[0] || []; S.tabs = r[1] || [];
   renderDrawer(); if ($('ptable')) renderTable();
 }
+async function saveTab(t, name, color, ids) {
+  var id = await run(sb.rpc('pos_save_button_tab', { p_store: S.store, p_tab: t ? t.id : null, p_name: name, p_color: color, p_products: ids }));
+  if (id) S.btab = Number(id);
+  await reloadButtons();
+}
+function tabIds(t) { return tabButtons(t.id).map(function (p) { return p.id; }); }
+async function saveButtonOrder(ids) { var t = mgrTab(); if (t) await saveTab(t, t.name, t.color, ids); }
 async function moveButton(from, to) {
-  var ids = S.buttons.map(function (b) { return b.product_id; }).filter(function (id) { return S.prods.some(function (p) { return p.id === id; }); });
-  var x = ids.splice(from, 1)[0]; ids.splice(to, 0, x);
+  var t = mgrTab(); if (!t) return;
+  var ids = tabIds(t), x = ids.splice(from, 1)[0]; ids.splice(to, 0, x);
   await saveButtonOrder(ids);
 }
 
@@ -1052,10 +1100,10 @@ async function savePrices() {
 }
 
 function openDrawer(p) {
-  var pinned = p ? S.buttons.some(function (b) { return b.product_id === p.id; }) : false;
+  var onTab = p ? tabsOf(p.id)[0] : null, pinned = onTab ? onTab.id : null;
   S.drawer = p
-    ? { id: p.id, name: p.name, sku: p.sku || '', department_id: p.department_id, vendor_id: p.vendor_id || null, price: priceOf(p), cost: p.cost ? p.cost.toFixed(2) : '', reorder_level: String(p.reorder_level || 0), pinned: pinned }
-    : { id: null, name: '', sku: '', department_id: S.dept || (S.depts[0] && S.depts[0].id), vendor_id: S.newForVendor || null, price: '', cost: '', reorder_level: '0', pinned: false };
+    ? { id: p.id, name: p.name, sku: p.sku || '', department_id: p.department_id, vendor_id: p.vendor_id || null, price: priceOf(p), cost: p.cost ? p.cost.toFixed(2) : '', reorder_level: String(p.reorder_level || 0), tab: pinned }
+    : { id: null, name: '', sku: '', department_id: S.dept || (S.depts[0] && S.depts[0].id), vendor_id: S.newForVendor || null, price: '', cost: '', reorder_level: '0', tab: null };
   S.newForVendor = null;
   S.confirmDel = false;
   renderDrawer(); renderTable();
@@ -1070,7 +1118,7 @@ async function saveProduct() {
   if (price !== null && (isNaN(price) || price < 0)) return toast('Price is not a valid amount', true);
   if (cost !== null && (isNaN(cost) || cost < 0)) return toast('Cost is not a valid amount', true);
   if (ro !== null && (isNaN(ro) || ro < 0 || Math.floor(ro) !== ro)) return toast('Reorder level must be a whole number', true);
-  var pin = $('f_pin') ? $('f_pin').checked : f.pinned;
+  var pinTab = $('f_tab') ? ($('f_tab').value ? Number($('f_tab').value) : null) : f.tab;
   var vendor = $('f_vendor') && $('f_vendor').value ? Number($('f_vendor').value) : null;
   var rec = { name: name, sku: sku || null, department_id: dept, vendor_id: vendor, cost: cost === null ? 0 : Math.round(cost * 100) / 100, reorder_level: ro === null ? 0 : ro };
   S.busy = true; renderDrawer();
@@ -1098,15 +1146,7 @@ async function saveProduct() {
         if (newPrice === null) await run(sb.from('pos_product_prices').delete().eq('store_id', S.store).eq('product_id', id));
         else await run(sb.from('pos_product_prices').upsert({ store_id: S.store, product_id: id, price: newPrice }, { onConflict: 'store_id,product_id' }));
       }
-      var has = S.buttons.some(function (b) { return b.product_id === id; });
-      if (pin && !has) {
-        var used = S.buttons.map(function (b) { return b.position; }), pos = 1;
-        while (used.indexOf(pos) > -1) pos++;
-        if (pos > MAX_BUTTONS) toast('All 12 counter buttons are used. Remove one first.', true);
-        else await run(sb.from('pos_counter_buttons').insert({ store_id: S.store, product_id: id, position: pos }));
-      } else if (!pin && has) {
-        await run(sb.from('pos_counter_buttons').delete().eq('store_id', S.store).eq('product_id', id));
-      }
+      if (pinTab !== f.tab) await run(sb.rpc('pos_set_product_button', { p_store: S.store, p_product: id, p_tab: pinTab }));
     }
     delete S.edits[id];
     await loadCatalog(); await reloadStoreKeepEdits();
@@ -1511,7 +1551,7 @@ window.addEventListener('beforeunload', function (e) { if (dirtyIds().length || 
 // Money in the ticket is kept in whole cents. Rounding matches the database (half away from zero).
 // ---------------------------------------------------------------------------
 var T = newTicket();
-var CTR = { dept: null, q: '', held: 0, view: 'home' };
+var CTR = { dept: null, q: '', held: 0, view: 'home', tab: null };
 var RETURN_REASONS = ['Damaged', 'Wrong item', 'Not needed', 'Overcharged', 'Other'];
 
 function newTicket() { return { lines: [], customer: { name: '', email: '', phone: '' }, exempt: false, exemptReason: '', pin: null, approver: null, mode: 'sale', returnReason: '' }; }
@@ -1672,13 +1712,22 @@ function renderArea() {
     });
     return;
   }
-  var btns = S.buttons.map(function (b) {
-    var p = S.prods.find(function (x) { return x.id === b.product_id; }); if (!p) return '';
+  if (!S.tabs || !S.tabs.length) {
+    el.innerHTML = '<div class="empty">No counter buttons yet. ' + (canEditStore() ? 'Add a tab of buttons on the Products screen.' : 'A manager can set them up on the Products screen.') + '</div>';
+    return;
+  }
+  var tab = S.tabs.find(function (t) { return t.id === CTR.tab; }) || S.tabs[0]; CTR.tab = tab.id;
+  var tabsHtml = S.tabs.map(function (t) {
+    var on = t.id === tab.id;
+    return '<button class="ctab' + (on ? ' on' : '') + '" style="--c:' + tabHex(t) + '" role="tab" aria-selected="' + on + '" data-act="ctrTab" data-id="' + t.id + '">' + esc(t.name) + '</button>';
+  }).join('');
+  var btns = tabButtons(tab.id).map(function (p) {
     var pc = productPrice(p);
-    return '<button class="qbtn" data-act="addProduct" data-id="' + p.id + '">' + esc(p.name) + '<small>' + (pc == null ? 'No price' : $c(pc)) + '</small></button>';
-  }).filter(Boolean);
-  el.innerHTML = btns.length ? '<div class="qbtns">' + btns.join('') + '</div>'
-    : '<div class="empty">No counter buttons yet. ' + (isAdmin() ? 'Pick up to 12 on the Products screen (Edit a product, then tick Counter button) and put them in order there.' : 'A manager can set them up on the Products screen.') + '</div>';
+    return '<button class="qbtn tc" style="--c:' + tabHex(tab) + '" data-act="addProduct" data-id="' + p.id + '">' + esc(p.name) + '<small>' + (pc == null ? 'No price' : $c(pc)) + '</small></button>';
+  });
+  el.innerHTML = '<div class="ctabs" role="tablist" aria-label="Counter buttons">' + tabsHtml + '</div>' +
+    (btns.length ? '<div class="qbtns" role="tabpanel">' + btns.join('') + '</div>'
+      : '<div class="empty">No buttons on ' + esc(tab.name) + ' yet. ' + (canEditStore() ? 'Add some on the Products screen.' : 'A manager can add them on the Products screen.') + '</div>');
 }
 function renderQuick() { renderArea(); }
 function renderBrowse() { renderArea(); }
@@ -3077,7 +3126,16 @@ Object.assign(ACT, {
     setTicketCustomer(CUS.sel); S.tab = 'counter'; try { localStorage.setItem('counter_tab', 'counter'); } catch (e) {} renderShell();
   },
   btnMove: function (el) { var i = Number(el.dataset.i); return moveButton(i, i + Number(el.dataset.d)); },
-  btnRemove: function (el) { var i = Number(el.dataset.i), ids = S.buttons.map(function (b) { return b.product_id; }).filter(function (id) { return S.prods.some(function (p) { return p.id === id; }); }); ids.splice(i, 1); return saveButtonOrder(ids); },
+  btnRemove: function (el) { var t = mgrTab(); if (!t) return; var ids = tabIds(t); ids.splice(Number(el.dataset.i), 1); return saveButtonOrder(ids); },
+  mgrTab: function (el) { S.btab = Number(el.dataset.id); S.tabDel = false; renderDrawer(); },
+  tabSave: function () { var t = mgrTab(), n = $('tabName') ? $('tabName').value.trim() : ''; if (!t) return; if (!n) return toast('Give the tab a name', true); return saveTab(t, n, t.color, tabIds(t)).then(function () { toast('Tab saved'); }); },
+  tabColor: function (el) { var t = mgrTab(); if (!t) return; var n = ($('tabName') && $('tabName').value.trim()) || t.name; return saveTab(t, n, el.dataset.c, tabIds(t)); },
+  tabNew: function () { S.tabDel = false; return saveTab(null, 'New tab', 'gray', []).then(function () { if ($('tabName')) { $('tabName').focus(); $('tabName').select(); } }); },
+  tabMove: function (el) { var t = mgrTab(); if (!t) return; return run(sb.rpc('pos_move_button_tab', { p_tab: t.id, p_dir: Number(el.dataset.d) })).then(reloadButtons); },
+  tabAskDel: function () { S.tabDel = true; renderDrawer(); },
+  tabKeep: function () { S.tabDel = false; renderDrawer(); },
+  tabDelete: function () { var t = mgrTab(); if (!t) return; S.tabDel = false; S.btab = null; return run(sb.rpc('pos_delete_button_tab', { p_tab: t.id })).then(reloadButtons); },
+  ctrTab: function (el) { CTR.tab = Number(el.dataset.id); renderArea(); },
   customOk: function () {
     var pc = cents($('cPrice').value), qty = parseInt($('cQty').value, 10), dept = Number($('cDept').value);
     if (pc === null || isNaN(pc) || pc <= 0) return toast('Enter a price', true);
