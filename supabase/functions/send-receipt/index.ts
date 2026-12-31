@@ -610,10 +610,44 @@ export function buildFormEmail(d: FormSubmission) {
   return { html, text, subject: `${d.form_name} · ${d.store_name} · ${d.submitted_by || 'Counter'}` };
 }
 
+// ---- a drop-off receipt (USPS / UPS / FedEx / Amazon packages handed over at the counter) ----
+type Dropoff = { id: number; store_id: string; store_name: string; location: string | null; address: string | null; timezone: string; customer_name: string | null; email: string | null;
+  note: string | null; created_at: string; created_by_name: string | null; items: { tracking: string; carrier: string }[]; from_email: string | null; from_name: string | null; reply_to: string | null; phone_store: string | null };
+const TRACK_URL: Record<string, (t: string) => string> = {
+  USPS: (t) => 'https://tools.usps.com/go/TrackConfirmAction?tLabels=' + encodeURIComponent(t),
+  UPS: (t) => 'https://www.ups.com/track?tracknum=' + encodeURIComponent(t),
+  FedEx: (t) => 'https://www.fedex.com/fedextrack/?trknbr=' + encodeURIComponent(t),
+  OnTrac: (t) => 'https://www.ontrac.com/tracking/?number=' + encodeURIComponent(t),
+};
+export function buildDropoffEmail(d: Dropoff) {
+  const when = new Date(d.created_at).toLocaleString('en-US', { timeZone: d.timezone || 'America/Denver', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const n = d.items.length, first = String(d.customer_name || '').trim().split(/\s+/)[0];
+  const rows = d.items.map((i) => { const u = TRACK_URL[i.carrier]; const t = esc(i.tracking);
+    return `<tr><td style="padding:7px 0;border-top:1px solid #eee;width:80px;font-weight:700">${esc(i.carrier)}</td><td style="padding:7px 0;border-top:1px solid #eee;font-family:monospace;font-size:13px">${u ? `<a href="${esc(u(i.tracking))}" style="color:#111">${t}</a>` : t}</td></tr>`; }).join('');
+  const where = [d.address, d.location].filter(Boolean).join(', ');
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#111">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fff;border-radius:10px;overflow:hidden">
+<tr><td style="background:#ffcc00;padding:18px 24px;font-size:18px;font-weight:700;color:#d40511">${esc(d.store_name)}</td></tr>
+<tr><td style="padding:20px 24px">
+<div style="font-size:17px;font-weight:700">Drop-off receipt · D-${d.id}</div>
+<div style="font-size:15px;margin-top:8px">${first ? 'Hi ' + esc(first) + ', we' : 'We'} received ${n === 1 ? 'your package' : 'your ' + n + ' packages'} for carrier pickup.</div>
+<div style="color:#666;font-size:13px;margin-top:6px">${esc(when)}${d.created_by_name ? ' · received by ' + esc(d.created_by_name) : ''}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;font-size:14px">${rows}</table>
+${d.note ? `<div style="font-size:14px;margin-top:12px;padding:10px 12px;background:#f7f7f7;border-radius:8px">${esc(d.note)}</div>` : ''}
+<div style="font-size:13px;color:#444;margin-top:14px">Track your package on the carrier’s website with the numbers above.</div>
+${where ? `<div style="color:#666;font-size:13px;margin-top:14px">${esc([where, d.phone_store].filter(Boolean).join(' · '))}</div>` : ''}
+<div style="color:#666;font-size:12px;margin-top:20px">Questions? Just reply to this email.</div>
+</td></tr></table></td></tr></table></body></html>`;
+  const text = [d.store_name, '', `Drop-off receipt D-${d.id}`, `${first ? 'Hi ' + first + ', we' : 'We'} received ${n === 1 ? 'your package' : 'your ' + n + ' packages'} for carrier pickup.`, when, '',
+    ...d.items.map((i) => `${i.carrier}  ${i.tracking}`), ...(d.note ? ['', d.note] : []), '', 'Track your package on the carrier’s website with the numbers above.', ...(where ? ['', where] : [])].join('\n');
+  return { html, text, subject: `Drop-off receipt · ${n} ${n === 1 ? 'package' : 'packages'} · ${d.from_name || d.store_name}` };
+}
+
 export async function handle(req: Request, env: { url: string; key: string; resendKey: string; pauseMs?: number }, doFetch: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Use POST' });
-  let body: { ticket_id?: number; to?: string; kind?: string; stores?: string[]; store?: string; from?: string; to_date?: string; format?: string; package_ids?: number[]; again?: boolean; held_id?: number; register_id?: number; agreement_id?: number; submission_id?: number; dept?: string; check?: string; note?: string; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
+  let body: { ticket_id?: number; to?: string; kind?: string; stores?: string[]; store?: string; from?: string; to_date?: string; format?: string; package_ids?: number[]; again?: boolean; held_id?: number; register_id?: number; agreement_id?: number; submission_id?: number; dropoff_id?: number; dept?: string; check?: string; note?: string; rental_id?: number; customer_id?: number; notice?: string; secret?: string };
   try { body = await req.json(); } catch { return json(400, { error: 'Bad request' }); }
   // the daily automatic mailbox notices come from the database schedule with the job's key instead of a signed-in user
   const isAuto = body.kind === 'auto_notices' || body.kind === 'books_auto';
@@ -816,6 +850,20 @@ export async function handle(req: Request, env: { url: string; key: string; rese
     const text = `${first ? 'Hi ' + first + ', h' : 'H'}ere is a copy of your signed Package Hold Service Agreement (hold ${hn}). Please keep it for your records. Open this email in a browser or email app that shows pictures to see the full agreement.`;
     const r = await sendMail(a.from_email, a.from_name || a.store_name, to, a.reply_to, { html, text, subject: `Your Package Hold agreement · ${hn} · ${a.from_name || a.store_name}` },
       [{ filename: 'customer-signature.png', content: b64(a.customer_signature), content_id: 'sig-customer' }, { filename: 'associate-signature.png', content: b64(a.associate_signature), content_id: 'sig-associate' }]);
+    return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
+  }
+
+  // a drop-off receipt, from the store's address
+  if (body.kind === 'dropoff') {
+    const res = await rpc('pos_dropoff_email_data', { p_id: Number(body.dropoff_id) });
+    if (!res.ok) return await dbError(res, '52_counter_dropoffs.sql');
+    const d = await res.json() as Dropoff;
+    const to = String(body.to || d.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(to)) return json(400, { error: 'Enter the customer’s email' });
+    if (!d.from_email || !EMAIL_RE.test(d.from_email)) return json(400, { error: 'This store has no sender email. Set it in Settings > Receipts.' });
+    const ex = await getExtras(d.store_id);
+    const r = await sendMail(d.from_email, d.from_name || d.store_name, to, d.reply_to, branded(buildDropoffEmail(d), ex), ex.attachments);
+    await rpc('pos_dropoff_mark', { p_id: d.id, p_to: to, p_ok: r.ok, p_error: r.ok ? null : r.error });
     return r.ok ? json(200, { ok: true, id: r.id, to }) : json(502, { error: 'Email not sent: ' + r.error });
   }
 
