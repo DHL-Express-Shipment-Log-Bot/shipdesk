@@ -426,6 +426,12 @@ var SECTIONS = [
     { title: 'Mailbox agreement', note: 'Every new box is signed on screen at the Counter. These fill in the agreement.', cols: ['Value'], rows: [
       { label: 'Legal name on mailbox agreements', help: 'The "Mail Service" on the agreement, for example TriPoint Logistics.', inputs: [{ k: 'mb_legal_name', type: 'text' }] },
       { label: 'Extra mailbox key', help: 'Corporate: first extra key free, then this.', inputs: [money('mb_key_fee')] }] },
+    { title: 'USPS Form 1583', note: 'Item 2 on every 1583 (the store\u2019s delivery address). Leave these empty to use the store address.', cols: ['Value'], rows: [
+      { label: 'Street address for delivery', inputs: [{ k: 'cmra_street', type: 'text' }] },
+      { label: 'City', inputs: [{ k: 'cmra_city', type: 'text' }] },
+      { label: 'State', inputs: [{ k: 'cmra_state', type: 'text' }] },
+      { label: 'ZIP + 4', help: 'For example 84121-1234.', inputs: [{ k: 'cmra_zip', type: 'text' }] },
+      { label: 'Keep ID photos after upload', help: 'Days after a 1583 is marked uploaded to USPS, then the ID photos are deleted (USPS allows it once they\u2019re in its database). Empty means 30 days; 0 keeps them.', inputs: [cnt('cmra_id_keep_days', 'days')] }] },
     { title: 'Consignment agreement', note: 'Terms filled into every consignment agreement signed at this store (Products > Consignment). The legal name above is used for the store.', cols: ['Value'], rows: [
       { label: 'Store keeps', help: 'The commission the store keeps from each sale. The supplier receives the rest.', inputs: [cnt('consign_store_pct', '%')] },
       { label: 'Supplier paid on day', help: 'Day of the month (1 to 28). The first payment is on this day of the month after the agreement starts.', inputs: [cnt('consign_payout_day', 'of the month')] },
@@ -728,7 +734,7 @@ function renderShell() {
     if (T.lines.length) { toast('Finish, hold or cancel the current ticket before switching stores', true); e.target.value = S.store; return; }
     if (Object.keys(S.edits).length || Object.keys(S.setEdits).length) { if (!confirm('You have unsaved changes for this store. Switch anyway and lose them?')) { e.target.value = S.store; return; } }
     S.store = e.target.value; try { localStorage.setItem('counter_store', S.store); } catch (x) {}
-    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null; MB.auto = null; PK.sel = null; PK.recv = null; PK.session = []; PK.boxes = null; FM.forms = null; FM.view = 'list'; DROP.form = null; DROP.sel = null; DROP.done = null;
+    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null; MB.auto = null; PK.sel = null; PK.recv = null; PK.session = []; PK.boxes = null; FM.forms = null; FM.view = 'list'; DROP.form = null; DROP.sel = null; DROP.done = null; CM.rental = {}; CM.queue = null;
     $('view').innerHTML = '<div class="spin">Loading…</div>';
     try { await loadStore(); renderShell(); } catch (x) { fail(x); }
   });
@@ -1163,6 +1169,588 @@ async function dropCustCard(cid) {
   }).join('') + '</section>';
 }
 
+// PS Form 1583 (June 2024) filler: writes the answers onto USPS's own form with pdf-lib.
+// Positions are in points from the top-left of page 1 (the form has no fillable fields).
+var F1583_TEXT = {
+  // key: [x, labelTop, width]
+  '1a': [22, 64.3, 138], '1b': [166, 64.4, 136], '2a': [22, 108.9, 210], '2b': [238, 109, 64], '2c': [22, 141.1, 140], '2d': [166, 141.8, 50], '2e': [220, 141.5, 82],
+  '4a': [22, 210.4, 92], '4b': [117, 210.4, 96], '4c': [216, 210.4, 86], '4d': [22, 244.2, 140], '4e': [166, 245, 136], '4f': [22, 276.3, 280],
+  '4g': [22, 307.4, 140], '4h': [166, 307.1, 42], '4i': [210.5, 307.4, 48], '4j': [260.6, 307.4, 42],
+  '5a': [22, 374.2, 92], '5b': [117, 374.2, 96], '5c': [216, 374.2, 86], '5d': [22, 406.4, 140], '5e': [166, 406.4, 136], '5f': [22, 438.7, 280],
+  '5g': [22, 470.2, 140], '5h': [166, 469.8, 42], '5i': [210.1, 470.1, 48], '5j': [260.2, 470.1, 42],
+  '6a': [22, 512.4, 280], '6b': [22, 545.5, 140], '6c': [166, 545.1, 42], '6d': [210.2, 545.4, 48], '6e': [260.3, 545.4, 42], '6f': [22, 577.2, 140], '6g': [166, 577.2, 136],
+  '7a': [22, 619.7, 176], '7b': [202, 619.7, 100], '7c': [22, 655.2, 280], '7d': [22, 686.2, 140], '7e': [166, 685.8, 42], '7f': [210.8, 686.1, 48], '7g': [260.7, 686.1, 42],
+  '7h': [22, 718.4, 140], '7i': [166, 718.4, 136],
+  '8a': [310, 64.6, 140], '8b': [454, 65.4, 134], '8c': [310, 97.6, 140], '8d': [454, 97, 134],
+  '9a': [310, 210.5, 278], '9b': [310, 244.6, 278], '9c': [310, 276, 140], '9d': [454, 276, 42], '9e': [499, 276.3, 46], '9f': [548.7, 276.3, 40],
+  '10a': [310, 374.3, 140], '10b': [454, 374.3, 134], '10c': [310, 406.6, 140], '10d': [454, 406.6, 134],
+  '11a': [310, 512.3, 278], '11b': [310, 545.4, 278], '11c': [310, 576.4, 140], '11d': [454, 576.1, 42], '11e': [498.5, 576.4, 46], '11f': [548.6, 576.4, 40],
+  '13b': [519, 687.6, 70], '14b': [519, 719.8, 70]
+};
+// check boxes: top-left of each box
+var F1583_PHOTO_TYPES = ['dl', 'uniformed', 'passport', 'naturalization', 'access', 'matricula', 'resident', 'university', 'nexus'];
+var F1583_ADDR_TYPES = ['dl', 'lease', 'insurance', 'mortgage', 'vehicle', 'voter'];
+var F1583_BOXES = {
+  service: { business: [22.5, 186.5], residential: [130.5, 186.5] },
+  protected: { yes: [195.5, 342.8], no: [238.8, 342.8] },
+  photo8: { dl: [317, 157.8], uniformed: [316.5, 167.8], passport: [404.8, 167.8], naturalization: [481.8, 167], access: [316.5, 177.8], matricula: [404.8, 177.8], resident: [481.8, 177], university: [316.5, 187.8], nexus: [404.8, 187.8] },
+  addr9: { dl: [318, 324], lease: [318, 334.8], insurance: [438, 334.8], mortgage: [318, 344.8], vehicle: [438, 344.8], voter: [543.2, 344.8] },
+  photo10: { dl: [319.2, 455], uniformed: [318.8, 465], passport: [407, 465], naturalization: [480.8, 464.2], access: [318.8, 475], matricula: [407, 475], resident: [480.8, 474.2], university: [318.8, 485], nexus: [407, 485] },
+  addr11: { dl: [318.8, 625], lease: [318.8, 635.8], insurance: [438.5, 635.8], mortgage: [318.8, 645.8], vehicle: [438.5, 645.8], voter: [544, 645.8] }
+};
+function f1583Mdy(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? m[2] + '/' + m[3] + '/' + m[1] : String(iso || ''); }
+// the values for each box on the form, from a saved application
+function f1583Values(d) {
+  var a = d.applicant || {}, au = d.authorized || {}, t = d.transfer || {}, b = d.business || {}, p = d.photo_id || {}, ad = d.address_id || {}, ap = d.auth_photo_id || {}, aa = d.auth_address_id || {}, c = d.cmra || {};
+  var full = function (o) { return [o.first, o.mi, o.last].filter(Boolean).join(' '); };
+  var v = {
+    '1a': f1583Mdy(d.opened_on), '1b': f1583Mdy(d.closed_on), '2a': c.street, '2b': d.pmb, '2c': c.city, '2d': c.state, '2e': c.zip,
+    '4a': a.last, '4b': a.first, '4c': a.mi, '4d': a.phone, '4e': a.email, '4f': a.street, '4g': a.city, '4h': a.state, '4i': a.zip, '4j': a.country,
+    '8a': p.name || full(a), '8b': p.number, '8c': p.issuer, '8d': f1583Mdy(p.expires),
+    '9a': ad.name || full(a), '9b': ad.street || a.street, '9c': ad.city || a.city, '9d': ad.state || a.state, '9e': ad.zip || a.zip, '9f': ad.country || a.country,
+    '13b': f1583Mdy(d.signed_on), '14b': f1583Mdy(d.signed_on)
+  };
+  if (au.last || au.first) {
+    Object.assign(v, { '5a': au.last, '5b': au.first, '5c': au.mi, '5d': au.phone, '5e': au.email, '5f': au.street, '5g': au.city, '5h': au.state, '5i': au.zip, '5j': au.country,
+      '10a': ap.name || full(au), '10b': ap.number, '10c': ap.issuer, '10d': f1583Mdy(ap.expires),
+      '11a': aa.name || full(au), '11b': aa.street || au.street, '11c': aa.city || au.city, '11d': aa.state || au.state, '11e': aa.zip || au.zip, '11f': aa.country || au.country });
+  }
+  if (t.street) Object.assign(v, { '6a': t.street, '6b': t.city, '6c': t.state, '6d': t.zip, '6e': t.country, '6f': t.phone, '6g': t.email });
+  if (d.service === 'business') Object.assign(v, { '7a': b.name, '7b': b.type, '7c': b.street, '7d': b.city, '7e': b.state, '7f': b.zip, '7g': b.country, '7h': b.phone, '7i': b.registered });
+  var checks = [['service', d.service], ['protected', a.protected ? 'yes' : 'no'], ['photo8', p.type], ['addr9', ad.type]];
+  if (au.last || au.first) checks.push(['photo10', ap.type], ['addr11', aa.type]);
+  return { text: v, checks: checks.filter(function (x) { return x[1]; }), exceptions: d.exceptions || '' };
+}
+async function f1583Fill(L, template, d) {
+  var doc = await L.PDFDocument.load(template), pg = doc.getPages()[0], font = await doc.embedFont(L.StandardFonts.Helvetica), bold = await doc.embedFont(L.StandardFonts.HelveticaBold);
+  var H = pg.getHeight(), ink = L.rgb(0.05, 0.1, 0.45), vals = f1583Values(d);
+  var clean = function (s) { return String(s == null ? '' : s).replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '').trim(); };
+  Object.keys(vals.text).forEach(function (k) {
+    var s = clean(vals.text[k]), pos = F1583_TEXT[k]; if (!s || !pos) return;
+    var size = 9.5; while (size > 5 && font.widthOfTextAtSize(s, size) > pos[2]) size -= 0.5;
+    pg.drawText(s, { x: pos[0] + 1, y: H - (pos[1] + 21), size: size, font: font, color: ink });
+  });
+  vals.checks.forEach(function (c) {
+    var p = (F1583_BOXES[c[0]] || {})[c[1]]; if (!p) return;
+    pg.drawText('X', { x: p[0] + 0.9, y: H - (p[1] + 5.9), size: 7.5, font: bold, color: ink });
+  });
+  if (vals.exceptions) {
+    var words = clean(vals.exceptions).split(/\s+/), lines = [''], w = 276;
+    words.forEach(function (x) { var t = lines[lines.length - 1] ? lines[lines.length - 1] + ' ' + x : x; if (font.widthOfTextAtSize(t, 8) > w) lines.push(x); else lines[lines.length - 1] = t; });
+    lines.slice(0, 2).forEach(function (l, i) { pg.drawText(l, { x: 311, y: H - (676 + i * 9), size: 8, font: font, color: ink }); });
+  }
+  var sig = async function (u, x, top) {
+    if (!u || !/^data:image\/png;base64,/.test(u)) return;
+    var img = await doc.embedPng(u), h = 20, wd = Math.min(120, img.width * h / img.height);
+    pg.drawImage(img, { x: x, y: H - top - h, width: wd, height: h });
+  };
+  await sig(d.applicant_signature, 312, 698);
+  await sig(d.cmra_signature, 312, 731);
+  if (d.cmra && d.cmra.signer) pg.drawText(clean(d.cmra.signer), { x: 440, y: H - 746, size: 7.5, font: font, color: ink });
+  return await doc.save();
+}
+// ---------------------------------------------------------------------------
+// USPS PS Form 1583 (Application for Delivery of Mail Through Agent): one per applicant.
+// Filled in at the Counter (license scan fills the applicant), ID photos taken on the store iPad
+// (or any device signed in to the POS), signed on screen, then printed on USPS's own form and
+// entered into USPS's CMRA Customer Registration Database (Business Customer Gateway).
+// ID photos live in a private bucket: after signing only owners and managers open them, and it's logged.
+// ---------------------------------------------------------------------------
+var CM = { f: null, step: 'applicant', files: [], urls: {}, missing: null, scan: null, poll: null, rental: {}, queue: null, qtab: 'upload', busy: false };
+var CM_PHOTO = [['dl', 'U.S. State/Territory/Tribal driver’s or nondriver’s ID card'], ['passport', 'Passport'], ['resident', 'U.S. Permanent Resident Card'], ['uniformed', 'Uniformed Service ID'],
+  ['naturalization', 'Certificate of Naturalization'], ['access', 'U.S. Access Card'], ['matricula', 'Matricula Consular'], ['university', 'U.S. University ID Card'], ['nexus', 'NEXUS Card']];
+var CM_ADDR = [['dl', 'U.S. State/Territory/Tribal driver’s or nondriver’s ID card'], ['lease', 'Current lease'], ['insurance', 'Home or vehicle insurance policy'], ['mortgage', 'Mortgage or deed of trust'],
+  ['vehicle', 'Vehicle registration card'], ['voter', 'Voter card']];
+var CM_KINDS = { photo_id: 'Applicant’s photo ID', address_id: 'Applicant’s address ID', auth_photo_id: 'Authorized individual’s photo ID', auth_address_id: 'Authorized individual’s address ID', court_order: 'Court order' };
+var CM_STATUS = { draft: ['Draft', 'rgba(255,255,255,0.14)', '#fff'], signed: ['Signed · upload to USPS', 'rgba(255,204,0,0.2)', 'var(--y)'], uploaded: ['Uploaded to USPS', 'rgba(52,199,89,0.2)', '#6ee7a0'], void: ['Void', 'rgba(255,90,90,0.18)', 'var(--pink)'] };
+var CM_STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii',
+  ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri',
+  MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania',
+  RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming',
+  PR: 'Puerto Rico', GU: 'Guam', VI: 'U.S. Virgin Islands', AS: 'American Samoa', MP: 'Northern Mariana Islands' };
+// the issuer number at the start of a license barcode (AAMVA IIN)
+var CM_IIN = { 636000: 'VA', 636001: 'NY', 636002: 'MA', 636003: 'MD', 636004: 'NC', 636005: 'SC', 636006: 'CT', 636007: 'LA', 636008: 'MT', 636009: 'NM', 636010: 'FL', 636011: 'DE', 636014: 'CA', 636015: 'TX',
+  636018: 'IA', 636019: 'GU', 636020: 'CO', 636021: 'AR', 636022: 'KS', 636023: 'OH', 636024: 'VT', 636025: 'PA', 636026: 'AZ', 636029: 'OR', 636030: 'MO', 636031: 'WI', 636032: 'MI', 636033: 'AL', 636034: 'ND',
+  636035: 'IL', 636036: 'NJ', 636037: 'IN', 636038: 'MN', 636039: 'NH', 636040: 'UT', 636041: 'ME', 636042: 'SD', 636043: 'DC', 636045: 'WA', 636046: 'KY', 636047: 'HI', 636049: 'NV', 636050: 'ID', 636051: 'MS',
+  636052: 'RI', 636053: 'TN', 636054: 'NE', 636055: 'GA', 636058: 'OK', 636059: 'AK', 636060: 'WY', 636061: 'WV', 636062: 'VI' };
+function cmTitle(s) { return String(s || '').toLowerCase().replace(/(^|[\s\-'])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); }).trim(); }
+// AAMVA driver's license barcode (PDF417) as typed by a keyboard-wedge scanner, with or without line breaks
+function cmParseAamva(raw) {
+  var s = String(raw || ''), f = {}, m, tags = ['DAQ', 'DCS', 'DAC', 'DAD', 'DCT', 'DAA', 'DAG', 'DAH', 'DAI', 'DAJ', 'DAK', 'DBA', 'DBB', 'DCG', 'DCF', 'DBC', 'DAY', 'DAU', 'DCK', 'DDE', 'DDF', 'DDG', 'DCA', 'DCB', 'DCD', 'DBD', 'DAW', 'DAZ', 'DCU'];
+  if (/[\n\r\x1e\x1d]/.test(s)) {
+    s.split(/[\n\r\x1e\x1d]+/).forEach(function (line) {
+      line = line.replace(/^.*?DL(?=DAQ|DCA|DCS)/, '').replace(/^ID(?=DAQ|DCS)/, '');
+      if ((m = /^(D[A-Z]{2})(.*)$/.exec(line.trim())) && !(m[1] in f)) f[m[1]] = m[2].trim();
+    });
+  }
+  if (!f.DAQ) {
+    // one long string (some scanners send no line breaks, in lower case): split at the known tags
+    var up = s.toUpperCase(), hits = [];
+    tags.forEach(function (t) { var i = up.indexOf(t, Math.max(0, up.indexOf('DAQ') - 20)); if (i > -1) hits.push([i, t]); });
+    hits.sort(function (a, b) { return a[0] - b[0]; });
+    hits.forEach(function (h, i) { if (!(h[1] in f)) f[h[1]] = s.slice(h[0] + 3, i + 1 < hits.length ? hits[i + 1][0] : s.length).trim(); });
+  }
+  var last = f.DCS || f.DAB || '', first = f.DAC || f.DCT || '', mid = f.DAD || '';
+  if (!last && f.DAA) { var p = f.DAA.split(/[,$]/); last = p[0]; first = (p[1] || '').trim().split(' ')[0]; mid = (p[2] || (p[1] || '').trim().split(' ')[1] || ''); }
+  if (/^NONE$/i.test(mid)) mid = '';
+  var d8 = function (v) { v = String(v || '').replace(/\D/g, ''); if (v.length !== 8) return ''; return /^(19|20)\d{2}(0[1-9]|1[0-2])/.test(v) && !/^(0[1-9]|1[0-2])/.test(v.slice(0, 2)) ? v.slice(0, 4) + '-' + v.slice(4, 6) + '-' + v.slice(6, 8) : v.slice(4, 8) + '-' + v.slice(0, 2) + '-' + v.slice(2, 4); };
+  var zip = String(f.DAK || '').replace(/[^0-9A-Z]/gi, ''); if (/^\d{9}$/.test(zip)) zip = /0000$/.test(zip) ? zip.slice(0, 5) : zip.slice(0, 5) + '-' + zip.slice(5); else if (/^\d{5}/.test(zip)) zip = zip.slice(0, 5);
+  var iin = (m = /ANSI ?(\d{6})/i.exec(s)) ? Number(m[1]) : 0, st = String(f.DAJ || '').toUpperCase().slice(0, 2), iss = CM_IIN[iin] || st;
+  var country = String(f.DCG || '').toUpperCase(); country = country === 'USA' || country === 'US' || !country ? 'USA' : country === 'CAN' ? 'Canada' : country;
+  return { number: String(f.DAQ || '').toUpperCase().trim(), last: cmTitle(last), first: cmTitle(first), mi: mid ? mid.trim().charAt(0).toUpperCase() : '',
+    street: cmTitle([f.DAG, f.DAH].filter(Boolean).join(' ')), city: cmTitle(f.DAI), state: st, zip: zip, country: country, expires: d8(f.DBA), dob: d8(f.DBB), issuer: CM_STATES[iss] || iss || '' };
+}
+function cmMask(n) { n = String(n || ''); return n.length > 4 ? '•••' + n.slice(-4) : n; }
+function cmLabel(list, k) { var x = list.find(function (y) { return y[0] === k; }); return x ? x[1] : ''; }
+function cmStoreAddr() {
+  var st = agrStore(), set = S.settings || {}, full = String(st.address || '').trim(), parts = full.split(',').map(function (x) { return x.trim(); }).filter(Boolean), a = { street: parts[0] || '', city: '', state: '', zip: '' }, m;
+  var tail = parts.slice(1).join(' ');
+  if (parts.length >= 3) { a.city = parts[1]; tail = parts.slice(2).join(' '); }
+  else if ((m = /^(.*?)\s+([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/.exec(tail))) { a.city = m[1]; tail = m[2] + ' ' + m[3]; }
+  if ((m = /\b([A-Za-z]{2})\b\s*(\d{5}(?:-\d{4})?)?\s*$/.exec(tail))) { a.state = m[1].toUpperCase(); a.zip = m[2] || ''; }
+  if (!a.state && /^[A-Z]{2}$/.test(String(st.location || '').trim())) a.state = String(st.location).trim();
+  return { street: set.cmra_street || a.street, city: set.cmra_city || a.city, state: set.cmra_state || a.state, zip: set.cmra_zip || a.zip };
+}
+function cmBlank(o) {
+  o = o || {};
+  var d = { applicant: { country: 'USA', protected: false }, authorized: { country: 'USA' }, transfer: { country: 'USA' }, business: { country: 'USA' }, photo_id: {}, address_id: { same: true }, auth_photo_id: {}, auth_address_id: { same: true },
+    has_auth: false, has_transfer: false, exceptions: '' };
+  return { id: null, store_id: S.store, customer_id: o.customer_id || null, rental_id: o.rental_id || null, name_id: o.name_id || null, pmb: o.pmb || '', service: o.service || 'residential', status: 'draft', data: Object.assign(d, o.data || {}) };
+}
+function cmGet(path) { var o = CM.f.data, p = path.split('.'); for (var i = 0; i < p.length; i++) { if (o == null) return ''; o = o[p[i]]; } return o == null ? '' : o; }
+function cmSet(path, v) { var o = CM.f.data, p = path.split('.'); for (var i = 0; i < p.length - 1; i++) { if (!o[p[i]] || typeof o[p[i]] !== 'object') o[p[i]] = {}; o = o[p[i]]; } o[p[p.length - 1]] = v; }
+function cmRead() {
+  if (!CM.f || CM.f.status !== 'draft') return;
+  Array.prototype.forEach.call(document.querySelectorAll('[data-cm]'), function (el) {
+    var k = el.getAttribute('data-cm'), v = el.type === 'checkbox' ? el.checked : el.type === 'radio' ? (el.checked ? el.value : null) : el.value;
+    if (v === null) return;
+    if (k === 'pmb') CM.f.pmb = String(v).trim(); else if (k === 'service') CM.f.service = v; else cmSet(k, typeof v === 'string' ? v.replace(/\s+$/, '') : v);
+  });
+}
+function cmIn(path, label, o) {
+  o = o || {}; var v = path === 'pmb' ? CM.f.pmb : cmGet(path), ro = CM.f.status !== 'draft';
+  return '<label class="lb" style="' + (o.w ? 'flex:' + o.w : 'flex:1 1 160px') + ';min-width:0"><span>' + esc(label) + '</span><span class="fld"><input data-cm="' + path + '" value="' + esc(v) + '"' + (o.type ? ' type="' + o.type + '"' : '') +
+    (o.ph ? ' placeholder="' + esc(o.ph) + '"' : '') + (o.mode ? ' inputmode="' + o.mode + '"' : '') + ' autocomplete="off"' + (ro ? ' disabled' : '') + '></span></label>';
+}
+function cmSel(path, label, list, o) {
+  o = o || {}; var v = cmGet(path), ro = CM.f.status !== 'draft';
+  return '<label class="lb" style="flex:' + (o.w || '1 1 260px') + ';min-width:0"><span>' + esc(label) + '</span><select class="sel" data-cm="' + path + '" style="height:44px"' + (ro ? ' disabled' : '') + '><option value="">Pick one…</option>' +
+    list.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === v ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('') + '</select></label>';
+}
+function cmCheck(path, label) { var ro = CM.f.status !== 'draft'; return '<label class="row" style="gap:10px;cursor:pointer;min-height:36px"><input type="checkbox" data-cm="' + path + '"' + (cmGet(path) ? ' checked' : '') + (ro ? ' disabled' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>' + label + '</span></label>'; }
+function cmRow() { return '<div class="row" style="gap:10px;align-items:flex-end">' + Array.prototype.join.call(arguments, '') + '</div>'; }
+function cmAddr(pre) { return cmRow(cmIn(pre + '.street', 'Street address', { w: '1 1 100%' })) + cmRow(cmIn(pre + '.city', 'City'), cmIn(pre + '.state', 'State', { w: '0 0 90px' }), cmIn(pre + '.zip', 'ZIP + 4', { w: '0 0 120px' }), cmIn(pre + '.country', 'Country', { w: '0 0 110px' })); }
+function cmPerson(pre) { return cmRow(cmIn(pre + '.last', 'Last name'), cmIn(pre + '.first', 'First name'), cmIn(pre + '.mi', 'M.I.', { w: '0 0 70px' })) + cmRow(cmIn(pre + '.phone', 'Phone', { type: 'tel' }), cmIn(pre + '.email', 'Email', { type: 'email' })) + cmAddr(pre); }
+function cmIdBlock(pre, apre, who) {
+  var dlBoth = cmGet(pre + '.type') === 'dl' && cmGet(apre + '.type') === 'dl';
+  return '<div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:var(--field)"><b>Photo ID' + (who ? ' · ' + who : '') + '</b>' +
+    cmRow(cmSel(pre + '.type', 'Type', CM_PHOTO)) + cmRow(cmIn(pre + '.number', 'ID number'), cmIn(pre + '.issuer', 'Issuing entity', { ph: 'For example Utah, U.S. Department of State' }), cmIn(pre + '.expires', 'Expires', { type: 'date', w: '0 0 170px' })) + '</div>' +
+    '<div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:var(--field)"><b>Address ID' + (who ? ' · ' + who : '') + '</b><div class="sub">It must show the home address on this form.</div>' +
+    cmRow(cmSel(apre + '.type', 'Type', CM_ADDR)) + cmRow(cmIn(apre + '.number', 'Policy, lease or document number (for USPS’s database)', { ph: 'For example 128937194510' })) +
+    cmCheck(apre + '.same', 'Same name and address as above') + (cmGet(apre + '.same') ? '' : cmRow(cmIn(apre + '.name', 'Name on it', { w: '1 1 100%' })) + cmAddr(apre)) + '</div>' +
+    (dlBoth ? '<div class="danger" style="padding:10px 12px">A driver’s license can be used for the photo ID or the address ID, not both. Pick a different one for one of them.</div>' : '');
+}
+async function cmLoadFiles() {
+  if (!CM.f || !CM.f.id) { CM.files = []; return; }
+  CM.files = await run(sb.from('pos_cmra_files').select('id,kind,path,mime,created_at,created_by_name').eq('form_id', CM.f.id).is('deleted_at', null).order('id')) || [];
+}
+function cmCanSeePhotos() { return CM.f && (CM.f.status === 'draft' || canEditStore()); }
+async function cmUrls() {
+  if (!cmCanSeePhotos()) return false;
+  var need = CM.files.filter(function (x) { return !CM.urls[x.path]; });
+  if (!need.length) return false;
+  if (CM.f.status !== 'draft' && !CM.logged) { CM.logged = true; sb.rpc('pos_cmra_log_view', { p_form: CM.f.id, p_action: 'viewed ID photos', p_detail: need.length + ' photo' + (need.length === 1 ? '' : 's') }).then(function () {}, function () {}); }
+  for (var i = 0; i < need.length; i++) {
+    try { var r = await sb.storage.from('cmra-ids').createSignedUrl(need[i].path, 600); CM.urls[need[i].path] = (r && r.data && r.data.signedUrl) || 'x'; } catch (e) { CM.urls[need[i].path] = 'x'; }
+  }
+  return true;
+}
+// save the draft (creates it the first time)
+async function cmSave(quiet) {
+  if (!CM.f || CM.f.status !== 'draft') return true;
+  cmRead();
+  var d = CM.f.data; d.cmra = cmStoreAddr(); d.pmb = CM.f.pmb;
+  try {
+    var r = await run(sb.rpc('pos_cmra_save', { p: { id: CM.f.id, store_id: CM.f.store_id, customer_id: CM.f.customer_id, rental_id: CM.f.rental_id, name_id: CM.f.name_id, pmb: CM.f.pmb, service: CM.f.service, data: d } }));
+    var first = !CM.f.id; CM.f.id = r.id; if (CM.f.rental_id) delete CM.rental[CM.f.rental_id];
+    if (first && !quiet) toast('Draft saved. You can finish it later from Mailboxes > USPS 1583.');
+    return true;
+  } catch (e) { fail(e); return false; }
+}
+async function cmOpenNew(o) { CM.f = cmBlank(o); CM.step = 'applicant'; CM.files = []; CM.urls = {}; CM.missing = null; CM.logged = false; cmRender(); }
+async function cmOpen(id) {
+  var rows = await run(sb.from('pos_cmra_forms').select('*').eq('id', id).limit(1)); var f = rows && rows[0]; if (!f) return toast('That 1583 was not found', true);
+  f.data = Object.assign(cmBlank().data, f.data || {}); CM.f = f; CM.urls = {}; CM.logged = false; CM.missing = null;
+  CM.step = f.status === 'draft' ? 'applicant' : 'done';
+  await cmLoadFiles(); cmRender();
+}
+function cmStopPoll() { if (CM.poll) { clearInterval(CM.poll); CM.poll = null; } }
+var CM_STEPS = [['applicant', 'Applicant'], ['ids', 'IDs'], ['more', 'Business and others'], ['photos', 'ID photos'], ['sign', 'Review and sign']];
+function cmRender() {
+  var f = CM.f, d = f.data, st = CM_STATUS[f.status], h = '';
+  cmStopPoll();
+  S.modal = { type: 'cm1583' };
+  var head = '<div class="row" style="gap:10px;flex-wrap:nowrap"><div style="flex:1;min-width:0"><h2 style="margin:0">USPS Form 1583' + (f.id ? ' · #' + f.id : '') + '</h2><div class="sub">' +
+    esc([cmGet('applicant.first') || cmGet('applicant.last') ? [cmGet('applicant.first'), cmGet('applicant.last')].join(' ') : 'New applicant', f.pmb ? 'PMB ' + f.pmb : '', f.service === 'business' ? (cmGet('business.name') || 'Business') : 'Residential'].filter(Boolean).join(' · ')) +
+    '</div></div><span class="tag" style="background:' + st[1] + ';color:' + st[2] + '">' + st[0] + '</span><button class="btn sm" data-act="cmClose">Close</button></div>';
+  if (f.status === 'draft') {
+    h += '<div class="seg" role="tablist" style="flex-wrap:wrap">' + CM_STEPS.map(function (s, i) { return '<button role="tab" data-act="cmStep" data-s="' + s[0] + '" class="' + (CM.step === s[0] ? 'on' : '') + '" aria-selected="' + (CM.step === s[0]) + '">' + (i + 1) + '. ' + s[1] + '</button>'; }).join('') + '</div>';
+    h += '<div style="display:flex;flex-direction:column;gap:12px;max-height:62vh;overflow:auto;padding-right:4px">' + cmStepHtml() + '</div>';
+    var idx = CM_STEPS.findIndex(function (s) { return s[0] === CM.step; });
+    h += '<div class="row" style="gap:8px"><button class="btn red" data-act="cmDelete">' + (f.id ? 'Delete draft' : 'Cancel') + '</button><span style="flex:1"></span>' +
+      (idx > 0 ? '<button class="btn" data-act="cmStep" data-s="' + CM_STEPS[idx - 1][0] + '">Back</button>' : '') + '<button class="btn" data-act="cmSaveBtn">Save draft</button>' +
+      (idx < CM_STEPS.length - 1 ? '<button class="btn y" data-act="cmStep" data-s="' + CM_STEPS[idx + 1][0] + '">Next: ' + CM_STEPS[idx + 1][1] + '</button>' : '') + '</div>';
+  } else h += cmDoneHtml();
+  modal(head + h, 'wide cm1583');
+  var mdl = document.querySelector('.modal.cm1583'); if (mdl) { mdl.style.maxWidth = '980px'; mdl.style.width = 'calc(100vw - 32px)'; }
+  cmWire();
+}
+function cmStepHtml() {
+  var f = CM.f, s = CM.step;
+  if (s === 'applicant') {
+    return '<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;border:1px dashed var(--y)"><b>Scan the applicant’s driver’s license</b><div class="sub">Click in the box, then scan the barcode on the back. It fills in the name, address and license.</div>' +
+      '<textarea id="cmScan" rows="2" style="width:100%;resize:none;font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--field);color:#fff;padding:10px;font-size:14px" placeholder="Click here, then scan the license" aria-label="License barcode"></textarea><div id="cmScanMsg" class="sub" role="status"></div></div>' +
+      cmRow(cmIn('pmb', 'PMB (box) number', { w: '0 0 140px', mode: 'numeric' }),
+        '<div class="lb" style="flex:1 1 300px"><span>Type of service</span><div class="seg" role="radiogroup">' + [['residential', 'Residential / personal'], ['business', 'Business / organization']].map(function (x) {
+          return '<label class="' + (f.service === x[0] ? 'on' : '') + '" style="display:flex;align-items:center;gap:6px;padding:0 14px;cursor:pointer"><input type="radio" name="cmService" data-cm="service" value="' + x[0] + '"' + (f.service === x[0] ? ' checked' : '') + ' style="accent-color:var(--y)">' + x[1] + '</label>'; }).join('') + '</div></div>') +
+      '<div class="sub">' + (f.service === 'business' ? 'For a business, the applicant is the officer who signs for it. Fill in the business on step 3.' : 'Each adult on a personal box needs their own 1583 (spouses too). Children are listed in step 3.') + '</div>' +
+      '<b>Applicant</b>' + cmPerson('applicant') + cmCheck('applicant.protected', 'The applicant is a court-ordered protected individual (attach a copy of the court order in ID photos)');
+  }
+  if (s === 'ids') return cmIdBlock('photo_id', 'address_id', '');
+  if (s === 'more') {
+    return (f.service === 'business' ? '<b>Business / organization</b>' + cmRow(cmIn('business.name', 'Business name'), cmIn('business.type', 'Type of business', { ph: 'For example LLC, sole proprietor' })) + cmAddr('business') +
+      cmRow(cmIn('business.phone', 'Business phone', { type: 'tel' }), cmIn('business.registered', 'Place of registration', { ph: 'County and state, or country' })) : '<div class="sub">Business details are only for business use (step 1).</div>') +
+      '<div style="height:1px;background:var(--line)"></div>' + cmCheck('has_auth', '<b>Add an authorized individual</b> (someone else who may pick up the mail)') +
+      (cmGet('has_auth') ? cmPerson('authorized') + cmIdBlock('auth_photo_id', 'auth_address_id', 'authorized individual') : '') +
+      '<div style="height:1px;background:var(--line)"></div>' + cmCheck('has_transfer', '<b>Mail will be forwarded</b> (reshipped to another address)') +
+      (cmGet('has_transfer') ? cmAddr('transfer') + cmRow(cmIn('transfer.phone', 'Phone there', { type: 'tel' }), cmIn('transfer.email', 'Email there', { type: 'email' })) : '') +
+      '<div style="height:1px;background:var(--line)"></div><label class="lb"><span>Additional recipients of mail (item 12)</span><span class="fld" style="height:auto;padding:8px 12px"><textarea data-cm="exceptions" rows="2" style="width:100%;border:0;background:transparent;color:#fff;resize:vertical;font:inherit" placeholder="Business: members who receive mail here. Personal: children under 18 (name only)."' + (f.status !== 'draft' ? ' disabled' : '') + '>' + esc(cmGet('exceptions')) + '</textarea></span></label>';
+  }
+  if (s === 'photos') return cmPhotosHtml(true);
+  if (s === 'sign') {
+    var miss = CM.missing;
+    if (!f.id || miss === null) return '<div class="spin">Checking the form…</div>';
+    if (miss.length) return '<div class="danger" style="display:flex;flex-direction:column;gap:6px"><b>Before signing, add:</b>' + miss.map(function (m) { return '<div>• ' + esc(m) + '</div>'; }).join('') + '</div>';
+    var ca = cmStoreAddr(), caBad = !(ca.street && ca.city && ca.state && ca.zip);
+    return (caBad ? '<div class="danger" style="padding:10px 12px"><b>The store’s address for item 2 is incomplete</b> (' + esc([ca.street, ca.city, ca.state, ca.zip].filter(Boolean).join(', ') || 'empty') + '). ' + (canEditStore() ? 'Fill it in at Settings > Mailboxes > USPS Form 1583 before printing.' : 'Ask a manager to fill it in at Settings > Mailboxes > USPS Form 1583.') + '</div>' : '') +
+      '<div class="sub">Check the details with the applicant. By signing, the applicant certifies the information is accurate and agrees to the terms on the back of USPS’s form.</div>' + cmSummaryHtml() +
+      '<div class="grid2"><div class="lb"><span>Applicant’s signature</span><div style="position:relative;border-radius:12px;background:#fff;overflow:hidden;touch-action:none"><canvas id="cmSigA" style="display:block;width:100%;height:140px;cursor:crosshair"></canvas><span id="cmSigAHint" style="position:absolute;left:12px;bottom:8px;color:#999;font-size:13px;pointer-events:none">Applicant signs here</span></div><button class="btn sm" style="align-self:flex-start" data-act="cmSigClear" data-k="A">Clear</button></div>' +
+      '<div class="lb"><span>Your signature (store employee)</span><div style="position:relative;border-radius:12px;background:#fff;overflow:hidden;touch-action:none"><canvas id="cmSigC" style="display:block;width:100%;height:140px;cursor:crosshair"></canvas><span id="cmSigCHint" style="position:absolute;left:12px;bottom:8px;color:#999;font-size:13px;pointer-events:none">' + esc(((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim() || 'You') + ' signs here</span></div><button class="btn sm" style="align-self:flex-start" data-act="cmSigClear" data-k="C">Clear</button></div></div>' +
+      '<button class="btn y" style="height:52px;font-size:16px" data-act="cmSign">Sign 1583</button>';
+  }
+  return '';
+}
+function cmSlots() {
+  var k = ['photo_id', 'address_id'];
+  if (cmGet('has_auth')) k.push('auth_photo_id', 'auth_address_id');
+  if (cmGet('applicant.protected')) k.push('court_order');
+  return k;
+}
+function cmPhotosHtml(edit) {
+  var canSee = cmCanSeePhotos();
+  return (edit ? '<div class="sub">Take a clear photo of each document (front, and the back too if the address is there). <b>On the store iPad:</b> open Mailboxes > USPS 1583, open this draft' + (CM.f.id ? ' (#' + CM.f.id + ')' : '') + ' and take the photos there. They show up here within a few seconds.</div>' : '') +
+    cmSlots().map(function (k) {
+      var list = CM.files.filter(function (x) { return x.kind === k; });
+      return '<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:var(--field)"><div class="row" style="justify-content:space-between"><b>' + esc(CM_KINDS[k]) + '</b>' +
+        (list.length ? '<span class="tag g">' + list.length + (list.length === 1 ? ' photo' : ' photos') + '</span>' : '<span class="tag" style="color:var(--pink)">Needed</span>') + '</div>' +
+        '<div class="row" style="gap:8px">' + list.map(function (x) {
+          var u = CM.urls[x.path];
+          return '<div style="position:relative;width:132px;height:92px;border-radius:8px;overflow:hidden;background:#222;display:flex;align-items:center;justify-content:center">' +
+            (!canSee ? '<span class="sub" style="font-size:11px;text-align:center;padding:4px">Owners and managers can open</span>' : /pdf/.test(x.mime || '') ? '<a href="' + esc(u || '#') + '" target="_blank" rel="noopener" class="sub">PDF</a>' : u && u !== 'x' ? '<img src="' + esc(u) + '" alt="' + esc(CM_KINDS[k]) + '" style="width:100%;height:100%;object-fit:cover" data-act="cmZoom" data-p="' + esc(x.path) + '">' : '<span class="sub">Loading…</span>') +
+            (edit ? '<button class="icon x" style="position:absolute;top:4px;right:4px;background:rgba(0,0,0,0.6)" data-act="cmRmFile" data-id="' + x.id + '" aria-label="Remove this photo">×</button>' : '') + '</div>';
+        }).join('') +
+        (edit ? '<label class="btn" style="height:92px;width:132px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;text-align:center"><span style="font-size:22px" aria-hidden="true">+</span><span style="font-size:13px">Take photo</span>' +
+          '<input type="file" accept="image/*,application/pdf" capture="environment" data-cmfile="' + k + '" style="display:none" aria-label="Take a photo of the ' + esc(CM_KINDS[k]) + '"></label>' : '') + '</div></div>';
+    }).join('');
+}
+function cmSummaryHtml() {
+  var d = CM.f.data, row = function (k, v) { return v ? '<div class="kv"><span>' + esc(k) + '</span><b style="text-align:right">' + esc(v) + '</b></div>' : ''; };
+  var addr = function (o) { return [o.street, [o.city, o.state].filter(Boolean).join(', '), o.zip, o.country && o.country !== 'USA' ? o.country : ''].filter(Boolean).join(' '); };
+  var aad = d.address_id || {}, a = d.applicant || {};
+  return '<div style="display:flex;flex-direction:column;gap:2px;padding:12px;border-radius:12px;background:var(--field)">' +
+    row('Applicant', [a.first, a.mi, a.last].filter(Boolean).join(' ')) + row('Home address', addr(a)) + row('Phone · email', [a.phone, a.email].filter(Boolean).join(' · ')) +
+    row('PMB', CM.f.pmb) + row('Store address (item 2)', [cmStoreAddr().street, cmStoreAddr().city, cmStoreAddr().state, cmStoreAddr().zip].filter(Boolean).join(', ')) + row('Service', CM.f.service === 'business' ? 'Business: ' + (d.business.name || '') : 'Residential / personal') +
+    row('Photo ID', [cmLabel(CM_PHOTO, d.photo_id.type), d.photo_id.issuer, d.photo_id.number ? '#' + d.photo_id.number : '', d.photo_id.expires ? 'exp ' + fmtD(d.photo_id.expires) : ''].filter(Boolean).join(' · ')) +
+    row('Address ID', [cmLabel(CM_ADDR, aad.type), aad.number ? '#' + aad.number : '', aad.same ? '' : addr(aad)].filter(Boolean).join(' · ')) +
+    (d.has_auth ? row('Authorized individual', [d.authorized.first, d.authorized.last].filter(Boolean).join(' ')) : '') +
+    (d.has_transfer ? row('Mail forwarded to', addr(d.transfer)) : '') + row('Additional recipients', d.exceptions) +
+    row('ID photos', CM.files.length + (CM.files.length === 1 ? ' photo' : ' photos')) + '</div>';
+}
+function cmDoneHtml() {
+  var f = CM.f, admin = canEditStore(), d = f.data;
+  var h = '<div style="display:flex;flex-direction:column;gap:12px;max-height:66vh;overflow:auto;padding-right:4px">';
+  h += '<div class="sub">Signed ' + esc(new Date(f.signed_at).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' with ' + esc(f.cmra_signer || '') +
+    (f.uploaded_at ? ' · uploaded to USPS ' + esc(new Date(f.uploaded_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + (f.uploaded_by_name ? ' by ' + esc(f.uploaded_by_name) : '') : '') +
+    (f.status === 'void' ? ' · voided: ' + esc(f.void_reason || '') : '') + '</div>';
+  h += '<div class="row" style="gap:8px"><button class="btn y" data-act="cmPdf" data-m="open">Open filled 1583 (print)</button><button class="btn" data-act="cmPdf" data-m="save">Download PDF</button>' +
+    (f.status !== 'void' ? '<button class="btn" data-act="cmCopy">Start a new 1583 from this one</button>' : '') + '</div>';
+  if (f.status === 'signed') h += '<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;border:1px solid var(--y)"><b>Next: enter it in USPS’s CMRA database</b>' +
+    '<div class="sub">In the Business Customer Gateway (gateway.usps.com) open the CMRA Customer Registration Database, add the customer with the details below, and upload the signed 1583 and the ID photos.' + (admin ? '' : ' An owner or manager does this.') + '</div>' +
+    (admin ? '<button class="btn y" style="align-self:flex-start" data-act="cmUploaded">Mark uploaded to USPS</button>' : '') + '</div>';
+  if (f.status === 'uploaded' && admin) h += '<div class="row" style="gap:8px"><span class="sub" style="flex:1">' + (f.ids_deleted_at ? 'The ID photos were deleted ' + esc(fmtD(String(f.ids_deleted_at).slice(0, 10))) + ' (USPS has them).' : f.ids_purge_after ? 'The ID photos are deleted on ' + esc(fmtD(f.ids_purge_after)) + '. USPS lets the store dispose of them once they’re in its database.' : 'The ID photos are kept (Settings > Mailboxes).') + '</span><button class="btn sm" data-act="cmUnupload">Undo uploaded</button></div>';
+  // what to type into USPS's database
+  var a = d.applicant || {}, p = d.photo_id || {}, ad = d.address_id || {}, rows = [['PMB', f.pmb], ['Last name', a.last], ['First name', a.first], ['Middle initial', a.mi], ['Phone', a.phone], ['Email', a.email], ['Street', a.street], ['City', a.city], ['State', a.state], ['ZIP', a.zip],
+    ['Service', f.service === 'business' ? 'Business' : 'Residential'], ['Photo ID type', cmLabel(CM_PHOTO, p.type)], ['Photo ID number', admin ? p.number : cmMask(p.number)], ['Issued by', p.issuer], ['Expires', fmtD(p.expires)],
+    ['Address ID type', cmLabel(CM_ADDR, ad.type)], ['Address ID number', admin ? ad.number : cmMask(ad.number)]];
+  if (f.service === 'business') rows.push(['Business name', d.business.name], ['Business type', d.business.type], ['Business address', [d.business.street, d.business.city, d.business.state, d.business.zip].filter(Boolean).join(', ')], ['Place of registration', d.business.registered]);
+  if (d.has_auth) rows.push(['Authorized individual', [d.authorized.first, d.authorized.last].filter(Boolean).join(' ')], ['Their photo ID', [cmLabel(CM_PHOTO, d.auth_photo_id.type), admin ? d.auth_photo_id.number : cmMask(d.auth_photo_id.number)].filter(Boolean).join(' #')]);
+  if (d.has_transfer) rows.push(['Mail forwarded to', [d.transfer.street, d.transfer.city, d.transfer.state, d.transfer.zip].filter(Boolean).join(', ')]);
+  h += '<details' + (f.status === 'signed' ? ' open' : '') + ' style="padding:12px;border-radius:12px;background:var(--field)"><summary style="cursor:pointer;font-weight:700">Details for USPS’s database</summary><div style="display:flex;flex-direction:column;gap:2px;margin-top:8px">' +
+    rows.filter(function (r) { return r[1]; }).map(function (r) { return '<div class="row" style="gap:10px;flex-wrap:nowrap;min-height:30px;border-bottom:1px solid var(--line)"><span class="sub" style="flex:0 0 170px">' + esc(r[0]) + '</span><b style="flex:1;min-width:0;overflow-wrap:anywhere">' + esc(r[1]) + '</b>' + (admin ? '<button class="linkbtn" style="color:var(--y);font-size:13px" data-act="cmCopyVal" data-v="' + esc(r[1]) + '" aria-label="Copy ' + esc(r[0]) + '">Copy</button>' : '') + '</div>'; }).join('') + '</div></details>';
+  h += '<b>ID photos</b>' + (CM.files.length ? (cmCanSeePhotos() ? cmPhotosHtml(false) + (admin ? '<div class="row" style="gap:8px"><button class="btn sm" data-act="cmDownloadIds">Download ID photos</button><span class="sub">Opening and downloading ID photos is logged.</span></div>' : '') : '<div class="sub">' + CM.files.length + ' photos on file. Only owners and managers can open them.</div>') : '<div class="sub">' + (f.ids_deleted_at ? 'Deleted after upload to USPS.' : 'None.') + '</div>');
+  if (admin) h += '<div id="cmLog"></div>';
+  if (admin && f.status !== 'void') h += '<details style="padding:12px;border-radius:12px;background:var(--field)"><summary style="cursor:pointer">Void this 1583</summary><div class="sub" style="margin:6px 0">For a mistake or a change: USPS needs a new 1583 for any change. Start a new one from this one, then void this one.</div>' +
+    '<div class="row" style="gap:8px;flex-wrap:nowrap"><span class="fld" style="flex:1;height:40px"><input id="cmVoidWhy" placeholder="Reason, for example: new address" aria-label="Reason for voiding"></span><button class="btn sm redf" data-act="cmVoid">Void</button></div></details>';
+  return h + '</div>';
+}
+// photo slots: compress and upload; sign pads; scan box; poll for photos taken on another device
+function cmSigPad(id, hint, key) {
+  var cv = $(id); if (!cv) return; var ctx = cv.getContext && cv.getContext('2d'); if (!ctx) return;
+  var ratio = window.devicePixelRatio || 1, w = cv.clientWidth || 420, h = cv.clientHeight || 140;
+  cv.width = w * ratio; cv.height = h * ratio; ctx.scale(ratio, ratio); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
+  var down = false, last = null, pos = function (e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('pointerdown', function (e) { down = true; last = pos(e); try { cv.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
+  cv.addEventListener('pointermove', function (e) { if (!down) return; var p = pos(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; if (!CM[key + 'Ink']) { CM[key + 'Ink'] = true; if ($(hint)) $(hint).style.display = 'none'; } });
+  var up = function () { if (down && CM[key + 'Ink']) { try { CM[key] = cv.toDataURL('image/png'); } catch (x) {} } down = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointerleave', up); cv.addEventListener('pointercancel', up);
+}
+function cmWire() {
+  var sc = $('cmScan');
+  if (sc) {
+    var t = null; sc.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { cmScanned(sc.value); }, 350); });
+    sc.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && sc.value.length < 30) e.preventDefault(); });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-cmfile]'), function (el) { el.addEventListener('change', function () { cmUpload(el.getAttribute('data-cmfile'), el.files).catch(fail); }); });
+  Array.prototype.forEach.call(document.querySelectorAll('input[data-cm][type=checkbox],input[data-cm][type=radio],select[data-cm]'), function (el) { el.addEventListener('change', function () { cmRead(); var y = cmScrollY(); cmRender(); cmScrollY(y); }); });
+  if (CM.step === 'sign' && $('cmSigA')) { CM.sigA = null; CM.sigAInk = false; CM.sigC = null; CM.sigCInk = false; cmSigPad('cmSigA', 'cmSigAHint', 'sigA'); cmSigPad('cmSigC', 'cmSigCHint', 'sigC'); }
+  if ((CM.step === 'photos' && CM.f.status === 'draft') || CM.step === 'done') cmUrls().then(function (changed) { if (changed && S.modal && S.modal.type === 'cm1583') cmPaintThumbs(); });
+  if (CM.step === 'photos' && CM.f.status === 'draft' && CM.f.id) CM.poll = setInterval(function () {
+    if (!S.modal || S.modal.type !== 'cm1583' || CM.step !== 'photos') return cmStopPoll();
+    var before = CM.files.map(function (x) { return x.id; }).join();
+    cmLoadFiles().then(function () { if (CM.files.map(function (x) { return x.id; }).join() !== before && S.modal && S.modal.type === 'cm1583') { cmRead(); var y = cmScrollY(); cmRender(); cmScrollY(y); } }).catch(function () {});
+  }, 5000);
+  if (CM.step === 'done' && canEditStore() && CM.f.id) run(sb.from('pos_cmra_log').select('action,detail,by_name,at').eq('form_id', CM.f.id).order('at', { ascending: false }).limit(30)).then(function (rows) {
+    var el = $('cmLog'); if (!el || !rows || !rows.length) return;
+    el.innerHTML = '<details style="padding:12px;border-radius:12px;background:var(--field)"><summary style="cursor:pointer">History (' + rows.length + ')</summary>' + rows.map(function (r) { return '<div class="kv"><span>' + esc(new Date(r.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' · ' + esc(r.by_name || '') + '</span><span>' + esc(r.action + (r.detail ? ': ' + r.detail : '')) + '</span></div>'; }).join('') + '</details>';
+  }, function () {});
+}
+function cmScrollY(y) { var el = document.querySelector('.modal.cm1583 [style*="overflow:auto"]'); if (!el) return 0; if (y != null) el.scrollTop = y; return el.scrollTop; }
+function cmPaintThumbs() {
+  var y = cmScrollY(); if (CM.f.status === 'draft' && CM.step === 'photos') { cmRead(); cmRender(); } else if (CM.step === 'done') cmRender(); cmScrollY(y);
+}
+function cmScanned(raw) {
+  var msg = $('cmScanMsg'), r = cmParseAamva(raw);
+  if (!r.number || !(r.last || r.first)) { if (msg) { msg.textContent = 'That didn’t read as a license barcode. Click the box and scan again.'; msg.style.color = 'var(--pink)'; } if ($('cmScan')) $('cmScan').value = ''; return; }
+  cmRead();
+  var a = CM.f.data.applicant;
+  ['last', 'first', 'mi', 'street', 'city', 'state', 'zip', 'country'].forEach(function (k) { if (r[k]) a[k] = r[k]; });
+  var p = CM.f.data.photo_id;
+  if (!p.type || p.type === 'dl') { p.type = 'dl'; p.number = r.number; p.issuer = r.issuer; p.expires = r.expires; if (CM.f.data.address_id.type === 'dl') CM.f.data.address_id.type = ''; }
+  CM.scan = r; cmRender();
+  var expired = r.expires && r.expires < pkToday();
+  if ($('cmScanMsg')) { $('cmScanMsg').innerHTML = expired ? '<b style="color:var(--pink)">This license expired ' + esc(fmtD(r.expires)) + '. USPS needs a current ID.</b>' : 'Filled in from the license: ' + esc([r.first, r.last].join(' ')) + ', ' + esc(r.issuer) + ' #' + esc(cmMask(r.number)) + '. It’s set as the photo ID.'; $('cmScanMsg').style.color = expired ? '' : '#6ee7a0'; }
+}
+function cmShrink(file) {
+  return new Promise(function (ok) {
+    if (!/^image\/(jpeg|png|webp)/.test(file.type || '') || typeof createImageBitmap !== 'function') return ok(file);
+    createImageBitmap(file).then(function (bmp) {
+      var max = 2000, sc = Math.min(1, max / Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas');
+      cv.width = Math.round(bmp.width * sc); cv.height = Math.round(bmp.height * sc); cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      cv.toBlob(function (b) { ok(b || file); }, 'image/jpeg', 0.85);
+    }, function () { ok(file); });
+  });
+}
+async function cmUpload(kind, files) {
+  if (!files || !files.length) return;
+  if (!CM.f.id && !(await cmSave(true))) return;
+  for (var i = 0; i < files.length; i++) {
+    var src = files[i]; if (src.size > 25 * 1024 * 1024) { toast('That file is too big', true); continue; }
+    var blob = await cmShrink(src), pdf = /pdf/.test(blob.type || src.type || ''), type = pdf ? 'application/pdf' : (blob.type || 'image/jpeg');
+    var path = CM.f.store_id + '/' + CM.f.id + '/' + kind + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + (pdf ? '.pdf' : '.jpg');
+    toast('Uploading ' + CM_KINDS[kind].toLowerCase() + '…');
+    var up = await sb.storage.from('cmra-ids').upload(path, blob, { contentType: type, upsert: false });
+    if (up && up.error) { fail(new Error('Photo not saved: ' + (up.error.message || up.error))); continue; }
+    await run(sb.rpc('pos_cmra_add_file', { p_form: CM.f.id, p_kind: kind, p_path: path, p_mime: type, p_bytes: blob.size || 0 }));
+  }
+  toast('Photo saved'); cmRead(); await cmLoadFiles(); var y = cmScrollY(); cmRender(); cmScrollY(y);
+}
+async function cmLoadPdfLib() {
+  if (window.PDFLib) return window.PDFLib;
+  await new Promise(function (ok, no) { var s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js'; s.onload = ok; s.onerror = function () { no(new Error('Could not load the PDF maker. Check the internet connection.')); }; document.head.appendChild(s); });
+  return window.PDFLib;
+}
+async function cmPdfBytes() {
+  var L = await cmLoadPdfLib(), res = await fetch(new URL('forms/ps1583.pdf', location.href).href);
+  if (!res.ok) throw new Error('USPS’s form (forms/ps1583.pdf) is missing from the site');
+  var f = CM.f, d = Object.assign({}, f.data, { pmb: f.pmb, service: f.service, applicant_signature: f.applicant_signature, cmra_signature: f.cmra_signature });
+  d.cmra = Object.assign({}, d.cmra || cmStoreAddr(), { signer: f.cmra_signer });
+  if (!d.has_auth) { d.authorized = {}; d.auth_photo_id = {}; d.auth_address_id = {}; }
+  if (!d.has_transfer) d.transfer = {};
+  if (d.address_id && d.address_id.same) d.address_id = { type: d.address_id.type };
+  if (d.auth_address_id && d.auth_address_id.same) d.auth_address_id = { type: d.auth_address_id.type };
+  return await f1583Fill(L, await res.arrayBuffer(), d);
+}
+function cmFileName() { var a = CM.f.data.applicant || {}; return ('PS1583 PMB ' + (CM.f.pmb || '') + ' ' + [a.last, a.first].filter(Boolean).join(' ')).replace(/[^A-Za-z0-9 ._-]/g, '').replace(/\s+/g, ' ').trim() + '.pdf'; }
+function cmDownload(blob, name) { var u = URL.createObjectURL(blob), a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 60000); }
+// ---- the queue on Mailboxes, and the card on a box ----
+async function cmQueueLoad() {
+  CM.queue = await run(sb.from('pos_cmra_forms').select('id,status,pmb,service,applicant_name,business_name,created_at,signed_at,uploaded_at,created_by_name,rental_id,data').eq('store_id', S.store).order('created_at', { ascending: false }).limit(500)) || [];
+}
+function cmQueueCounts() { var c = { draft: 0, upload: 0 }; (CM.queue || []).forEach(function (f) { if (f.status === 'draft') c.draft++; if (f.status === 'signed') c.upload++; }); return c; }
+async function cmQueueOpen() {
+  try { await cmQueueLoad(); } catch (e) {
+    if (/pos_cmra|does not exist|schema cache/i.test(e.message || '')) return toast('USPS 1583 isn’t set up yet: run 53_counter_cmra_1583.sql in Supabase.', true);
+    throw e;
+  }
+  var c = cmQueueCounts(); if (!c.upload && CM.qtab === 'upload') CM.qtab = c.draft ? 'draft' : 'uploaded';
+  cmQueueDraw();
+  if (canEditStore()) cmPurge().catch(function () {});
+}
+function cmQueueDraw() {
+  var c = cmQueueCounts(), tabs = [['upload', 'To upload (' + c.upload + ')'], ['draft', 'Drafts (' + c.draft + ')'], ['uploaded', 'Uploaded'], ['void', 'Void']];
+  var list = (CM.queue || []).filter(function (f) { return CM.qtab === 'upload' ? f.status === 'signed' : f.status === CM.qtab; });
+  S.modal = { type: 'cmQueue' };
+  modal('<div class="row"><h2 style="flex:1;margin:0">USPS Form 1583</h2><button class="btn sm y" data-act="cmNewAsk">+ New 1583</button><button class="btn sm" data-act="closeModal">Close</button></div>' +
+    '<div class="sub">One per applicant. Signed forms are entered into USPS’s CMRA database by an owner or manager, then marked uploaded.</div>' +
+    '<div class="seg" role="tablist">' + tabs.map(function (t) { return '<button role="tab" data-act="cmQTab" data-t="' + t[0] + '" class="' + (CM.qtab === t[0] ? 'on' : '') + '" aria-selected="' + (CM.qtab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+    '<div style="max-height:58vh;overflow:auto">' + (list.length ? list.map(function (f) {
+      var st = CM_STATUS[f.status];
+      return '<div class="kv" style="padding:8px 0;border-bottom:1px solid var(--line)"><span><b>' + esc(f.applicant_name || 'No name yet') + '</b>' + (f.business_name ? ' · ' + esc(f.business_name) : '') + '<span class="psub" style="display:block">' +
+        esc([f.pmb ? 'PMB ' + f.pmb : 'No box yet', '#' + f.id, (f.status === 'draft' ? 'started ' + fmtD(String(f.created_at).slice(0, 10)) + (f.created_by_name ? ' by ' + f.created_by_name : '') : f.signed_at ? 'signed ' + fmtD(String(f.signed_at).slice(0, 10)) : '')].filter(Boolean).join(' · ')) + '</span></span>' +
+        '<span class="row" style="gap:8px;flex-wrap:nowrap"><span class="tag" style="background:' + st[1] + ';color:' + st[2] + '">' + st[0] + '</span><button class="btn sm" data-act="cmOpenId" data-id="' + f.id + '">Open</button></span></div>';
+    }).join('') : '<div class="sub" style="padding:12px 0">' + (CM.qtab === 'upload' ? 'Nothing waiting to go to USPS.' : CM.qtab === 'draft' ? 'No drafts.' : 'None yet.') + '</div>') + '</div>', 'wide');
+}
+// delete ID photos the store no longer needs (in USPS's database long enough)
+async function cmPurge() {
+  var due = await run(sb.rpc('pos_cmra_purge_due', { p_store: S.store })) || [];
+  if (!due.length) return;
+  var r = await sb.storage.from('cmra-ids').remove(due.map(function (x) { return x.path; }));
+  if (r && r.error) return;
+  await run(sb.rpc('pos_cmra_files_deleted', { p_ids: due.map(function (x) { return x.file_id; }) }));
+  toast('Deleted ' + due.length + ' ID photo' + (due.length === 1 ? '' : 's') + ' that are already in USPS’s database');
+}
+function cmNewAsk(b) {
+  var opts = [];
+  if (b && b.rental_id) {
+    opts.push(['holder', holderName(b) + ' (box holder)']);
+    (b.names || []).forEach(function (n) { opts.push(['n' + n.id, n.name + (n.kind === 'business' ? ' (business: the officer applies)' : '')]); });
+  }
+  opts.push(['other', b && b.rental_id ? 'Someone else on this box' : 'A new applicant']);
+  S.modal = { type: 'cmNew', box: b ? b.id : null };
+  modal('<h2>New USPS 1583</h2><div class="sub">Who is applying? Each adult gets their own 1583. For a business, the officer who signs for it applies.</div>' +
+    '<div style="display:flex;flex-direction:column;gap:6px">' + opts.map(function (o, i) { return '<label class="row" style="gap:10px;cursor:pointer;min-height:40px"><input type="radio" name="cmWho" value="' + o[0] + '"' + (i === 0 ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span>' + esc(o[1]) + '</span></label>'; }).join('') + '</div>' +
+    (b && b.rental_id ? '' : '<label class="lb"><span>Box number (optional)</span><span class="fld"><input id="cmNewBox" inputmode="numeric" placeholder="For example 105"></span></label>') +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="cmNewGo">Start</button></div>');
+}
+function cmNewGo() {
+  var M = S.modal, b = M.box ? boxById(M.box) : null, who = (document.querySelector('input[name=cmWho]:checked') || {}).value || 'other';
+  var o = { pmb: b ? String(b.number) : (($('cmNewBox') && $('cmNewBox').value.trim()) || ''), rental_id: b ? b.rental_id : null, data: {} };
+  if (!b && o.pmb) { var bx = (MB.boxes || []).find(function (x) { return String(x.number) === o.pmb; }); if (bx && bx.rental_id) { b = bx; o.rental_id = bx.rental_id; } }
+  if (b && who === 'holder') {
+    o.customer_id = b.customer_id;
+    o.data.applicant = { last: b.last_name || '', first: b.first_name || '', phone: b.phone || '', email: b.email || '', country: 'USA', protected: false };
+    if (b.service_level !== 'personal' && b.business_name) { o.service = 'business'; o.data.business = { name: b.business_name, country: 'USA' }; }
+  } else if (b && who.charAt(0) === 'n') {
+    var n = (b.names || []).find(function (x) { return 'n' + x.id === who; });
+    if (n) { o.name_id = n.id; if (n.kind === 'business') { o.service = 'business'; o.data.business = { name: n.name, country: 'USA' }; } else { var parts = n.name.trim().split(/\s+/); o.data.applicant = { first: parts.slice(0, -1).join(' ') || parts[0], last: parts.length > 1 ? parts[parts.length - 1] : '', email: n.email || '', country: 'USA', protected: false }; } }
+  }
+  closeModal(); cmOpenNew(o);
+}
+async function cmBoxForms(rid) {
+  if (CM.rental[rid]) return CM.rental[rid];
+  try { CM.rental[rid] = await run(sb.from('pos_cmra_forms').select('id,status,applicant_name,business_name,signed_at').eq('rental_id', rid).neq('status', 'void').order('id')) || []; } catch (e) { CM.rental[rid] = 'off'; }
+  return CM.rental[rid];
+}
+function cmBoxCard(b) {
+  var rid = b.rental_id, l = CM.rental[rid];
+  if (l === 'off') return '';
+  if (!l) { cmBoxForms(rid).then(function () { if (MB.sel === b.id && $('mbPanel')) drawMbPanel(); }); return '<section class="card"><h2>USPS Form 1583</h2><div class="sub">Loading…</div></section>'; }
+  var done = l.filter(function (f) { return f.status !== 'draft'; }).length;
+  return '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>USPS Form 1583</h2>' +
+    (l.length ? l.map(function (f) { var st = CM_STATUS[f.status]; return '<div class="kv"><span>' + esc(f.applicant_name || 'No name yet') + (f.business_name ? ' · ' + esc(f.business_name) : '') + '</span><span class="row" style="gap:6px;flex-wrap:nowrap"><span class="tag" style="background:' + st[1] + ';color:' + st[2] + '">' + st[0] + '</span><button class="btn sm" data-act="cmOpenId" data-id="' + f.id + '">Open</button></span></div>'; }).join('') : '') +
+    (!done ? '<div class="sub" style="color:var(--y)">No signed 1583 yet. USPS needs one for each adult who gets mail here.</div>' : '') +
+    '<button class="btn sm' + (done ? '' : ' y') + '" style="align-self:flex-start" data-act="cmNewBox">+ New 1583</button></section>';
+}
+
+async function cmClose() {
+  cmStopPoll();
+  if (CM.f && CM.f.status === 'draft') { cmRead(); var a = CM.f.data.applicant || {}; if (CM.f.id || a.last || a.first || (CM.f.data.photo_id || {}).number) await cmSave(true); }
+  var rid = CM.f && CM.f.rental_id; if (rid) delete CM.rental[rid];
+  closeModal(); CM.f = null;
+  if (S.tab === 'mailboxes' && $('mbPanel')) { cmQueueLoad().then(function () { if ($('mbMain')) drawMailboxes(); }).catch(function () {}); }
+}
+async function cmGoStep(s) {
+  cmRead();
+  var a = CM.f.data.applicant || {};
+  if (CM.f.status === 'draft' && (CM.f.id || a.last || a.first || s === 'photos' || s === 'sign')) { if (!(await cmSave(true))) return; }
+  CM.step = s; CM.missing = null;
+  if (s === 'photos') await cmLoadFiles();
+  cmRender();
+  if (s === 'sign' && CM.f.id) { await cmLoadFiles(); CM.missing = await run(sb.rpc('pos_cmra_missing', { p_id: CM.f.id })) || []; if (CM.step === 'sign') cmRender(); }
+}
+var CM_ACT = {
+  cmQueue: function () { return cmQueueOpen(); },
+  cmQTab: function (el) { CM.qtab = el.dataset.t; cmQueueDraw(); },
+  cmNewAsk: function () { cmNewAsk(null); },
+  cmNewBox: function () { cmNewAsk(boxById(MB.sel)); },
+  cmNewGo: function () { cmNewGo(); },
+  cmOpenId: function (el) { return cmOpen(Number(el.dataset.id)); },
+  cmClose: function () { return cmClose(); },
+  cmStep: function (el) { return cmGoStep(el.dataset.s); },
+  cmSaveBtn: async function () { if (await cmSave(true)) toast('Draft saved (#' + CM.f.id + ')'); var y = cmScrollY(); cmRender(); cmScrollY(y); },
+  cmDelete: async function (el) {
+    if (!CM.f.id) { cmStopPoll(); closeModal(); CM.f = null; return; }
+    if (!el.dataset.sure) { el.dataset.sure = '1'; el.textContent = 'Delete this draft?'; el.classList.add('redf'); return; }
+    var rid = CM.f.rental_id, paths = await run(sb.rpc('pos_cmra_void', { p_id: CM.f.id, p_reason: null })) || [];
+    if (paths.length) await sb.storage.from('cmra-ids').remove(paths).catch(function () {});
+    if (rid) delete CM.rental[rid];
+    cmStopPoll(); closeModal(); CM.f = null; toast('Draft deleted');
+    if (S.tab === 'mailboxes' && $('mbPanel')) drawMbPanel();
+  },
+  cmSigClear: function (el) { var k = el.dataset.k; CM['sig' + k] = null; CM['sig' + k + 'Ink'] = false; var y = cmScrollY(); cmRender(); cmScrollY(y); },
+  cmSign: async function (el) {
+    if (!CM.sigA || !CM.sigAInk) return toast('The applicant needs to sign', true);
+    if (!CM.sigC || !CM.sigCInk) return toast('You need to sign too', true);
+    el.disabled = true; el.textContent = 'Signing…';
+    try { await run(sb.rpc('pos_cmra_sign', { p_id: CM.f.id, p_applicant_sig: CM.sigA, p_cmra_sig: CM.sigC })); } catch (e) { el.disabled = false; el.textContent = 'Sign 1583'; throw e; }
+    if (CM.f.rental_id) delete CM.rental[CM.f.rental_id];
+    toast('1583 signed'); await cmOpen(CM.f.id);
+  },
+  cmRmFile: async function (el) {
+    var p = await run(sb.rpc('pos_cmra_remove_file', { p_file: Number(el.dataset.id) }));
+    if (p) await sb.storage.from('cmra-ids').remove([p]).catch(function () {});
+    delete CM.urls[p]; await cmLoadFiles(); cmRead(); var y = cmScrollY(); cmRender(); cmScrollY(y);
+  },
+  cmZoom: function (el) { var u = CM.urls[el.dataset.p]; if (u && u !== 'x') window.open(u, '_blank', 'noopener'); },
+  cmPdf: async function (el) {
+    var w = el.dataset.m === 'open' ? window.open('', '_blank') : null;
+    try {
+      var bytes = await cmPdfBytes(), blob = new Blob([bytes], { type: 'application/pdf' });
+      if (w) w.location.href = URL.createObjectURL(blob); else cmDownload(blob, cmFileName());
+    } catch (e) { if (w) w.close(); throw e; }
+  },
+  cmCopy: function () {
+    var src = CM.f, d = JSON.parse(JSON.stringify(src.data)); delete d.signed_on;
+    cmOpenNew({ pmb: src.pmb, rental_id: src.rental_id, customer_id: src.customer_id, name_id: src.name_id, service: src.service, data: d });
+    toast('Copied into a new draft. Update what changed and take new ID photos.');
+  },
+  cmUploaded: async function () { await run(sb.rpc('pos_cmra_mark_uploaded', { p_id: CM.f.id, p_done: true })); toast('Marked uploaded to USPS'); await cmOpen(CM.f.id); },
+  cmUnupload: async function () { await run(sb.rpc('pos_cmra_mark_uploaded', { p_id: CM.f.id, p_done: false })); await cmOpen(CM.f.id); },
+  cmVoid: async function () {
+    var why = ($('cmVoidWhy') && $('cmVoidWhy').value.trim()) || ''; if (!why) return toast('Give a reason', true);
+    await run(sb.rpc('pos_cmra_void', { p_id: CM.f.id, p_reason: why })); if (CM.f.rental_id) delete CM.rental[CM.f.rental_id];
+    toast('1583 voided'); await cmOpen(CM.f.id);
+  },
+  cmCopyVal: function (el) { try { navigator.clipboard.writeText(el.dataset.v); toast('Copied'); } catch (e) { toast('Copy it by hand', true); } },
+  cmDownloadIds: async function () {
+    await run(sb.rpc('pos_cmra_log_view', { p_form: CM.f.id, p_action: 'downloaded ID photos', p_detail: CM.files.length + ' files' }));
+    var a = CM.f.data.applicant || {}, base = ('PMB ' + (CM.f.pmb || '') + ' ' + [a.last, a.first].filter(Boolean).join(' ')).replace(/[^A-Za-z0-9 ._-]/g, '').trim();
+    for (var i = 0; i < CM.files.length; i++) {
+      var x = CM.files[i], r = await sb.storage.from('cmra-ids').download(x.path);
+      if (r && r.data) cmDownload(r.data, base + ' ' + CM_KINDS[x.kind].replace(/[^A-Za-z0-9 ]/g, '') + ' ' + (i + 1) + (/pdf/.test(x.mime || '') ? '.pdf' : '.jpg'));
+    }
+  }
+};
 function renderView() {
   if (S.tab === 'settings' && isAdmin()) renderSettings();
   else if (S.tab === 'reports' && isAdmin()) renderReports();
@@ -1708,7 +2296,7 @@ function renderSettings() {
                 ' style="width:22px;height:22px;accent-color:var(--y)"><b' + (on ? ' style="color:var(--y)"' : '') + '>' + (on ? 'On' : 'Off') + '</b></label>';
             }
             var v = setVal(f.k), cls = 'fld' + ((f.k in S.setEdits && S.setEdits[f.k] !== (S.settings[f.k] == null ? '' : String(S.settings[f.k]))) ? ' edited' : '') + (v === '' ? ' empty' : '') + (setBad(f.k) ? ' bad' : '');
-            return '<label class="' + cls + (f.type === 'text' && /^mb_notice_/.test(f.k) ? ' wide xwide' : f.type === 'text' && /^(receipt_|brand_|store_phone|mb_legal_name)/.test(f.k) ? ' wide' : '') + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
+            return '<label class="' + cls + (f.type === 'text' && /^mb_notice_/.test(f.k) ? ' wide xwide' : f.type === 'text' && /^(receipt_|brand_|store_phone|mb_legal_name|cmra_street)/.test(f.k) ? ' wide' : '') + '" data-setrow="' + f.k + '">' + (f.pre ? '<span class="pre">' + f.pre + '</span>' : '') +
               '<input data-set="' + f.k + '" aria-label="' + esc(f.label) + '" value="' + esc(v) + '" placeholder="Not set"' + (f.type === 'text' ? '' : ' inputmode="decimal"') + (edit ? '' : ' disabled') + '>' +
               (f.suf ? '<span class="suf">' + esc(f.suf) + '</span>' : '') + '</label>';
           }).join('') + '</div>';
@@ -2207,6 +2795,7 @@ var ACT = {
   discardSet: function () { S.setEdits = {}; renderSettings(); },
   saveSet: saveSettings
 };
+Object.assign(ACT, CM_ACT);
 document.addEventListener('click', function (e) {
   var el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
   var fn = ACT[el.dataset.act]; if (!fn) return;
@@ -4587,6 +5176,7 @@ async function renderMailboxes() {
   try { await loadBoard(); } catch (e) { fail(e); $('view').innerHTML = '<div class="empty">Could not load mailboxes. Has 06_counter_mailboxes.sql been run in Supabase?</div>'; return; }
   drawMailboxes();
   loadPkCounts(true).then(function () { if (S.tab === 'mailboxes' && $('mbMain')) { drawMailboxes(); } }).catch(function () {});
+  cmQueueLoad().then(function () { if (S.tab === 'mailboxes' && $('mbMain')) drawMailboxes(); }).catch(function () {});
 }
 function mbCounts() { var c = { all: MB.boxes.length, open: 0, active: 0, renew: 0, late: 0, out: 0 }; MB.boxes.forEach(function (b) { c[b.status]++; }); return c; }
 // boxes over (or close to) their package limit this month
@@ -4634,6 +5224,7 @@ function drawMailboxes() {
   $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Mailboxes</h1><div class="sub">' + esc(storeLabel(S.store)) + ' · ' + (c.all - c.open - c.out) + ' rented of ' + (c.all - c.out) + '</div></div>' +
     '<div style="margin-left:auto" class="row" style="gap:8px"><button class="btn' + (MB.view === 'list' ? ' y' : '') + '" data-act="mbView">' + (MB.view === 'list' ? 'Show box grid' : 'Renewals and past due (' + (c.renew + c.late) + ')') + '</button>' +
     (MB.view === 'over' ? '<button class="btn y" data-act="mbOver">Show box grid</button>' : '<button class="btn" data-act="mbOver">Over package limit (' + mbOverRows().filter(function (x) { return x.i.over; }).length + ')</button>') +
+    '<button class="btn' + (CM.queue && cmQueueCounts().upload ? ' y' : '') + '" data-act="cmQueue">USPS 1583' + (CM.queue ? (function (c) { return c.upload ? ' · ' + c.upload + ' to upload' : c.draft ? ' · ' + c.draft + ' draft' + (c.draft === 1 ? '' : 's') : ''; })(cmQueueCounts()) : '') + '</button>' +
     (canEditStore() ? '<button class="btn" data-act="mbAddBoxes">+ Add boxes</button>' : '') + '</div></div>' +
     '<div class="row" style="gap:8px">' + chip('all', 'All') + chip('open', 'Open', MB_STATUS.open[3]) + chip('active', 'Active', MB_STATUS.active[3]) + chip('renew', 'Renewing', MB_STATUS.renew[3]) + chip('late', 'Past due', MB_STATUS.late[3]) + (c.out ? chip('out', 'Out of service', MB_STATUS.out[3]) : '') + '</div>' +
     '<div class="layout"><section class="content"><label class="fld" style="height:46px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
@@ -4830,7 +5421,7 @@ function drawMbPanel() {
       (b.status === 'late' ? '<div class="danger" style="padding:10px 12px"><b>Past due since ' + esc(fmtD(nextDayISO(b.paid_through))) + '</b>' + (setC('mb_late_fee') ? '<div class="sub">The ' + $c(setC('mb_late_fee')) + ' late fee is added when it’s renewed.</div>' : '') + '</div>' : '') +
       '<button class="btn y" style="height:50px;font-size:16px" data-act="mbRenew">Renew box ' + b.number + '</button>' +
       '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbForward">Forward mail</button><button class="btn" style="flex:1" data-act="mbAskClose">Close box</button></div>';
-    h += mbPkCard(b) + mbNamesCard(b) + mbAgreementCard(b) + mbNoticeCard(b);
+    h += mbPkCard(b) + mbNamesCard(b) + mbAgreementCard(b) + cmBoxCard(b) + mbNoticeCard(b);
     if (MB.mode === 'close') h += '<div class="danger"><b>Close box ' + b.number + ' for ' + esc(holderName(b)) + '?</b><div class="sub">The box goes back to Open. Paid through ' + esc(fmtD(b.paid_through)) + '. Refunds, if any, are done on the Counter as a return.</div>' +
       '<label class="lb"><span>Reason (optional)</span><span class="fld"><input id="mbCloseWhy" placeholder="For example: moved"></span></label><div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="mbCancelMode">Keep it</button><button class="btn redf" style="flex:1" data-act="mbCloseOk">Close box</button></div></div>';
   } else if (MB.closed && MB.closed.box === b.id) {
