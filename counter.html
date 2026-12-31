@@ -717,6 +717,7 @@ function renderShell() {
     '<button data-act="tab" data-tab="customers" class="' + (S.tab === 'customers' ? 'on' : '') + '">Customers</button>' +
     '<button data-act="tab" data-tab="mailboxes" class="' + (S.tab === 'mailboxes' ? 'on' : '') + '">Mailboxes</button>' +
     '<button data-act="tab" data-tab="packages" class="' + (S.tab === 'packages' ? 'on' : '') + '">Packages</button>' +
+    '<button data-act="tab" data-tab="dropoffs" class="' + (S.tab === 'dropoffs' ? 'on' : '') + '">Drop-offs</button>' +
     '<button data-act="tab" data-tab="forms" class="' + (S.tab === 'forms' ? 'on' : '') + '">Forms</button>' +
     '<button data-act="tab" data-tab="products" class="' + (S.tab === 'products' ? 'on' : '') + '">Products</button>' +
     (isAdmin() ? '<button data-act="tab" data-tab="reports" class="' + (S.tab === 'reports' ? 'on' : '') + '">Reports</button>' : '') +
@@ -727,7 +728,7 @@ function renderShell() {
     if (T.lines.length) { toast('Finish, hold or cancel the current ticket before switching stores', true); e.target.value = S.store; return; }
     if (Object.keys(S.edits).length || Object.keys(S.setEdits).length) { if (!confirm('You have unsaved changes for this store. Switch anyway and lose them?')) { e.target.value = S.store; return; } }
     S.store = e.target.value; try { localStorage.setItem('counter_store', S.store); } catch (x) {}
-    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null; MB.auto = null; PK.sel = null; PK.recv = null; PK.session = []; PK.boxes = null; FM.forms = null; FM.view = 'list';
+    S.drawer = null; S.deptMode = null; S.page = 0; CUS.sel = null; CUS.isNew = false; MB.sel = null; MB.mode = null; MB.auto = null; PK.sel = null; PK.recv = null; PK.session = []; PK.boxes = null; FM.forms = null; FM.view = 'list'; DROP.form = null; DROP.sel = null; DROP.done = null;
     $('view').innerHTML = '<div class="spin">Loading…</div>';
     try { await loadStore(); renderShell(); } catch (x) { fail(x); }
   });
@@ -921,6 +922,247 @@ function fmViewSub(s) {
     '<div class="row" style="justify-content:flex-end;gap:8px">' + (s.email_ok ? '' : '<button class="btn y" data-act="fmResend" data-id="' + s.id + '">Send again</button>') + '<button class="btn" data-act="closeModal">Close</button></div>', 'wide');
 }
 
+// ---------------------------------------------------------------------------
+// Drop-offs: customers hand over prepaid USPS / UPS / FedEx / Amazon packages. Scan them, give a receipt,
+// keep them under the customer, and record the carrier pickup (driver's name, signature, hand-off list).
+// DHL drop-offs stay in ShipDesk > Log Package.
+// ---------------------------------------------------------------------------
+var DROP = { form: null, sel: null, done: null, range: 'today', q: '', list: null, items: {}, waiting: null, pickups: null };
+var DROP_CARRIERS = ['USPS', 'UPS', 'FedEx', 'Amazon', 'OnTrac', 'Other'];
+// what carrier a scanned barcode belongs to (USPS barcodes start with 420 + the ZIP: that part is dropped)
+function dropCarrier(raw) {
+  var t = String(raw || '').toUpperCase().replace(/[^0-9A-Z]/g, ''), m;
+  if ((m = /^420(\d{5}|\d{9})(9[1-5]\d{18,24})$/.exec(t))) return { tracking: m[2], carrier: 'USPS' };
+  if (/^9[1-5]\d{18,24}$/.test(t) || /^82\d{8}$/.test(t) || /^[A-Z]{2}\d{9}US$/.test(t)) return { tracking: t, carrier: 'USPS' };
+  if (/^1Z[0-9A-Z]{16}$/.test(t)) return { tracking: t, carrier: 'UPS' };
+  if (/^TBA\d{12}$/.test(t)) return { tracking: t, carrier: 'Amazon' };
+  if (/^96\d{20}$/.test(t) || /^96\d{32}$/.test(t) || /^\d{12}$/.test(t) || /^\d{15}$/.test(t)) return { tracking: t, carrier: 'FedEx' };
+  if (/^[CD]\d{14}$/.test(t)) return { tracking: t, carrier: 'OnTrac' };
+  if (/^\d{10}$/.test(t) || /^JJD\d{10,}$/.test(t) || /^JD\d{18}$/.test(t)) return { tracking: t, carrier: 'DHL' };
+  return { tracking: t, carrier: 'Other' };
+}
+function dropNo(id) { return 'D-' + id; }
+function dropWhen(ts) { var d = new Date(ts), today = new Date().toDateString() === d.toDateString(); return (today ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ') + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+function dropCounts(items) { var c = {}; items.forEach(function (i) { c[i.carrier] = (c[i.carrier] || 0) + 1; }); return DROP_CARRIERS.filter(function (k) { return c[k]; }).map(function (k) { return c[k] + ' ' + k; }).join(' · '); }
+function dropNew(cust) { DROP.form = { cust: cust || null, walk: { name: '', phone: '', email: '' }, items: [], note: '', receipt: 'print', busy: false }; DROP.done = null; DROP.sel = null; }
+async function loadDrops() {
+  var since = new Date(); since.setHours(0, 0, 0, 0);
+  if (DROP.range === '7') since.setDate(since.getDate() - 6); else if (DROP.range === '30') since.setDate(since.getDate() - 29);
+  var res = await Promise.all([
+    run(sb.from('pos_dropoffs').select('*').eq('store_id', S.store).gte('created_at', since.toISOString()).order('created_at', { ascending: false }).limit(400)),
+    run(sb.from('pos_dropoff_items').select('id,dropoff_id,tracking,carrier,created_at').eq('store_id', S.store).is('pickup_id', null).order('created_at').limit(2000)),
+    run(sb.from('pos_carrier_pickups').select('id,carrier,driver_name,pieces,created_by_name,picked_up_at,note').eq('store_id', S.store).order('picked_up_at', { ascending: false }).limit(15))]);
+  DROP.list = res[0] || []; DROP.waiting = res[1] || []; DROP.pickups = res[2] || [];
+  var ids = DROP.list.map(function (d) { return d.id; }); DROP.items = {};
+  for (var i = 0; i < ids.length; i += 150) {
+    var it = await run(sb.from('pos_dropoff_items').select('id,dropoff_id,tracking,carrier,pickup_id').in('dropoff_id', ids.slice(i, i + 150)).order('id'));
+    (it || []).forEach(function (x) { (DROP.items[x.dropoff_id] = DROP.items[x.dropoff_id] || []).push(x); });
+  }
+}
+async function renderDropoffs() {
+  $('view').innerHTML = '<div class="spin">Loading drop-offs…</div>';
+  try { await loadDrops(); } catch (e) {
+    if (/pos_dropoff|does not exist|schema cache/i.test(e.message || '')) { $('view').innerHTML = '<h1>Drop-offs</h1><div class="danger"><b>Drop-offs aren’t set up yet</b><div class="sub">Run 52_counter_dropoffs.sql in Supabase.</div></div>'; return; }
+    throw e;
+  }
+  drawDropoffs();
+}
+function drawDropoffs() {
+  var W = DROP.waiting || [], byC = {};
+  W.forEach(function (i) { (byC[i.carrier] = byC[i.carrier] || []).push(i); });
+  var cards = DROP_CARRIERS.filter(function (k) { return byC[k]; }).map(function (k) {
+    var a = byC[k];
+    return '<div class="card" style="flex:1 1 200px;display:flex;flex-direction:column;gap:6px;padding:14px 16px"><div class="row" style="justify-content:space-between"><b style="font-size:16px">' + esc(k) + '</b><b style="font-size:24px">' + a.length + '</b></div>' +
+      '<div class="sub" style="font-size:12px">waiting since ' + esc(dropWhen(a[0].created_at)) + '</div><button class="btn sm y" data-act="dropPickup" data-c="' + esc(k) + '">Carrier pickup</button></div>';
+  }).join('');
+  var q = DROP.q.trim().toUpperCase(), list = (DROP.list || []).filter(function (d) {
+    if (!q) return true;
+    return [d.customer_name, d.phone, d.email, dropNo(d.id)].some(function (x) { return String(x || '').toUpperCase().indexOf(q) > -1; }) ||
+      (DROP.items[d.id] || []).some(function (i) { return i.tracking.indexOf(q.replace(/\s/g, '')) > -1; });
+  });
+  $('view').innerHTML = '<div class="row"><div style="display:flex;flex-direction:column;gap:4px"><h1>Drop-offs</h1><div class="sub">' + esc(storeLabel(S.store)) + ' · ' + W.length + (W.length === 1 ? ' package' : ' packages') + ' waiting for carrier pickup · DHL drop-offs go in ShipDesk > Log Package</div></div>' +
+    '<button class="btn y" style="margin-left:auto" data-act="dropNew">+ New drop-off</button></div>' +
+    '<div class="layout"><section class="content" style="display:flex;flex-direction:column;gap:14px">' +
+      (cards ? '<div class="row" style="gap:10px;align-items:stretch">' + cards + '</div>' : '<section class="card sub">Nothing waiting for a carrier pickup.</section>') +
+      '<div class="row" style="gap:8px"><label class="fld" style="flex:1;height:44px"><input id="dropQ" type="search" placeholder="Find by name, phone, D-number or tracking" value="' + esc(DROP.q) + '" autocomplete="off" aria-label="Find a drop-off"></label>' +
+        '<div class="seg" role="group" aria-label="Period">' + [['today', 'Today'], ['7', '7 days'], ['30', '30 days']].map(function (r) { return '<button data-act="dropRange" data-v="' + r[0] + '" class="' + (DROP.range === r[0] ? 'on' : '') + '" aria-pressed="' + (DROP.range === r[0]) + '">' + r[1] + '</button>'; }).join('') + '</div></div>' +
+      (list.length ? rtable([{ k: function (d) { return dropWhen(d.created_at); }, h: 'When' }, { k: function (d) { return dropNo(d.id); }, h: '#' },
+        { k: function (d) { return esc(d.customer_name || 'Walk-in') + (d.phone ? '<div class="sub">' + esc(d.phone) + '</div>' : ''); }, h: 'Customer', html: true },
+        { k: function (d) { var it = DROP.items[d.id] || [], gone = it.filter(function (i) { return i.pickup_id; }).length; return esc(dropCounts(it)) + '<div class="sub">' + (gone === it.length && it.length ? 'Picked up' : gone ? gone + ' picked up' : 'Waiting for pickup') + '</div>'; }, h: 'Packages', html: true },
+        { k: 'created_by_name', h: 'By' },
+        { k: function (d) { return '<button class="btn sm" data-act="dropOpen" data-id="' + d.id + '">Open</button>'; }, h: '', html: true }], list)
+        : '<div class="sub">' + (q ? 'No drop-off matches.' : DROP.range === 'today' ? 'No drop-offs yet today.' : 'No drop-offs in this period.') + '</div>') +
+      '<section class="card" style="display:flex;flex-direction:column;gap:8px"><h2>Carrier pickups</h2>' + ((DROP.pickups || []).length ? rtable([{ k: function (p) { return dropWhen(p.picked_up_at); }, h: 'When' }, { k: 'carrier', h: 'Carrier' }, { k: 'pieces', h: 'Packages' }, { k: 'driver_name', h: 'Driver' }, { k: 'created_by_name', h: 'By' },
+        { k: function (p) { return '<button class="btn sm" data-act="dropHandoff" data-id="' + p.id + '">Hand-off list</button>'; }, h: '', html: true }], DROP.pickups) : '<div class="sub">No carrier pickups recorded yet.</div>') + '</section>' +
+    '</section><aside class="drawer dock flow" id="dropPanel"></aside></div>';
+  var qi = $('dropQ'); qi.addEventListener('input', function () { DROP.q = qi.value; var pos = qi.selectionStart; drawDropoffs(); var n = $('dropQ'); n.focus(); n.setSelectionRange(pos, pos); });
+  drawDropPanel();
+}
+function dropReadForm() {
+  var F = DROP.form; if (!F || !$('dropScan')) return;
+  ['name', 'phone', 'email'].forEach(function (k) { if ($('dropW_' + k)) F.walk[k] = $('dropW_' + k).value.trim(); });
+  if ($('dropNote')) F.note = $('dropNote').value;
+  F.items.forEach(function (it, i) { if ($('dropC_' + i)) it.carrier = $('dropC_' + i).value; });
+}
+function drawDropPanel() {
+  var el = $('dropPanel'); if (!el) return;
+  if (DROP.done) {
+    var d = DROP.done;
+    el.innerHTML = '<section class="card" style="display:flex;flex-direction:column;gap:10px;border-color:var(--green)"><h2>Drop-off ' + dropNo(d.id) + ' saved</h2>' +
+      '<div class="sub">' + esc(d.customer_name || 'Walk-in') + ' · ' + d.pieces + (d.pieces === 1 ? ' package' : ' packages') + ' (' + esc(dropCounts(d.items)) + ')</div>' +
+      (d.emailMsg ? '<div class="sub">' + d.emailMsg + '</div>' : '') +
+      '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="dropPrint" data-id="' + d.id + '">Print receipt</button><button class="btn" style="flex:1" data-act="dropEmailAsk" data-id="' + d.id + '">Email receipt</button></div>' +
+      '<button class="btn y" data-act="dropNew">Next drop-off</button></section>';
+    return;
+  }
+  if (DROP.sel) return drawDropDetail(el);
+  var F = DROP.form;
+  if (!F) { el.innerHTML = '<section class="card sub">Tap <b>+ New drop-off</b> and scan the packages. Open a drop-off to reprint or email its receipt.</section>'; return; }
+  var c = F.cust;
+  el.innerHTML = '<section class="card edit" style="display:flex;flex-direction:column;gap:12px;border-color:var(--y)"><div class="row" style="justify-content:space-between"><h2>New drop-off</h2><button class="btn sm" data-act="dropCancel">Cancel</button></div>' +
+    (c ? '<div class="row" style="gap:10px"><span class="avatar">' + esc(initials(c)) + '</span><span style="flex:1;min-width:0"><b>' + esc(custName(c)) + '</b><span class="psub" style="display:block">' + esc([c.phone, c.email].filter(Boolean).join(' · ') || 'No phone or email') + '</span></span><button class="btn sm" data-act="dropNoCust">Change</button></div>'
+      : '<div style="display:flex;flex-direction:column;gap:8px"><button class="btn" data-act="dropFindCust">Find or add the customer</button><div class="sub" style="font-size:12px">Or a walk-in (all optional):</div>' +
+        '<div class="grid2"><label class="lb"><span>Name</span><span class="fld"><input id="dropW_name" value="' + esc(F.walk.name) + '" autocomplete="off"></span></label><label class="lb"><span>Phone</span><span class="fld"><input id="dropW_phone" type="tel" value="' + esc(F.walk.phone) + '" autocomplete="off"></span></label></div>' +
+        '<label class="lb"><span>Email (for an emailed receipt)</span><span class="fld"><input id="dropW_email" type="email" value="' + esc(F.walk.email) + '" autocomplete="off"></span></label></div>') +
+    '<label class="lb"><span>Scan each package</span><span class="fld" style="height:52px;border-color:var(--y)"><input id="dropScan" placeholder="Scan the barcode or type the tracking number, then Enter" autocomplete="off" inputmode="text"></span></label>' +
+    '<div id="dropMsg" role="status" class="sub"></div>' +
+    (F.items.length ? '<div style="display:flex;flex-direction:column;gap:6px"><div class="row" style="justify-content:space-between"><b>' + F.items.length + (F.items.length === 1 ? ' package' : ' packages') + '</b><span class="sub">' + esc(dropCounts(F.items)) + '</span></div>' +
+      F.items.map(function (it, i) {
+        return '<div class="row" style="gap:6px;flex-wrap:nowrap"><select class="sel" id="dropC_' + i + '" aria-label="Carrier for ' + esc(it.tracking) + '" style="width:110px;height:38px">' + DROP_CARRIERS.map(function (k) { return '<option' + (k === it.carrier ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select>' +
+          '<span style="flex:1;min-width:0;font-family:monospace;font-size:13px;overflow:hidden;text-overflow:ellipsis;' + (it.carrier === 'Other' ? 'color:var(--y)' : '') + '">' + esc(it.tracking) + '</span><button class="btn sm red" data-act="dropRm" data-i="' + i + '" aria-label="Remove ' + esc(it.tracking) + '">×</button></div>';
+      }).reverse().join('') + '</div>' : '') +
+    '<label class="lb"><span>Note (optional)</span><span class="fld"><input id="dropNote" value="' + esc(F.note) + '" placeholder="For example: 2 prepaid Amazon returns" autocomplete="off"></span></label>' +
+    '<div class="lb"><span>Receipt</span><div class="seg" role="group" aria-label="Receipt">' + [['print', 'Print'], ['email', 'Email'], ['both', 'Both'], ['none', 'None']].map(function (r) { return '<button data-act="dropRcpt" data-v="' + r[0] + '" class="' + (F.receipt === r[0] ? 'on' : '') + '" aria-pressed="' + (F.receipt === r[0]) + '">' + r[1] + '</button>'; }).join('') + '</div></div>' +
+    '<button class="btn y" style="height:52px;font-size:16px" data-act="dropSave"' + (F.items.length && !F.busy ? '' : ' disabled') + '>' + (F.busy ? 'Saving…' : 'Save drop-off' + (F.items.length ? ' (' + F.items.length + ')' : '')) + '</button></section>';
+  var sc = $('dropScan');
+  sc.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); dropAdd(sc.value); } });
+  setTimeout(function () { if ($('dropScan') && !(document.activeElement && /^dropW_|dropNote/.test(document.activeElement.id || ''))) $('dropScan').focus(); }, 0);
+}
+async function dropAdd(raw) {
+  var F = DROP.form; if (!F) return; dropReadForm();
+  var r = dropCarrier(raw && raw.force ? raw.t : raw), msg = function (t, bad) { var m = $('dropMsg'); if (m) { m.innerHTML = t; m.style.color = bad ? 'var(--pink)' : ''; } };
+  if ($('dropScan')) $('dropScan').value = '';
+  if (r.tracking.length < 8) return msg('That doesn’t look like a tracking number.', true);
+  if (r.carrier === 'DHL' && !raw.force) { DROP.lastDhl = r.tracking; return msg('<b>' + esc(r.tracking) + '</b> looks like a DHL number. DHL drop-offs are logged in ShipDesk > Log Package. <button class="btn sm" data-act="dropAddOther">It isn’t DHL: add it</button>', true); }
+  if (r.carrier === 'DHL') r.carrier = 'Other';
+  if (F.items.some(function (i) { return i.tracking === r.tracking; })) return msg('<b>' + esc(r.tracking) + '</b> is already on this drop-off.', true);
+  var w = (DROP.waiting || []).find(function (i) { return i.tracking === r.tracking; });
+  if (!w) { try { var x = await run(sb.from('pos_dropoff_items').select('id,dropoff_id,created_at').eq('store_id', S.store).eq('tracking', r.tracking).is('pickup_id', null).limit(1)); w = x && x[0]; } catch (e) { w = null; } }
+  if (w) return msg('<b>' + esc(r.tracking) + '</b> was already dropped off (' + dropNo(w.dropoff_id) + ', ' + esc(dropWhen(w.created_at)) + ') and is waiting for pickup.', true);
+  F.items.push(r); drawDropPanel();
+  msg(r.carrier === 'Other' ? 'Added. ShipDesk couldn’t tell the carrier: pick it next to the number.' : 'Added ' + esc(r.carrier) + ' ' + esc(r.tracking.slice(-6)));
+}
+async function dropSave() {
+  var F = DROP.form; dropReadForm();
+  if (F.items.some(function (i) { return i.carrier === 'Other'; }) && !F.okOther) { F.okOther = true; var m = $('dropMsg'); if (m) { m.innerHTML = 'Some packages are marked <b>Other</b>. Pick the carrier if you know it, or tap Save again.'; m.style.color = 'var(--y)'; } return; }
+  var email = F.cust ? (F.cust.email || '') : F.walk.email;
+  if ((F.receipt === 'email' || F.receipt === 'both') && !email) return toast('Add an email for an emailed receipt, or pick Print', true);
+  F.busy = true; drawDropPanel();
+  var p = { store_id: S.store, customer_id: F.cust ? F.cust.id : null, customer_name: F.cust ? null : F.walk.name, phone: F.cust ? null : F.walk.phone, email: F.cust ? null : F.walk.email, note: F.note, items: F.items };
+  var r = await sb.rpc('pos_save_dropoff', { p: p });
+  F.busy = false;
+  if (r.error) { drawDropPanel(); var mm = $('dropMsg'); if (mm) { mm.innerHTML = '<b>' + esc(r.error.message) + '</b>'; mm.style.color = 'var(--pink)'; } return; }
+  var d = Object.assign({}, r.data, { items: F.items.slice(), note: F.note });
+  DROP.form = null; DROP.done = d;
+  if (F.receipt === 'print' || F.receipt === 'both') dropPrintReceipt(d);
+  if (F.receipt === 'email' || F.receipt === 'both') { var s = await dropSendEmail(d.id); d.emailMsg = s.ok ? 'Receipt emailed to ' + esc(s.to) : '<span style="color:var(--pink)">Receipt not emailed: ' + esc(s.error) + '</span>'; }
+  toast('Drop-off ' + dropNo(d.id) + ' saved · ' + d.pieces + (d.pieces === 1 ? ' package' : ' packages'));
+  await loadDrops(); drawDropoffs();
+}
+async function dropSendEmail(id, to) {
+  var r; try { r = await sb.functions.invoke('send-receipt', { body: { kind: 'dropoff', dropoff_id: id, to: to || undefined } }); } catch (e) { r = { error: e }; }
+  if (r.error) { var msg = await fnError(r.error); if (r.error.name === 'FunctionsFetchError' || /Failed to send a request/i.test(msg)) msg = 'Couldn’t reach the send-receipt function in Supabase.'; return { ok: false, error: msg }; }
+  if (r.data && r.data.error) return { ok: false, error: r.data.error };
+  return { ok: true, to: r.data && r.data.to };
+}
+function dropReceiptHtml(d) {
+  var when = new Date(d.created_at || Date.now()), items = d.items || [];
+  return storeHeader() + '<hr><div class="c b">DROP-OFF RECEIPT</div><div class="r"><span>' + dropNo(d.id) + '</span><span>' + esc(when.toLocaleString([], { month: 'numeric', day: 'numeric', year: '2-digit', hour: 'numeric', minute: '2-digit' })) + '</span></div>' +
+    '<div>Received by: ' + esc(d.created_by_name || (S.profile.first_name || '')) + '</div>' + (d.customer_name ? '<div>Customer: ' + esc(d.customer_name) + '</div>' : '') + '<hr>' +
+    '<div class="b">' + items.length + (items.length === 1 ? ' package' : ' packages') + ' · ' + esc(dropCounts(items)) + '</div>' +
+    DROP_CARRIERS.filter(function (k) { return items.some(function (i) { return i.carrier === k; }); }).map(function (k) {
+      return '<div style="margin-top:6px" class="b">' + esc(k) + '</div>' + items.filter(function (i) { return i.carrier === k; }).map(function (i) {
+        return '<div style="margin:4px 0 6px"><div style="height:30px">' + code128Svg(i.tracking).replace('<svg ', '<svg style="width:100%;height:30px" ') + '</div><div class="c" style="font-family:monospace;font-size:11px">' + esc(i.tracking) + '</div></div>';
+      }).join('');
+    }).join('') + (d.note ? '<hr><div>' + esc(d.note) + '</div>' : '') +
+    '<hr><div class="c">Received for carrier pickup. Track your package on the carrier’s website with the numbers above.</div>' + receiptExtrasPrint();
+}
+function dropPrintReceipt(d) { printHtml(dropReceiptHtml(d)); }
+function drawDropDetail(el) {
+  var d = DROP.sel, it = DROP.items[d.id] || [];
+  el.innerHTML = '<section class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between"><h2>Drop-off ' + dropNo(d.id) + '</h2><button class="btn sm" data-act="dropClose">Close</button></div>' +
+    '<div class="sub">' + esc(new Date(d.created_at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' · by ' + esc(d.created_by_name || '') + '</div>' +
+    '<div><b>' + esc(d.customer_name || 'Walk-in') + '</b><div class="sub">' + esc([d.phone, d.email].filter(Boolean).join(' · ')) + '</div></div>' +
+    (d.note ? '<div class="sub">Note: ' + esc(d.note) + '</div>' : '') +
+    '<div style="display:flex;flex-direction:column;gap:4px">' + it.map(function (i) {
+      return '<div class="row" style="gap:8px;flex-wrap:nowrap"><span class="tag">' + esc(i.carrier) + '</span><span style="flex:1;min-width:0;font-family:monospace;font-size:13px;overflow:hidden;text-overflow:ellipsis">' + esc(i.tracking) + '</span>' +
+        (i.pickup_id ? '<span class="tag g">Picked up</span>' : '<button class="btn sm red" data-act="dropRmSaved" data-id="' + i.id + '" aria-label="Remove ' + esc(i.tracking) + '">Remove</button>') + '</div>';
+    }).join('') + '</div>' +
+    (d.emailed_at ? '<div class="sub">Receipt emailed to ' + esc(d.emailed_to) + ' · ' + esc(dropWhen(d.emailed_at)) + '</div>' : d.email_error ? '<div class="sub" style="color:var(--pink)">Email not sent: ' + esc(d.email_error) + '</div>' : '') +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1" data-act="dropPrint" data-id="' + d.id + '">Print receipt</button><button class="btn" style="flex:1" data-act="dropEmailAsk" data-id="' + d.id + '">Email receipt</button></div></section>';
+}
+function dropFind(id) { var d = (DROP.list || []).find(function (x) { return x.id === id; }); if (d) return Object.assign({}, d, { items: DROP.items[id] || [] }); if (DROP.done && DROP.done.id === id) return DROP.done; return null; }
+
+// ---- carrier pickup: check the packages, the driver signs, the hand-off list prints ----
+function dropPickupModal(carrier) {
+  var list = (DROP.waiting || []).filter(function (i) { return i.carrier === carrier; });
+  S.modal = { type: 'dropPickup', carrier: carrier, ids: list.map(function (i) { return i.id; }), driver: '', note: '', sig: null, ink: false };
+  dropPickupRender();
+}
+function dropPickupRead() { var M = S.modal; if (!M || M.type !== 'dropPickup') return; if ($('dpDriver')) M.driver = $('dpDriver').value; if ($('dpNote')) M.note = $('dpNote').value;
+  M.ids = Array.prototype.filter.call(document.querySelectorAll('input[name="dpItem"]'), function (x) { return x.checked; }).map(function (x) { return Number(x.value); }); }
+function dropPickupRender() {
+  var M = S.modal, list = (DROP.waiting || []).filter(function (i) { return i.carrier === M.carrier; });
+  modal('<h2>' + esc(M.carrier) + ' carrier pickup</h2><div class="sub">Check the packages the driver is taking (all are checked), then the driver signs. The hand-off list prints as your record.</div>' +
+    '<div style="max-height:34vh;overflow:auto;display:flex;flex-direction:column;gap:2px;border:1px solid var(--line);border-radius:10px;padding:8px">' + list.map(function (i) {
+      return '<label class="row" style="gap:10px;flex-wrap:nowrap;cursor:pointer;min-height:34px"><input type="checkbox" name="dpItem" value="' + i.id + '"' + (M.ids.indexOf(i.id) > -1 ? ' checked' : '') + ' style="width:20px;height:20px;accent-color:var(--y)"><span style="flex:1;font-family:monospace;font-size:13px">' + esc(i.tracking) + '</span><span class="sub" style="font-size:12px">' + dropNo(i.dropoff_id) + ' · ' + esc(dropWhen(i.created_at)) + '</span></label>';
+    }).join('') + '</div><div class="sub" id="dpCount">' + M.ids.length + ' of ' + list.length + ' checked</div>' +
+    '<div class="grid2"><label class="lb"><span>Driver’s name</span><span class="fld"><input id="dpDriver" value="' + esc(M.driver) + '" autocomplete="off"></span></label><label class="lb"><span>Note (optional)</span><span class="fld"><input id="dpNote" value="' + esc(M.note) + '" placeholder="For example: route 12" autocomplete="off"></span></label></div>' +
+    '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Driver’s signature</span><div style="position:relative;border-radius:12px;background:#fff;overflow:hidden;touch-action:none">' +
+    '<canvas id="sigPad" style="display:block;width:100%;height:150px;cursor:crosshair"></canvas><span id="sigHint" style="position:absolute;left:14px;bottom:10px;color:#999;font-size:13px;pointer-events:none">Driver signs here</span></div>' +
+    '<button class="btn sm" style="align-self:flex-start" data-act="dropSigClear">Clear signature</button></div>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn" style="flex:1" data-act="dropListPreview">Print list to sign on paper</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="dropPickupOk">Picked up</button></div>', 'wide');
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="dpItem"]'), function (x) { x.addEventListener('change', function () { dropPickupRead(); if ($('dpCount')) $('dpCount').textContent = M.ids.length + ' of ' + list.length + ' checked'; }); });
+  sigPad(M); if (typeof tzAuto === 'function') tzAuto('sigPad', 'rl');
+}
+function dropHandoffHtml(h) {
+  var st = (S.stores || []).find(function (x) { return x.id === S.store; }) || {};
+  return '<div style="font-family:Arial,sans-serif;color:#000"><div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #000;padding-bottom:10px">' +
+    '<div><div style="font-size:22px;font-weight:800">' + esc(h.carrier) + ' carrier pickup</div><div style="font-size:13px;margin-top:4px">' + esc(st.name || storeName(S.store)) + (st.address ? ' · ' + esc(st.address) : '') + '</div></div>' +
+    '<div style="text-align:right;font-size:13px"><div><b>' + esc(new Date(h.at || Date.now()).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</b></div>' + (h.id ? '<div>Pickup #' + h.id + '</div>' : '<div>Not yet picked up</div>') + '</div></div>' +
+    '<div style="display:flex;gap:30px;margin:12px 0;font-size:14px"><div>Packages: <b>' + h.items.length + '</b></div><div>Driver: <b>' + esc(h.driver || '________________') + '</b></div><div>Handed over by: <b>' + esc(h.by || '') + '</b></div></div>' +
+    (h.note ? '<div style="font-size:13px;margin-bottom:8px">Note: ' + esc(h.note) + '</div>' : '') +
+    '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th style="text-align:left;border-bottom:1px solid #000;padding:4px">#</th><th style="text-align:left;border-bottom:1px solid #000;padding:4px">Tracking number</th><th style="text-align:left;border-bottom:1px solid #000;padding:4px">Dropped off</th></tr></thead><tbody>' +
+    h.items.map(function (i, n) { return '<tr><td style="padding:3px 4px;border-bottom:1px solid #ddd">' + (n + 1) + '</td><td style="padding:3px 4px;border-bottom:1px solid #ddd;font-family:monospace">' + esc(i.tracking) + '</td><td style="padding:3px 4px;border-bottom:1px solid #ddd">' + dropNo(i.dropoff_id) + ' · ' + esc(dropWhen(i.created_at)) + '</td></tr>'; }).join('') + '</tbody></table>' +
+    '<div style="display:flex;gap:40px;margin-top:28px;align-items:flex-end"><div style="flex:1"><div style="height:70px;border-bottom:1px solid #000">' + (h.sig ? '<img src="' + h.sig + '" style="height:68px">' : '') + '</div><div style="font-size:12px;margin-top:4px">Driver signature: received ' + h.items.length + ' packages</div></div>' +
+    '<div style="width:200px"><div style="height:70px;border-bottom:1px solid #000;font-size:14px;display:flex;align-items:flex-end">' + esc(h.sig ? new Date(h.at || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '') + '</div><div style="font-size:12px;margin-top:4px">Time</div></div></div></div>';
+}
+async function dropPickupOk() {
+  dropPickupRead(); var M = S.modal;
+  if (!M.ids.length) return toast('Check the packages the driver is taking', true);
+  if (!M.driver.trim()) return toast('Enter the driver’s name', true);
+  if (!M.ink || !M.sig) return toast('The driver needs to sign', true);
+  var items = (DROP.waiting || []).filter(function (i) { return M.ids.indexOf(i.id) > -1; });
+  var id = await run(sb.rpc('pos_carrier_pickup', { p: { store_id: S.store, carrier: M.carrier, item_ids: M.ids, driver_name: M.driver.trim(), signature: M.sig, note: M.note.trim() } }));
+  closeModal();
+  printHtml(dropHandoffHtml({ id: id, carrier: M.carrier, items: items, driver: M.driver.trim(), by: ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim(), sig: M.sig, note: M.note.trim(), at: Date.now() }), true);
+  toast(M.carrier + ' picked up ' + items.length + (items.length === 1 ? ' package' : ' packages'));
+  await loadDrops(); drawDropoffs();
+}
+async function dropHandoffReprint(id) {
+  var res = await Promise.all([run(sb.from('pos_carrier_pickups').select('*').eq('id', id).limit(1)), run(sb.from('pos_dropoff_items').select('id,dropoff_id,tracking,carrier,created_at').eq('pickup_id', id).order('id'))]);
+  var p = res[0][0]; if (!p) return;
+  printHtml(dropHandoffHtml({ id: p.id, carrier: p.carrier, items: res[1] || [], driver: p.driver_name, by: p.created_by_name, sig: p.signature, note: p.note, at: p.picked_up_at }), true);
+}
+// customer page: their drop-offs
+async function dropCustCard(cid) {
+  var rows = await run(sb.from('pos_dropoffs').select('id,created_at,pieces,store_id').eq('customer_id', cid).order('created_at', { ascending: false }).limit(10));
+  if (!rows || !rows.length) return '';
+  return '<section class="card"><h2 style="margin-bottom:8px">Drop-offs</h2>' + rows.map(function (d) {
+    return '<div class="kv"><span>' + dropNo(d.id) + ' · ' + esc(new Date(d.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + (d.store_id !== S.store ? ' · ' + esc(storeLabel(d.store_id)) : '') + '</span><b>' + d.pieces + (d.pieces === 1 ? ' package' : ' packages') + '</b></div>';
+  }).join('') + '</section>';
+}
+
 function renderView() {
   if (S.tab === 'settings' && isAdmin()) renderSettings();
   else if (S.tab === 'reports' && isAdmin()) renderReports();
@@ -928,6 +1170,7 @@ function renderView() {
   else if (S.tab === 'customers') { if (S.consView) renderConsign(); else renderCustomers(); }
   else if (S.tab === 'mailboxes') renderMailboxes();
   else if (S.tab === 'packages') renderPackages();
+  else if (S.tab === 'dropoffs') renderDropoffs();
   else if (S.tab === 'forms') renderForms();
   else { S.tab = 'counter'; renderCounter(); }
 }
@@ -1783,6 +2026,44 @@ function sqWatch(id, onUpdate) {
 // Events
 // ---------------------------------------------------------------------------
 var ACT = {
+  dropFromCounter: function () { dropNew(T.customer && T.customer.id ? T.customer : null); S.tab = 'dropoffs'; try { localStorage.setItem('counter_tab', 'dropoffs'); } catch (e) {} renderShell(); },
+  dropNew: function () { dropNew(null); drawDropoffs(); },
+  dropCancel: function () { DROP.form = null; drawDropPanel(); },
+  dropFindCust: function () { dropReadForm(); customerModal('dropoff'); },
+  dropNoCust: function () { DROP.form.cust = null; drawDropPanel(); },
+  dropRm: function (el) { dropReadForm(); DROP.form.items.splice(Number(el.dataset.i), 1); drawDropPanel(); },
+  dropRcpt: function (el) { dropReadForm(); DROP.form.receipt = el.dataset.v; drawDropPanel(); },
+  dropAddOther: function () { var t = DROP.lastDhl; DROP.lastDhl = null; if (t) dropAdd({ force: true, t: t }); },
+  dropSave: function () { return dropSave(); },
+  dropPrint: function (el) { var d = dropFind(Number(el.dataset.id)); if (d) dropPrintReceipt(d); },
+  dropEmailAsk: function (el) {
+    var d = dropFind(Number(el.dataset.id)); if (!d) return;
+    S.modal = { type: 'dropEmail', id: d.id };
+    modal('<h2>Email receipt ' + dropNo(d.id) + '</h2><label class="lb"><span>Email</span><span class="fld"><input id="deTo" type="email" value="' + esc(d.email || '') + '" autocomplete="off"></span></label>' +
+      '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button><button class="btn y" style="flex:1" data-act="dropEmailGo">Send</button></div>');
+    setTimeout(function () { if ($('deTo')) $('deTo').focus(); }, 0);
+  },
+  dropEmailGo: async function (el) {
+    var to = ($('deTo').value || '').trim().toLowerCase(), id = S.modal.id;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return toast('Enter a valid email', true);
+    el.disabled = true; el.textContent = 'Sending…';
+    var s = await dropSendEmail(id, to); closeModal();
+    if (s.ok) { toast('Receipt emailed to ' + s.to); if (DROP.done && DROP.done.id === id) DROP.done.emailMsg = 'Receipt emailed to ' + esc(s.to); } else toast('Not sent: ' + s.error, true);
+    await loadDrops(); if (DROP.sel) DROP.sel = (DROP.list || []).find(function (x) { return x.id === id; }) || DROP.sel; drawDropoffs();
+  },
+  dropOpen: function (el) { DROP.sel = (DROP.list || []).find(function (x) { return x.id === Number(el.dataset.id); }) || null; DROP.form = null; DROP.done = null; drawDropPanel(); },
+  dropClose: function () { DROP.sel = null; drawDropPanel(); },
+  dropRmSaved: async function (el) {
+    if (!el.dataset.sure) { el.dataset.sure = '1'; el.textContent = 'Remove it?'; el.classList.add('redf'); return; }
+    await run(sb.rpc('pos_dropoff_remove_item', { p_item: Number(el.dataset.id) })); toast('Package removed from the drop-off');
+    var id = DROP.sel && DROP.sel.id; await loadDrops(); DROP.sel = (DROP.list || []).find(function (x) { return x.id === id; }) || null; drawDropoffs();
+  },
+  dropRange: async function (el) { DROP.range = el.dataset.v; await loadDrops(); drawDropoffs(); },
+  dropPickup: function (el) { dropPickupModal(el.dataset.c); },
+  dropSigClear: function () { dropPickupRead(); var M = S.modal; M.ink = false; M.sig = null; if (typeof tzClearPad === 'function') tzClearPad('sigPad'); dropPickupRender(); },
+  dropListPreview: function () { dropPickupRead(); var M = S.modal; var items = (DROP.waiting || []).filter(function (i) { return M.ids.indexOf(i.id) > -1; }); printHtml(dropHandoffHtml({ carrier: M.carrier, items: items, driver: M.driver.trim(), by: ((S.profile.first_name || '') + ' ' + (S.profile.last_name || '')).trim(), note: M.note.trim() }), true); },
+  dropPickupOk: function () { return dropPickupOk(); },
+  dropHandoff: function (el) { return dropHandoffReprint(Number(el.dataset.id)); },
   fmOpen: function (el) { FM.cur = FM.forms.find(function (f) { return f.id === Number(el.dataset.id); }); FM.view = 'fill'; renderForms(); window.scrollTo(0, 0); },
   fmBack: async function () { if (S.modal) closeModal(); FM.view = 'list'; FM.cur = null; FM.draft = null; FM.err = ''; await loadForms(); renderForms(); },
   fmNew: function () { FM.draft = { name: '', kind: 'form', description: '', email_to: '', link_url: '', active: true, fields: [{ id: 'f1', type: 'text', label: '' }] }; FM.err = ''; FM.view = 'edit'; renderForms(); },
@@ -2059,7 +2340,7 @@ function renderCounter() {
     '<div class="pos"><section class="left">' +
     '<label class="fld" style="height:50px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="ctrSearch" type="search" aria-label="Search or scan a product" placeholder="Scan a barcode, or search by name or SKU" value="' + esc(CTR.q) + '" autocomplete="off"></label>' +
-    '<div class="row" style="gap:8px"><button class="btn" style="flex:1;height:48px" data-act="ctrView" data-v="all">Item Lookup</button><button class="btn" style="flex:1;height:48px" data-act="uspsOpen">USPS label</button><button class="btn" style="flex:1;height:48px" data-act="customItem">Custom amount</button></div>' +
+    '<div class="row" style="gap:8px"><button class="btn" style="flex:1;height:48px" data-act="ctrView" data-v="all">Item Lookup</button><button class="btn" style="flex:1;height:48px" data-act="uspsOpen">USPS label</button><button class="btn" style="flex:1;height:48px" data-act="dropFromCounter">Drop-off</button><button class="btn" style="flex:1;height:48px" data-act="customItem">Custom amount</button></div>' +
     '<div id="ctrArea"></div></section>' +
     '<aside class="ticket" id="ticket" aria-label="Ticket"></aside></div>';
   $('ctrSearch').addEventListener('input', function (e) { CTR.q = e.target.value; renderArea(); });
@@ -2432,6 +2713,7 @@ async function saveCustomer() {
   var row = await upsertCustomer(S.modal.edit ? S.modal.id : null, rec);
   toast(S.modal.edit ? 'Customer saved' : 'Customer added');
   if (S.custFor === 'hold' && !S.modal.edit) { closeModal(); return holdStartFor(row); }
+  if (S.custFor === 'dropoff' && !S.modal.edit) { S.custFor = null; closeModal(); if (DROP.form) DROP.form.cust = row; return drawDropPanel(); }
   setTicketCustomer(row); closeModal(); renderTicket(); afterCustomer();
 }
 // + Package Hold on Packages: check the customer, then the agreement (the setup fee goes on the ticket when it's signed)
@@ -3133,7 +3415,7 @@ function renderCusPanel() {
       return '<div class="kv"><span>Ticket ' + esc(t.number) + ' · ' + esc(new Date(t.completed_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })) + '</span><b>' + $c(Math.round(Number(t.total) * 100)) + '</b></div>'; }).join('')
       : '<div class="sub">No sales yet.</div>') + (CUS.sel && CUS.sel.sales ? '<div class="kv"><span>All time · ' + CUS.sel.sales + ' sales</span><b>' + $c(Math.round(Number(CUS.sel.spent) * 100)) + '</b></div>' : '') + '</section>' +
       creditCardHtml() +
-      '<section class="card"><h2 style="margin-bottom:4px">Authorized to pick up packages</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(CUS.pickups, 'cuPu') + '</section>' + (CUS.hold || '') : '');
+      '<section class="card"><h2 style="margin-bottom:4px">Authorized to pick up packages</h2><div class="sub" style="margin-bottom:6px">People allowed to pick up for ' + esc(custName(c)) + '.</div>' + pickupListHtml(CUS.pickups, 'cuPu') + '</section>' + (CUS.hold || '') + (CUS.drops || '') : '');
 }
 function creditCardHtml() {
   var cr = CUS.credit; if (!cr) return '';
@@ -3147,13 +3429,14 @@ function creditCardHtml() {
         '<div class="row" style="gap:6px"><button class="btn y" style="flex:1" data-act="crAdd" data-s="1">Add credit</button><button class="btn" style="flex:1" data-act="crAdd" data-s="-1"' + (Number(cr.balance) > 0 ? '' : ' disabled') + '>Take off</button></div>' : '')) + '</section>';
 }
 async function cusPick(id) {
-  CUS.sel = CUS.list.find(function (c) { return c.id === id; }) || null; CUS.isNew = false; CUS.confirmDel = false; CUS.sales = []; CUS.pickups = []; CUS.hold = ''; CUS.credit = null;
+  CUS.sel = CUS.list.find(function (c) { return c.id === id; }) || null; CUS.isNew = false; CUS.confirmDel = false; CUS.sales = []; CUS.pickups = []; CUS.hold = ''; CUS.credit = null; CUS.drops = '';
   renderCusTable(); renderCusPanel();
   if (CUS.sel) {
     var res = await Promise.all([run(sb.from('pos_tickets').select('number,completed_at,total').eq('customer_id', id).order('completed_at', { ascending: false }).limit(10)), listPickups(id).catch(function () { return []; }),
-      holdCard(id).catch(function () { return ''; }), sb.rpc('pos_credit_info', { p_store: S.store, p_customer: id }).then(function (r) { return r.error ? null : r.data; }, function () { return null; })]);
+      holdCard(id).catch(function () { return ''; }), sb.rpc('pos_credit_info', { p_store: S.store, p_customer: id }).then(function (r) { return r.error ? null : r.data; }, function () { return null; }),
+      dropCustCard(id).catch(function () { return ''; })]);
     if (!CUS.sel || CUS.sel.id !== id) return;
-    CUS.sales = res[0] || []; CUS.pickups = res[1] || []; CUS.hold = res[2] || ''; CUS.credit = res[3]; renderCusPanel();
+    CUS.sales = res[0] || []; CUS.pickups = res[1] || []; CUS.hold = res[2] || ''; CUS.credit = res[3]; CUS.drops = res[4] || ''; renderCusPanel();
   }
 }
 // ---------------------------------------------------------------------------
@@ -3934,6 +4217,7 @@ Object.assign(ACT, {
     var r = S.modal.results[Number(el.dataset.i)]; if (!r) return;
     if (r.source === 'shipdesk') return customerForm({ first_name: r.first_name, last_name: r.last_name, phone: r.phone, email: r.email }, false);
     if (S.custFor === 'hold') { closeModal(); return holdStartFor(r); }
+    if (S.custFor === 'dropoff') { S.custFor = null; closeModal(); if (DROP.form) DROP.form.cust = r; return drawDropPanel(); }
     setTicketCustomer(r); closeModal(); renderTicket(); afterCustomer();
   },
   saveCustomer: saveCustomer,
