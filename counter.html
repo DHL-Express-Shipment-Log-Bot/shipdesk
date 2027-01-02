@@ -593,7 +593,16 @@ async function fetchAll(build) {
     from += 1000;
   }
 }
-function deptById(id) { return S.depts.find(function (d) { return d.id === id; }); }
+function deptById(id) { return (S.allDepts || S.depts).find(function (d) { return d.id === id; }); }
+function isHidden(deptId) { return !!(S.hidden && S.hidden[deptId]); }
+// Departments a store has hidden (and their products) are left out everywhere at that store
+function applyHidden() {
+  if (!S.allDepts) return;
+  S.depts = S.allDepts.filter(function (d) { return !isHidden(d.id); });
+  S.prods = S.allProds.filter(function (p) { return !isHidden(p.department_id); });
+  if (S.dept && isHidden(S.dept) && S.tab !== 'products') S.dept = null;
+  if (!S.dept || !deptById(S.dept)) { var c = counts(); var first = S.depts.find(function (d) { return c[d.id]; }) || S.depts[0]; S.dept = first ? first.id : null; }
+}
 function taxable(deptId) { var v = S.tax[deptId]; return v === undefined ? true : v; }
 function priceOf(p) { return (p.id in S.edits) ? S.edits[p.id] : (S.prices[p.id] != null ? Number(S.prices[p.id]).toFixed(2) : ''); }
 function counts() { var c = {}; S.prods.forEach(function (p) { c[p.department_id] = (c[p.department_id] || 0) + 1; }); return c; }
@@ -661,10 +670,11 @@ async function afterLogin() {
 }
 
 async function loadCatalog() {
-  S.depts = await fetchAll(function () { return sb.from('pos_departments').select('id,name,sort').is('deleted_at', null).order('sort').order('name'); });
-  S.prods = await fetchAll(function () { return sb.from('pos_products').select('id,department_id,name,sku,cost,reorder_level,vendor_id').is('deleted_at', null).order('name'); });
+  S.allDepts = await fetchAll(function () { return sb.from('pos_departments').select('id,name,sort').is('deleted_at', null).order('sort').order('name'); });
+  S.allProds = await fetchAll(function () { return sb.from('pos_products').select('id,department_id,name,sku,cost,reorder_level,vendor_id').is('deleted_at', null).order('name'); });
   S.vendors = await fetchAll(function () { return sb.from('pos_vendors').select('*').is('deleted_at', null).order('business_name'); }).catch(function () { return []; });
-  S.prods.forEach(function (p) { p.cost = Number(p.cost) || 0; });
+  S.allProds.forEach(function (p) { p.cost = Number(p.cost) || 0; });
+  S.depts = S.allDepts; S.prods = S.allProds; applyHidden();
   if (!S.dept || !deptById(S.dept)) { var c = counts(); var first = S.depts.find(function (d) { return c[d.id]; }) || S.depts[0]; S.dept = first ? first.id : null; }
 }
 
@@ -672,14 +682,16 @@ async function loadStore() {
   var st = S.store;
   var res = await Promise.all([
     fetchAll(function () { return sb.from('pos_product_prices').select('product_id,price').eq('store_id', st); }),
-    fetchAll(function () { return sb.from('pos_department_tax').select('department_id,taxable').eq('store_id', st); }),
+    fetchAll(function () { return sb.from('pos_department_tax').select('department_id,taxable,hidden').eq('store_id', st); })
+      .catch(function () { return fetchAll(function () { return sb.from('pos_department_tax').select('department_id,taxable').eq('store_id', st); }); }), // before 56 is run
     fetchAll(function () { return sb.from('pos_stock').select('product_id,on_hand').eq('store_id', st); }),
     run(sb.from('pos_counter_buttons').select('product_id,position,tab_id').eq('store_id', st).order('position')),
     run(sb.from('pos_store_settings').select('settings').eq('store_id', st).limit(1)),
     run(sb.from('pos_button_tabs').select('id,name,color,position').eq('store_id', st).order('position'))
   ]);
   S.prices = {}; res[0].forEach(function (r) { S.prices[r.product_id] = Number(r.price); });
-  S.tax = {}; res[1].forEach(function (r) { S.tax[r.department_id] = r.taxable; });
+  S.tax = {}; S.hidden = {}; res[1].forEach(function (r) { S.tax[r.department_id] = r.taxable; if (r.hidden) S.hidden[r.department_id] = true; });
+  applyHidden();
   S.stock = {}; res[2].forEach(function (r) { S.stock[r.product_id] = r.on_hand; });
   S.buttons = res[3] || [];
   S.tabs = res[5] || [];
@@ -1863,15 +1875,24 @@ function renderDepartments() {
       '<div id="deptTable"></div></section>';
     $('deptQ').addEventListener('input', function (e) { S.dq = e.target.value; renderDepartments(); });
   }
-  $('deptTable').innerHTML = shown.length
-    ? '<div class="card" style="padding:0;overflow:auto"><table class="t clickrows"><thead><tr><th>Department</th><th class="r">Products</th><th class="r">Priced here</th><th>Tax at this store</th></tr></thead><tbody>' +
+  var edit = canEditStore();
+  var hid = (S.allDepts || []).filter(function (d) { return isHidden(d.id) && (!q || d.name.toLowerCase().indexOf(q) > -1); });
+  var hidBlock = hid.length ? '<div class="row" style="margin-top:18px;justify-content:space-between"><b>Hidden at ' + esc(storeName(S.store)) + '</b><span class="sub">' + hid.length + ' department' + (hid.length === 1 ? '' : 's') + ' · not on the Counter, in search or in Item Lookup here</span></div>' +
+    '<div class="card" style="padding:0;overflow:auto;margin-top:8px"><table class="t clickrows"><tbody>' + hid.map(function (d) {
+      var n = S.allProds.filter(function (p) { return p.department_id === d.id; }).length;
+      return '<tr data-act="deptOpen" data-id="' + d.id + '" style="cursor:pointer;opacity:.75"><td><b>' + esc(d.name) + '</b></td><td class="r">' + (n || '') + (n ? ' <span class="sub">products</span>' : '') + '</td>' +
+        '<td class="r">' + (edit ? '<button class="btn sm" data-act="deptHide" data-id="' + d.id + '">Show here</button>' : '') + '</td></tr>';
+    }).join('') + '</tbody></table></div>' : '';
+  $('deptTable').innerHTML = (shown.length
+    ? '<div class="card" style="padding:0;overflow:auto"><table class="t clickrows"><thead><tr><th>Department</th><th class="r">Products</th><th class="r">Priced here</th><th>Tax at this store</th>' + (edit ? '<th></th>' : '') + '</tr></thead><tbody>' +
       shown.map(function (d) {
         var n = c[d.id] || 0, pr = priced[d.id] || 0;
         return '<tr data-act="deptOpen" data-id="' + d.id + '" style="cursor:pointer"><td><b>' + esc(d.name) + '</b>' + (n ? '' : '<div class="sub">Service or carrier, no stock</div>') + '</td>' +
           '<td class="r">' + (n || '') + '</td><td class="r">' + (n ? pr + (pr < n ? ' <span class="sub">of ' + n + '</span>' : '') : '') + '</td>' +
-          '<td>' + (taxable(d.id) ? '<span class="tag">Taxed</span>' : '<span class="tag">Not taxed</span>') + '</td></tr>';
+          '<td>' + (taxable(d.id) ? '<span class="tag">Taxed</span>' : '<span class="tag">Not taxed</span>') + '</td>' +
+          (edit ? '<td class="r"><button class="btn sm" data-act="deptHide" data-id="' + d.id + '">Hide here</button></td>' : '') + '</tr>';
       }).join('') + '</tbody></table></div>'
-    : '<div class="empty">No departments match that search.</div>';
+    : (hid.length ? '' : '<div class="empty">No departments match that search.</div>')) + hidBlock;
 }
 
 function renderProducts() {
@@ -2034,6 +2055,7 @@ function renderDeptNav() {
 
 function currentList() {
   var q = S.q.trim().toLowerCase();
+  if (!q && isHidden(S.dept)) return S.allProds.filter(function (p) { return p.department_id === S.dept; });
   return S.prods.filter(function (p) { return q ? (p.name.toLowerCase().indexOf(q) > -1 || (p.sku || '').toLowerCase().indexOf(q) > -1) : p.department_id === S.dept; });
 }
 
@@ -2047,7 +2069,9 @@ function renderDeptHead() {
   var h = '<div class="row" style="gap:10px 12px"><div style="flex:1 1 200px;min-width:0"><div style="font-size:17px;font-weight:700">' + esc(d.name) + '</div>' +
     '<div class="sub">' + (n ? n + ' products · ' + priced + ' priced at this store' : 'No stocked products. Rung up as a custom amount in this department.') + '</div></div>' +
     '<span class="tag ' + (tx ? '' : 'g') + '" style="padding:6px 10px">' + (tx ? 'Taxed' : 'Not taxed') + ' at ' + esc(storeName(S.store)) + '</span>' +
+    (isHidden(d.id) ? '<span class="tag g" style="padding:6px 10px">Hidden at ' + esc(storeName(S.store)) + '</span>' : '') +
     (edit ? '<button class="btn" data-act="toggleTax">' + (tx ? 'Make not taxable' : 'Make taxable') + '</button>' : '') +
+    (edit ? '<button class="btn" data-act="deptHide" data-id="' + d.id + '">' + (isHidden(d.id) ? 'Show at this store' : 'Hide at this store') + '</button>' : '') +
     (isAdmin() ? '<button class="btn" data-act="startRename">Rename</button><button class="btn red" data-act="startDeleteDept">Delete department</button>' : '') + '</div>';
   if (S.deptMode === 'rename') {
     h += '<div class="row" style="margin-top:12px"><span class="fld" style="flex:1 1 260px"><input id="renameIn" aria-label="Department name" value="' + esc(d.name) + '"></span><button class="btn" data-act="cancelDept">Cancel</button><button class="btn y" data-act="saveRename">Save name</button></div>';
@@ -2285,6 +2309,18 @@ async function toggleTax() {
     S.tax[d.id] = next; renderDeptHead();
     toast(d.name + (next ? ' is taxed' : ' is not taxed') + ' at ' + storeName(S.store));
   } catch (e) { fail(e); }
+}
+
+async function deptHide(el) {
+  var d = deptById(Number(el.dataset.id)); if (!d) return;
+  var next = !isHidden(d.id);
+  try {
+    await run(sb.from('pos_department_tax').upsert({ store_id: S.store, department_id: d.id, taxable: taxable(d.id), hidden: next }, { onConflict: 'store_id,department_id' }));
+    if (next) S.hidden[d.id] = true; else delete S.hidden[d.id];
+    var keep = S.dept; applyHidden(); if (S.tab === 'products') S.dept = keep;
+    toast(d.name + (next ? ' is hidden' : ' shows again') + ' at ' + storeName(S.store));
+    renderProducts();
+  } catch (e) { fail(/hidden/.test(String(e && e.message)) ? new Error('Run 56_counter_hide_depts.sql in Supabase first') : e); }
 }
 
 function newDeptModal() {
@@ -2801,6 +2837,7 @@ var ACT = {
   keepProduct: function () { S.confirmDel = false; renderDrawer(); },
   deleteProduct: deleteProduct,
   toggleTax: toggleTax,
+  deptHide: deptHide,
   startRename: function () { S.deptMode = 'rename'; renderDeptHead(); },
   startDeleteDept: function () { S.deptMode = 'delete'; renderDeptHead(); },
   cancelDept: function () { S.deptMode = null; renderDeptHead(); },
