@@ -275,6 +275,13 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 .cres{display:flex;align-items:center;gap:12px;padding:10px 12px;border-top:1px solid rgba(255,255,255,0.07);background:transparent;border-left:0;border-right:0;border-bottom:0;color:#fff;text-align:left;cursor:pointer;width:100%}
 .cres:hover{background:rgba(255,255,255,0.04)}
 .btnlist{display:flex;flex-direction:column;gap:6px}
+.btngrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.btile{position:relative;min-height:60px;border-radius:10px;padding:8px 30px 8px 10px;display:flex;flex-direction:column;justify-content:center;gap:2px;font-weight:700;font-size:13px;line-height:1.25;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;background:color-mix(in srgb,var(--c) 16%,var(--field));border:1px solid color-mix(in srgb,var(--c) 70%,transparent);transition:transform .12s,opacity .12s,box-shadow .12s}
+.btile small{font-size:11px;font-weight:600;color:color-mix(in srgb,var(--c) 40%,#fff)}
+.btile .x{position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:6px;border:none;background:rgba(0,0,0,0.25);color:var(--mute);font-size:15px;line-height:1;cursor:pointer;padding:0}
+.btile .x:hover{color:#fff;background:rgba(215,23,54,0.5)}
+.btile.lift{opacity:0.55;transform:scale(0.97);box-shadow:0 0 0 2px var(--y);cursor:grabbing}
+.btngrid.dragging .btile:not(.lift){cursor:grabbing}
 .btnrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:10px;background:var(--field);border:1px solid rgba(255,255,255,0.12)}
 .btnrow.drag{opacity:0.4}
 .btnrow.over{border-color:var(--y)}
@@ -2122,16 +2129,57 @@ function renderDrawer() {
   wireButtonDrag();
 }
 
+// Drag a counter button tile to a new spot. Mouse: press and drag. iPad/phone: press and hold, then drag.
 function wireButtonDrag() {
-  var list = $('btnList'); if (!list) return;
-  var from = null;
-  list.querySelectorAll('.btnrow').forEach(function (row) {
-    row.addEventListener('dragstart', function (e) { from = Number(row.dataset.bi); row.classList.add('drag'); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(from)); } catch (x) {} });
-    row.addEventListener('dragend', function () { row.classList.remove('drag'); list.querySelectorAll('.over').forEach(function (r) { r.classList.remove('over'); }); });
-    row.addEventListener('dragover', function (e) { e.preventDefault(); row.classList.add('over'); });
-    row.addEventListener('dragleave', function () { row.classList.remove('over'); });
-    row.addEventListener('drop', function (e) { e.preventDefault(); var to = Number(row.dataset.bi); if (from !== null && from !== to) moveButton(from, to).catch(fail); });
+  var grid = $('btnList'); if (!grid) return;
+  var src = null, startX = 0, startY = 0, timer = null, active = false, startOrder = '';
+  function tiles() { return Array.prototype.slice.call(grid.querySelectorAll('.btile')); }
+  function order() { return tiles().map(function (t) { return t.dataset.pid; }).join(','); }
+  function begin() { active = true; startOrder = order(); src.classList.add('lift'); grid.classList.add('dragging'); if (navigator.vibrate) try { navigator.vibrate(15); } catch (x) {} }
+  function over(x, y) {
+    var el = document.elementFromPoint(x, y), t = el && el.closest ? el.closest('.btile') : null;
+    if (!t || t === src || t.parentNode !== grid) return;
+    var all = tiles();
+    if (all.indexOf(src) < all.indexOf(t)) grid.insertBefore(src, t.nextSibling); else grid.insertBefore(src, t);
+  }
+  function finish() {
+    clearTimeout(timer); timer = null;
+    if (!src) return;
+    var wasActive = active, was = startOrder;
+    src.classList.remove('lift'); grid.classList.remove('dragging');
+    src = null; active = false;
+    if (!wasActive) return;
+    var now = order();
+    if (now !== was) saveButtonOrder(now.split(',').map(Number)).catch(fail);
+  }
+  grid.addEventListener('mousedown', function (e) {
+    var t = e.target.closest('.btile'); if (!t || e.button !== 0 || e.target.closest('button')) return;
+    src = t; startX = e.clientX; startY = e.clientY; active = false; e.preventDefault();
   });
+  document.addEventListener('mousemove', function mm(e) {
+    if (!grid.isConnected) { document.removeEventListener('mousemove', mm); return; }
+    if (!src) return;
+    if (!active && Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY) > 5) begin();
+    if (active) over(e.clientX, e.clientY);
+  });
+  document.addEventListener('mouseup', function mu() {
+    if (!grid.isConnected) { document.removeEventListener('mouseup', mu); return; }
+    finish();
+  });
+  grid.addEventListener('touchstart', function (e) {
+    var t = e.target.closest('.btile'); if (!t || e.target.closest('button') || e.touches.length !== 1) return;
+    src = t; active = false; startX = e.touches[0].clientX; startY = e.touches[0].clientY;
+    timer = setTimeout(begin, 250);
+  }, { passive: true });
+  grid.addEventListener('touchmove', function (e) {
+    if (!src) return;
+    var p = e.touches[0];
+    if (!active) { if (Math.abs(p.clientX - startX) + Math.abs(p.clientY - startY) > 8) { clearTimeout(timer); src = null; } return; } // scrolling, not dragging
+    e.preventDefault(); over(p.clientX, p.clientY);
+  }, { passive: false });
+  grid.addEventListener('touchend', finish);
+  grid.addEventListener('touchcancel', finish);
+  grid.addEventListener('contextmenu', function (e) { if (e.target.closest('.btile')) e.preventDefault(); });
 }
 
 // Counter button tabs (Products screen): pick a tab, rename it, color it, order and remove its buttons
@@ -2151,11 +2199,11 @@ function tabManager() {
       '<div class="lb"><span style="font-size:12px;font-weight:600;color:var(--mute)">Color</span><div class="swatches" role="radiogroup" aria-label="Tab color">' +
       Object.keys(TAB_COLORS).map(function (k) { return '<button class="swatch' + (k === t.color ? ' on' : '') + '" style="--c:' + TAB_COLORS[k][0] + '" role="radio" aria-checked="' + (k === t.color) + '" aria-label="' + TAB_COLORS[k][1] + '" data-act="tabColor" data-c="' + k + '"></button>'; }).join('') + '</div></div>' +
       '<div class="row" style="justify-content:space-between"><b style="font-size:13px">Buttons on ' + esc(t.name) + '</b><span class="sub">' + live.length + ' of ' + MAX_BUTTONS + '</span></div>';
-    h += live.length ? '<div class="btnlist" id="btnList">' + live.map(function (p, i) {
-      return '<div class="btnrow" draggable="true" data-bi="' + i + '"><span class="handle" aria-hidden="true">⋮⋮</span><span class="pos sub">' + (i + 1) + '</span><span class="nm">' + esc(p.name) + '</span>' +
-        '<button class="icon" data-act="btnMove" data-i="' + i + '" data-d="-1" aria-label="Move ' + esc(p.name) + ' up"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
-        '<button class="icon" data-act="btnMove" data-i="' + i + '" data-d="1" aria-label="Move ' + esc(p.name) + ' down"' + (i === live.length - 1 ? ' disabled' : '') + '>↓</button>' +
-        '<button class="icon x" data-act="btnRemove" data-i="' + i + '" aria-label="Remove ' + esc(p.name) + ' from the ' + esc(t.name) + ' tab">×</button></div>';
+    h += live.length ? '<div class="sub" style="margin-top:-4px">Drag a button to move it. On the iPad, press and hold first. Same order as the Counter.</div>' +
+      '<div class="btngrid" id="btnList" style="--c:' + tabHex(t) + '">' + live.map(function (p, i) {
+      var pr = priceOf(p);
+      return '<div class="btile" data-pid="' + p.id + '" title="Drag to move">' + esc(p.name) + (pr !== '' ? '<small>$' + esc(pr) + '</small>' : '') +
+        '<button class="x" data-act="btnRemove" data-i="' + i + '" aria-label="Remove ' + esc(p.name) + ' from the ' + esc(t.name) + ' tab">×</button></div>';
     }).join('') + '</div>' : '<div class="sub">No buttons on this tab yet.</div>';
     i = tabs.indexOf(t);
     h += '<div class="row" style="gap:8px"><button class="btn sm" data-act="tabMove" data-d="-1"' + (i === 0 ? ' disabled' : '') + '>← Move tab left</button><button class="btn sm" data-act="tabMove" data-d="1"' + (i === tabs.length - 1 ? ' disabled' : '') + '>Move tab right →</button></div>' +
