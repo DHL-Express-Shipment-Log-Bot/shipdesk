@@ -1390,8 +1390,8 @@ function cmRender() {
   var f = CM.f, d = f.data, st = CM_STATUS[f.status], h = '';
   cmStopPoll();
   S.modal = { type: 'cm1583' };
-  var head = '<div class="row" style="gap:10px;flex-wrap:nowrap"><div style="flex:1;min-width:0"><h2 style="margin:0">USPS Form 1583' + (f.id ? ' · #' + f.id : '') + '</h2><div class="sub">' +
-    esc([cmGet('applicant.first') || cmGet('applicant.last') ? [cmGet('applicant.first'), cmGet('applicant.last')].join(' ') : 'New applicant', f.pmb ? 'PMB ' + f.pmb : '', f.service === 'business' ? (cmGet('business.name') || 'Business') : 'Residential'].filter(Boolean).join(' · ')) +
+  var head = '<div class="row" style="gap:10px;flex-wrap:nowrap"><div style="flex:1;min-width:0"><h2 style="margin:0">USPS Form 1583 · ' + (f.pmb ? 'Box ' + esc(f.pmb) : 'New') + '</h2><div class="sub">' +
+    esc([cmGet('applicant.first') || cmGet('applicant.last') ? [cmGet('applicant.first'), cmGet('applicant.last')].join(' ') : 'New applicant', f.service === 'business' ? 'Business: ' + (cmGet('business.name') || 'not named yet') : 'Residential'].filter(Boolean).join(' · ')) +
     '</div></div><span class="tag" style="background:' + st[1] + ';color:' + st[2] + '">' + st[0] + '</span><button class="btn sm" data-act="cmClose">Close</button></div>';
   if (f.status === 'draft') {
     h += '<div class="seg" role="tablist" style="flex-wrap:wrap">' + CM_STEPS.map(function (s, i) { return '<button role="tab" data-act="cmStep" data-s="' + s[0] + '" class="' + (CM.step === s[0] ? 'on' : '') + '" aria-selected="' + (CM.step === s[0]) + '">' + (i + 1) + '. ' + s[1] + '</button>'; }).join('') + '</div>';
@@ -1410,7 +1410,7 @@ function cmStepHtml() {
   if (s === 'applicant') {
     return '<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;border:1px dashed var(--y)"><b>Scan the applicant’s driver’s license</b><div class="sub">Click in the box, then scan the barcode on the back. It fills in the name, address and license.</div>' +
       '<textarea id="cmScan" rows="2" style="width:100%;resize:none;font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--field);color:#fff;padding:10px;font-size:14px" placeholder="Click here, then scan the license" aria-label="License barcode"></textarea><div id="cmScanMsg" class="sub" role="status"></div></div>' +
-      cmRow(cmIn('pmb', 'PMB (box) number', { w: '0 0 140px', mode: 'numeric' }),
+      cmRow(cmIn('pmb', 'Box number', { w: '0 0 140px', mode: 'numeric' }),
         '<div class="lb" style="flex:1 1 300px"><span>Type of service</span><div class="seg" role="radiogroup">' + [['residential', 'Residential / personal'], ['business', 'Business / organization']].map(function (x) {
           return '<label class="' + (f.service === x[0] ? 'on' : '') + '" style="display:flex;align-items:center;gap:6px;padding:0 14px;cursor:pointer"><input type="radio" name="cmService" data-cm="service" value="' + x[0] + '"' + (f.service === x[0] ? ' checked' : '') + ' style="accent-color:var(--y)">' + x[1] + '</label>'; }).join('') + '</div></div>') +
       '<div class="sub">' + (f.service === 'business' ? 'For a business, the applicant is the officer who signs for it. Fill in the business on step 3.' : 'Each adult on a personal box needs their own 1583 (spouses too). Children are listed in step 3.') + '</div>' +
@@ -1448,7 +1448,7 @@ function cmSlots() {
 }
 function cmPhotosHtml(edit) {
   var canSee = cmCanSeePhotos();
-  return (edit ? '<div class="sub">Take a clear photo of each document (front, and the back too if the address is there). <b>On the store iPad:</b> open Mailboxes > USPS 1583, open this draft' + (CM.f.id ? ' (#' + CM.f.id + ')' : '') + ' and take the photos there. They show up here within a few seconds.</div>' : '') +
+  return (edit ? '<div class="sub">Take a clear photo of each document (front, and the back too if the address is there). <b>On the store iPad:</b> open Mailboxes > USPS 1583 > Drafts, open ' + esc([CM.f.pmb ? 'Box ' + CM.f.pmb : '', [cmGet('applicant.first'), cmGet('applicant.last')].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || 'this draft') + ' and take the photos there. They show up here within a few seconds.</div>' : '') +
     cmSlots().map(function (k) {
       var list = CM.files.filter(function (x) { return x.kind === k; });
       return '<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:var(--field)"><div class="row" style="justify-content:space-between"><b>' + esc(CM_KINDS[k]) + '</b>' +
@@ -1469,7 +1469,7 @@ function cmSummaryHtml() {
   var aad = d.address_id || {}, a = d.applicant || {};
   return '<div style="display:flex;flex-direction:column;gap:2px;padding:12px;border-radius:12px;background:var(--field)">' +
     row('Applicant', [a.first, a.mi, a.last].filter(Boolean).join(' ')) + row('Home address', addr(a)) + row('Phone · email', [a.phone, a.email].filter(Boolean).join(' · ')) +
-    row('PMB', CM.f.pmb) + row('Store address (item 2)', [cmStoreAddr().street, cmStoreAddr().city, cmStoreAddr().state, cmStoreAddr().zip].filter(Boolean).join(', ')) + row('Service', CM.f.service === 'business' ? 'Business: ' + (d.business.name || '') : 'Residential / personal') +
+    row('Box', CM.f.pmb) + row('Store address (item 2)', [cmStoreAddr().street, cmStoreAddr().city, cmStoreAddr().state, cmStoreAddr().zip].filter(Boolean).join(', ')) + row('Service', CM.f.service === 'business' ? 'Business: ' + (d.business.name || '') : 'Residential / personal') +
     row('Photo ID', [cmLabel(CM_PHOTO, d.photo_id.type), d.photo_id.issuer, d.photo_id.number ? '#' + d.photo_id.number : '', d.photo_id.expires ? 'exp ' + fmtD(d.photo_id.expires) : ''].filter(Boolean).join(' · ')) +
     row('Address ID', [cmLabel(CM_ADDR, aad.type), aad.number ? '#' + aad.number : '', aad.same ? '' : addr(aad)].filter(Boolean).join(' · ')) +
     (d.has_auth ? row('Authorized individual', [d.authorized.first, d.authorized.last].filter(Boolean).join(' ')) : '') +
@@ -1489,7 +1489,7 @@ function cmDoneHtml() {
     (admin ? '<button class="btn y" style="align-self:flex-start" data-act="cmUploaded">Mark uploaded to USPS</button>' : '') + '</div>';
   if (f.status === 'uploaded' && admin) h += '<div class="row" style="gap:8px"><span class="sub" style="flex:1">' + (f.ids_deleted_at ? 'The ID photos were deleted ' + esc(fmtD(String(f.ids_deleted_at).slice(0, 10))) + ' (USPS has them).' : f.ids_purge_after ? 'The ID photos are deleted on ' + esc(fmtD(f.ids_purge_after)) + '. USPS lets the store dispose of them once they’re in its database.' : 'The ID photos are kept (Settings > Mailboxes).') + '</span><button class="btn sm" data-act="cmUnupload">Undo uploaded</button></div>';
   // what to type into USPS's database
-  var a = d.applicant || {}, p = d.photo_id || {}, ad = d.address_id || {}, rows = [['PMB', f.pmb], ['Last name', a.last], ['First name', a.first], ['Middle initial', a.mi], ['Phone', a.phone], ['Email', a.email], ['Street', a.street], ['City', a.city], ['State', a.state], ['ZIP', a.zip],
+  var a = d.applicant || {}, p = d.photo_id || {}, ad = d.address_id || {}, rows = [['PMB (box number)', f.pmb], ['Last name', a.last], ['First name', a.first], ['Middle initial', a.mi], ['Phone', a.phone], ['Email', a.email], ['Street', a.street], ['City', a.city], ['State', a.state], ['ZIP', a.zip],
     ['Service', f.service === 'business' ? 'Business' : 'Residential'], ['Photo ID type', cmLabel(CM_PHOTO, p.type)], ['Photo ID number', admin ? p.number : cmMask(p.number)], ['Issued by', p.issuer], ['Expires', fmtD(p.expires)],
     ['Address ID type', cmLabel(CM_ADDR, ad.type)], ['Address ID number', admin ? ad.number : cmMask(ad.number)]];
   if (f.service === 'business') rows.push(['Business name', d.business.name], ['Business type', d.business.type], ['Business address', [d.business.street, d.business.city, d.business.state, d.business.zip].filter(Boolean).join(', ')], ['Place of registration', d.business.registered]);
@@ -1616,7 +1616,7 @@ function cmQueueDraw() {
     '<div style="max-height:58vh;overflow:auto">' + (list.length ? list.map(function (f) {
       var st = CM_STATUS[f.status];
       return '<div class="kv" style="padding:8px 0;border-bottom:1px solid var(--line)"><span><b>' + esc(f.applicant_name || 'No name yet') + '</b>' + (f.business_name ? ' · ' + esc(f.business_name) : '') + '<span class="psub" style="display:block">' +
-        esc([f.pmb ? 'PMB ' + f.pmb : 'No box yet', f.rental_id || f.status === 'void' ? '' : 'box not paid yet', '#' + f.id, (f.status === 'draft' ? 'started ' + fmtD(String(f.created_at).slice(0, 10)) + (f.created_by_name ? ' by ' + f.created_by_name : '') : f.signed_at ? 'signed ' + fmtD(String(f.signed_at).slice(0, 10)) : '')].filter(Boolean).join(' · ')) + '</span></span>' +
+        esc([f.pmb ? 'Box ' + f.pmb : 'No box yet', f.rental_id || f.status === 'void' ? '' : 'box not paid yet', (f.status === 'draft' ? 'started ' + fmtD(String(f.created_at).slice(0, 10)) + (f.created_by_name ? ' by ' + f.created_by_name : '') : f.signed_at ? 'signed ' + fmtD(String(f.signed_at).slice(0, 10)) : '')].filter(Boolean).join(' · ')) + '</span></span>' +
         '<span class="row" style="gap:8px;flex-wrap:nowrap"><span class="tag" style="background:' + st[1] + ';color:' + st[2] + '">' + st[0] + '</span><button class="btn sm" data-act="cmOpenId" data-id="' + f.id + '">Open</button></span></div>';
     }).join('') : '<div class="sub" style="padding:12px 0">' + (CM.qtab === 'upload' ? 'Nothing waiting to go to USPS.' : CM.qtab === 'draft' ? 'No drafts.' : 'None yet.') + '</div>') + '</div>', 'wide');
 }
@@ -1698,7 +1698,7 @@ var CM_ACT = {
   cmOpenId: function (el) { return cmOpen(Number(el.dataset.id)); },
   cmClose: function () { return cmClose(); },
   cmStep: function (el) { return cmGoStep(el.dataset.s); },
-  cmSaveBtn: async function () { if (await cmSave(true)) toast('Draft saved (#' + CM.f.id + ')'); var y = cmScrollY(); cmRender(); cmScrollY(y); },
+  cmSaveBtn: async function () { if (await cmSave(true)) toast('Draft saved'); var y = cmScrollY(); cmRender(); cmScrollY(y); },
   cmDelete: async function (el) {
     if (!CM.f.id) { cmStopPoll(); closeModal(); CM.f = null; if (CM.after) { var a0 = CM.after; CM.after = null; a0(null); } return; }
     if (!el.dataset.sure) { el.dataset.sure = '1'; el.textContent = 'Delete this draft?'; el.classList.add('redf'); return; }
