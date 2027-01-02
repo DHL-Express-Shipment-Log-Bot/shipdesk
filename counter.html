@@ -1616,7 +1616,7 @@ function cmQueueDraw() {
     '<div style="max-height:58vh;overflow:auto">' + (list.length ? list.map(function (f) {
       var st = CM_STATUS[f.status];
       return '<div class="kv" style="padding:8px 0;border-bottom:1px solid var(--line)"><span><b>' + esc(f.applicant_name || 'No name yet') + '</b>' + (f.business_name ? ' · ' + esc(f.business_name) : '') + '<span class="psub" style="display:block">' +
-        esc([f.pmb ? 'PMB ' + f.pmb : 'No box yet', '#' + f.id, (f.status === 'draft' ? 'started ' + fmtD(String(f.created_at).slice(0, 10)) + (f.created_by_name ? ' by ' + f.created_by_name : '') : f.signed_at ? 'signed ' + fmtD(String(f.signed_at).slice(0, 10)) : '')].filter(Boolean).join(' · ')) + '</span></span>' +
+        esc([f.pmb ? 'PMB ' + f.pmb : 'No box yet', f.rental_id || f.status === 'void' ? '' : 'box not paid yet', '#' + f.id, (f.status === 'draft' ? 'started ' + fmtD(String(f.created_at).slice(0, 10)) + (f.created_by_name ? ' by ' + f.created_by_name : '') : f.signed_at ? 'signed ' + fmtD(String(f.signed_at).slice(0, 10)) : '')].filter(Boolean).join(' · ')) + '</span></span>' +
         '<span class="row" style="gap:8px;flex-wrap:nowrap"><span class="tag" style="background:' + st[1] + ';color:' + st[2] + '">' + st[0] + '</span><button class="btn sm" data-act="cmOpenId" data-id="' + f.id + '">Open</button></span></div>';
     }).join('') : '<div class="sub" style="padding:12px 0">' + (CM.qtab === 'upload' ? 'Nothing waiting to go to USPS.' : CM.qtab === 'draft' ? 'No drafts.' : 'None yet.') + '</div>') + '</div>', 'wide');
 }
@@ -1675,8 +1675,9 @@ function cmBoxCard(b) {
 async function cmClose() {
   cmStopPoll();
   if (CM.f && CM.f.status === 'draft') { cmRead(); var a = CM.f.data.applicant || {}; if (CM.f.id || a.last || a.first || (CM.f.data.photo_id || {}).number) await cmSave(true); }
-  var rid = CM.f && CM.f.rental_id; if (rid) delete CM.rental[rid];
+  var rid = CM.f && CM.f.rental_id, fid = CM.f && CM.f.id; if (rid) delete CM.rental[rid];
   closeModal(); CM.f = null;
+  if (CM.after) { var a = CM.after; CM.after = null; return a(fid); }
   if (S.tab === 'mailboxes' && $('mbPanel')) { cmQueueLoad().then(function () { if ($('mbMain')) drawMailboxes(); }).catch(function () {}); }
 }
 async function cmGoStep(s) {
@@ -1699,12 +1700,13 @@ var CM_ACT = {
   cmStep: function (el) { return cmGoStep(el.dataset.s); },
   cmSaveBtn: async function () { if (await cmSave(true)) toast('Draft saved (#' + CM.f.id + ')'); var y = cmScrollY(); cmRender(); cmScrollY(y); },
   cmDelete: async function (el) {
-    if (!CM.f.id) { cmStopPoll(); closeModal(); CM.f = null; return; }
+    if (!CM.f.id) { cmStopPoll(); closeModal(); CM.f = null; if (CM.after) { var a0 = CM.after; CM.after = null; a0(null); } return; }
     if (!el.dataset.sure) { el.dataset.sure = '1'; el.textContent = 'Delete this draft?'; el.classList.add('redf'); return; }
     var rid = CM.f.rental_id, paths = await run(sb.rpc('pos_cmra_void', { p_id: CM.f.id, p_reason: null })) || [];
     if (paths.length) await sb.storage.from('cmra-ids').remove(paths).catch(function () {});
     if (rid) delete CM.rental[rid];
     cmStopPoll(); closeModal(); CM.f = null; toast('Draft deleted');
+    if (CM.after) { var a = CM.after; CM.after = null; return a(null, true); }
     if (S.tab === 'mailboxes' && $('mbPanel')) drawMbPanel();
   },
   cmSigClear: function (el) { var k = el.dataset.k; CM['sig' + k] = null; CM['sig' + k + 'Ink'] = false; var y = cmScrollY(); cmRender(); cmScrollY(y); },
@@ -1714,7 +1716,9 @@ var CM_ACT = {
     el.disabled = true; el.textContent = 'Signing…';
     try { await run(sb.rpc('pos_cmra_sign', { p_id: CM.f.id, p_applicant_sig: CM.sigA, p_cmra_sig: CM.sigC })); } catch (e) { el.disabled = false; el.textContent = 'Sign 1583'; throw e; }
     if (CM.f.rental_id) delete CM.rental[CM.f.rental_id];
-    toast('1583 signed'); await cmOpen(CM.f.id);
+    toast('1583 signed');
+    if (CM.after) { var a = CM.after, fid = CM.f.id; CM.after = null; cmStopPoll(); closeModal(); CM.f = null; return a(fid); }
+    await cmOpen(CM.f.id);
   },
   cmRmFile: async function (el) {
     var p = await run(sb.rpc('pos_cmra_remove_file', { p_file: Number(el.dataset.id) }));
@@ -1751,6 +1755,74 @@ var CM_ACT = {
     }
   }
 };
+
+// ---- opening a box: every person on it gets a 1583 (businesses too, signed by the holder) before the agreement ----
+function cmNeeded(M) {
+  var h = T.customer || {}, holder = custName(h), list = [], biz = (h.business_name ? [h.business_name] : []).concat(M.businesses.map(function (n) { return n.name; }));
+  var addr = { street: [h.address_line1, h.address_line2].filter(Boolean).join(' '), city: h.city || '', state: h.state || '', zip: h.zip || '', country: 'USA' };
+  var holderApp = Object.assign({ last: h.last_name || '', first: h.first_name || '', phone: h.phone || '', email: h.email || '', protected: false }, addr);
+  list.push({ key: 'holder', label: holder, sub: biz[0] ? 'box holder · for ' + biz[0] : 'box holder', service: biz[0] ? 'business' : 'residential', data: { applicant: holderApp, business: biz[0] ? { name: biz[0], country: 'USA' } : { country: 'USA' } } });
+  biz.slice(1).forEach(function (b) { list.push({ key: 'biz:' + b, label: b, sub: 'business · signed by ' + holder, service: 'business', data: { applicant: Object.assign({}, holderApp), business: { name: b, country: 'USA' } } }); });
+  M.people.forEach(function (p) {
+    var parts = p.name.trim().split(/\s+/);
+    list.push({ key: 'person:' + p.name, label: p.name, sub: 'person on the box', service: 'residential', data: { applicant: { first: parts.length > 1 ? parts.slice(0, -1).join(' ') : parts[0], last: parts.length > 1 ? parts[parts.length - 1] : '', email: p.email || '', country: 'USA', protected: false } } });
+  });
+  return list;
+}
+async function cmListShow(M) {
+  M.cm = M.cm || {};
+  var b = boxById(M.box), need = cmNeeded(M), ids = need.map(function (n) { return M.cm[n.key]; }).filter(Boolean), rows = [];
+  if (ids.length) { try { rows = await run(sb.from('pos_cmra_forms').select('id,status,applicant_name').in('id', ids)) || []; } catch (e) { if (/pos_cmra|does not exist|schema cache/i.test(e.message || '')) { S.modal = M; toast('USPS 1583 isn’t set up yet: run 53_counter_cmra_1583.sql in Supabase.', true); return planModal(M.mode); } throw e; } }
+  var st = {}; rows.forEach(function (r) { st[r.id] = r; });
+  var done = 0;
+  S.modal = { type: 'cmList', M: M };
+  modal('<h2>USPS Form 1583 · box ' + esc(b ? b.number : '') + '</h2><div class="sub">USPS needs a signed 1583 for each person on the box, and one for each business (signed by the person who runs it). Then the mailbox agreement.</div>' +
+    '<div style="display:flex;flex-direction:column;gap:2px">' + need.map(function (n) {
+      var f = st[M.cm[n.key]], s = f ? f.status : null, ok = s === 'signed' || s === 'uploaded'; if (ok) done++;
+      var tag = ok ? '<span class="tag g">Signed</span>' : s === 'draft' ? '<span class="tag">Draft</span>' : '<span class="tag" style="color:var(--pink)">Needed</span>';
+      return '<div class="kv" style="padding:8px 0;border-bottom:1px solid var(--line)"><span><b>' + esc(n.label) + '</b><span class="psub" style="display:block">' + esc(n.sub) + '</span></span><span class="row" style="gap:8px;flex-wrap:nowrap">' + tag +
+        '<button class="btn sm' + (ok ? '' : ' y') + '" data-act="cmListGo" data-k="' + esc(n.key) + '">' + (ok ? 'View' : f ? 'Continue' : 'Start') + '</button></span></div>';
+    }).join('') + '</div>' +
+    '<div class="sub">' + done + ' of ' + need.length + ' signed.</div>' +
+    '<div class="row"><button class="btn" style="flex:1" data-act="cmListBack">Back</button><button class="btn y" style="flex:2;height:52px;font-size:16px" data-act="cmListAgr"' + (done === need.length ? '' : ' disabled') + '>Sign agreement</button></div>', 'wide');
+}
+Object.assign(CM_ACT, {
+  planCm: function () {
+    var M = S.modal; if (!M || M.type !== 'plan') return;
+    if (!T.customer.id) return toast('Pick the box holder first', true);
+    if (!planCalc(M.level, M.term, M.names, M.biz, true).ok) return;
+    return cmListShow(M);
+  },
+  cmListBack: function () { var M = S.modal.M; S.modal = M; planModal(M.mode); },
+  cmListGo: async function (el) {
+    var M = S.modal.M, k = el.dataset.k, n = cmNeeded(M).find(function (x) { return x.key === k; }); if (!n) return;
+    var b = boxById(M.box), id = M.cm[k];
+    var back = function (fid, deleted) { if (deleted) delete M.cm[k]; else if (fid) M.cm[k] = fid; cmListShow(M); };
+    if (id) { await cmOpen(id); CM.after = back; return; }
+    var data = JSON.parse(JSON.stringify(n.data));
+    if (k === 'holder' || k.indexOf('biz:') === 0) {
+      // the ticket's customer doesn't carry the address: read it from the customer record
+      try { var c = (await run(sb.from('pos_customers').select('address_line1,address_line2,city,state,zip').eq('id', T.customer.id).limit(1)) || [])[0];
+        if (c) { var ap = data.applicant; if (!ap.street) ap.street = [c.address_line1, c.address_line2].filter(Boolean).join(' '); ap.city = ap.city || c.city || ''; ap.state = ap.state || c.state || ''; ap.zip = ap.zip || c.zip || ''; } } catch (e) { /* typed in instead */ }
+    }
+    await cmOpenNew({ pmb: String(b.number), customer_id: T.customer.id, service: n.service, data: data });
+    CM.after = back;
+  },
+  cmListAgr: async function () {
+    var M = S.modal.M;
+    // the agreement's ID fields come from the box holder's 1583
+    if (M.cm.holder && !(M.agrForm && M.agrForm.idExp)) {
+      try {
+        var r = await run(sb.from('pos_cmra_forms').select('data').eq('id', M.cm.holder).limit(1)), d = r && r[0] && r[0].data;
+        if (d) {
+          var pi = ['dl', 'uniformed', 'passport', 'naturalization', 'access', 'matricula', 'resident', 'university', 'nexus'].indexOf((d.photo_id || {}).type), ai = ['dl', 'lease', 'insurance', 'mortgage', 'vehicle', 'voter'].indexOf((d.address_id || {}).type);
+          M.agrForm = Object.assign({}, M.agrForm || {}, { idType: pi > -1 ? AGR_ID_TYPES[pi] : undefined, idExp: (d.photo_id || {}).expires || '', addrType: ai > -1 ? AGR_ADDR_TYPES[ai] : undefined });
+        }
+      } catch (e) { /* the agreement asks instead */ }
+    }
+    S.modal = M; await agreementModal({ mode: 'open', M: M });
+  }
+});
 function renderView() {
   if (S.tab === 'settings' && isAdmin()) renderSettings();
   else if (S.tab === 'reports' && isAdmin()) renderReports();
@@ -5465,6 +5537,8 @@ function planModal(mode) {
     people: [], businesses: [], pickups: [], manual: !isOpen, nameKind: 'person' };
   S.modal = M;
   if (isOpen && M.term === 'm2m') M.term = '6';
+  // a business on a Personal box: move it to the Business plan (unless staff picked Personal again)
+  if (isOpen && M.level === 'personal' && !M.stayPersonal && (M.businesses.length || (T.customer && T.customer.business_name))) { M.level = 'business'; M.autoBiz = true; }
   if (isOpen) planSync(M);
   var pc = planCalc(M.level, M.term, M.names, M.biz, isOpen);
   var setup = isOpen ? mbSetupFee(M.level) : 0;
@@ -5487,6 +5561,7 @@ function planModal(mode) {
     (M.term === 'm2m' ? '<div class="sub">' + (isOpen ? setN('mb_m2m_min_months', 3) + ' month minimum paid up front, then monthly.' : 'Renews one month.') + '</div>' : '') +
     (isOpen ? planNamesHtml(M) : (b.names && b.names.length ? '<div class="sub">On this box: ' + esc(b.names.map(function (n) { return n.name; }).join(', ')) + '</div>' : '')) +
     (isOpen && M.level === 'personal' && (M.businesses.length || (T.customer && T.customer.business_name)) ? '<div class="tag o" style="padding:8px 10px">Business use needs the Business or Corporate plan.</div>' : '') +
+    (isOpen && M.autoBiz && M.level === 'business' ? '<div class="tag y" style="padding:8px 10px">Moved to Business: there’s a business on this box.</div>' : '') +
     '<div class="sub" style="margin-top:4px">Billed add-ons' + (isOpen ? ': the ' + esc(levelName(M.level)) + ' plan includes ' + mbIncl(M.level, 'people') + (mbIncl(M.level, 'people') === 1 ? ' person' : ' people') +
       (mbIncl(M.level, 'businesses') ? ' and ' + mbIncl(M.level, 'businesses') + (mbIncl(M.level, 'businesses') === 1 ? ' business' : ' businesses') : '') + ' (the box holder counts); the rest are billed' : '') + '</div>' +
     '<div class="row" style="gap:8px;justify-content:space-between"><span>Additional mail names</span><div class="qty"><button data-act="planAdd" data-k="names" data-d="-1" aria-label="One less name">−</button><span>' + M.names + '</span><button data-act="planAdd" data-k="names" data-d="1" aria-label="One more name">+</button></div></div>' +
@@ -5502,7 +5577,7 @@ function planModal(mode) {
     (late ? (M.waive ? '<label class="lb"><span>Reason for waiving the late fee</span><span class="fld"><input id="waiveWhy" value="' + esc(M.waiveWhy) + '"></span></label><button class="btn" data-act="planWaive">Charge the late fee</button>'
       : '<button class="btn" data-act="planWaive">Waive late fee' + (role() === 'associate' ? ' · manager PIN' : '') + '</button>') : '') +
     '<div class="row"><button class="btn" style="flex:1" data-act="closeModal">Cancel</button>' + (isOpen
-      ? '<button class="btn y" style="flex:1" data-act="planSign"' + (pc.ok ? '' : ' disabled') + '>Sign agreement</button>'
+      ? '<button class="btn y" style="flex:1" data-act="planCm"' + (pc.ok ? '' : ' disabled') + '>Complete 1583</button>'
       : '<button class="btn y" style="flex:1" data-act="planOk"' + (pc.ok ? '' : ' disabled') + '>Add to ticket</button>') + '</div>');
   if ($('waiveWhy')) $('waiveWhy').addEventListener('input', function (e) { M.waiveWhy = e.target.value; });
 }
@@ -5848,7 +5923,7 @@ Object.assign(ACT, {
   agClear: function (el) { var A = S.modal, k = el.dataset.k, cv = $(k === 'sigC' ? 'agSigC' : 'agSigA'); if (cv && cv._clear) cv._clear(); A[k] = null; if (k === 'sigC') tzClearPad('agSigC'); agRender(); },
   agCancel: function () {
     var A = S.modal; if (!A || A.type !== 'agr') return;
-    if (A.src.mode === 'open') { A.src.M.agrForm = agForm(A); S.modal = A.src.M; planModal(A.src.M.mode); } else closeModal();
+    if (A.src.mode === 'open') { A.src.M.agrForm = agForm(A); S.modal = A.src.M; if (A.src.M.cm) return cmListShow(A.src.M); planModal(A.src.M.mode); } else closeModal();
   },
   agPrint: function () { var A = S.modal; if (agMissing(A).length) return; agPrintHtml(agreementHtml(A.d, agForm(A))); A.printed = true; },
   agDone: async function () {
@@ -6446,7 +6521,7 @@ Object.assign(ACT, {
   mbRenew: function () { S.modal = null; planModal('renew'); },
   mbForward: forwardModal,
   fwdOk: fwdOk,
-  planLevel: function (el) { S.modal.level = el.dataset.v; planModal(S.modal.mode); },
+  planLevel: function (el) { S.modal.level = el.dataset.v; S.modal.stayPersonal = el.dataset.v === 'personal'; if (el.dataset.v !== 'business') S.modal.autoBiz = false; planModal(S.modal.mode); },
   planTerm: function (el) { S.modal.term = el.dataset.v; planModal(S.modal.mode); },
   planAdd: function (el) { var k = el.dataset.k; S.modal.manual = true; S.modal[k] = Math.max(0, S.modal[k] + Number(el.dataset.d)); planModal(S.modal.mode); },
   planWaive: function () { if ($('waiveWhy')) S.modal.waiveWhy = $('waiveWhy').value; S.modal.waive = !S.modal.waive; planModal(S.modal.mode); },
