@@ -345,7 +345,11 @@ tr:hover td { background: #fafaf8; }
 /* ── Training Hub ── */
 .training-cat-btn { padding:7px 16px; border-radius:8px; border:2px solid rgba(255,255,255,0.15); background:transparent; color:rgba(255,255,255,0.5); font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; transition:all 0.15s; white-space:nowrap; }
 .training-cat-btn.active { border-color:#ffca05; background:#ffca05; color:#1a1a1a; }
-.video-card { background:rgba(255,255,255,0.05); border:1.5px solid rgba(255,255,255,0.1); border-radius:12px; overflow:hidden; transition:border-color 0.15s; cursor:pointer; }
+.video-card { background:rgba(255,255,255,0.05); border:1.5px solid rgba(255,255,255,0.1); border-radius:12px; overflow:hidden; transition:border-color 0.15s, opacity 0.15s; cursor:pointer; }
+.video-card.drag-over { border-color:#ffca05 !important; box-shadow:0 0 0 2px rgba(255,202,5,0.35); }
+.video-card.dragging { opacity:0.4; }
+.video-drag-handle { cursor:grab; color:rgba(255,255,255,0.3); font-size:18px; line-height:1; user-select:none; padding:2px 4px; }
+.video-card-desc { font-size:12px; color:rgba(255,255,255,0.5); margin:0 0 10px; line-height:1.5; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .video-card:hover { border-color:rgba(255,202,5,0.4); }
 .video-thumb { width:100%; aspect-ratio:16/9; background:#111; display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden; }
 .video-thumb img { width:100%;height:100%;object-fit:cover; }
@@ -688,7 +692,7 @@ tr:hover td { background: #fafaf8; }
       </div>
       <div style="margin-bottom:20px;">
         <label class="field-label">Description</label>
-        <textarea id="video-desc" class="log-input" rows="3" placeholder="What will associates learn?" style="resize:vertical;"></textarea>
+        <textarea id="video-desc" class="log-input" rows="5" placeholder="What will associates learn? This shows under the video when it opens." style="resize:vertical;"></textarea>
       </div>
       <div style="display:flex;gap:10px;justify-content:flex-end;">
         <button onclick="closeVideoModal()" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);color:#fff;padding:10px 20px;border-radius:8px;cursor:pointer;font-family:inherit;font-size:14px;">Cancel</button>
@@ -704,7 +708,9 @@ tr:hover td { background: #fafaf8; }
         <p style="font-size:18px;font-weight:700;color:#fff;margin:0;">Manage Categories</p>
         <button onclick="closeCategoryModal()" style="background:none;border:none;color:rgba(255,255,255,0.5);font-size:22px;cursor:pointer;line-height:1;">×</button>
       </div>
+      <p style="font-size:12px;color:rgba(255,255,255,0.45);margin:-10px 0 14px;">Tap a color dot to change it.</p>
       <div id="cat-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;"></div>
+      <p id="cat-msg" style="font-size:12px;color:#f87171;margin:0 0 10px;min-height:0;"></p>
       <div style="display:flex;gap:8px;">
         <input type="text" id="cat-new-name" class="log-input" placeholder="New category name…" style="flex:1;" onkeydown="if(event.key==='Enter')addVideoCategory()">
         <button onclick="addVideoCategory()" style="background:#ffca05;border:none;color:#1a1a1a;padding:10px 16px;border-radius:8px;cursor:pointer;font-family:inherit;font-size:14px;font-weight:700;">Add</button>
@@ -712,17 +718,28 @@ tr:hover td { background: #fafaf8; }
     </div>
   </div>
 
-  <!-- VIDEO WATCH MODAL (embed player) -->
-  <div id="video-watch-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:1000;align-items:center;justify-content:center;flex-direction:column;">
-    <div style="width:100%;max-width:800px;margin:0 16px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <p id="video-watch-title" style="font-size:16px;font-weight:700;color:#fff;margin:0;"></p>
-        <button onclick="closeVideoWatch()" style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#fff;padding:6px 14px;border-radius:8px;cursor:pointer;font-family:inherit;font-size:13px;">✕ Close</button>
+  <!-- VIDEO WATCH MODAL (opens like an SOP: video, then the description) -->
+  <div id="video-watch-modal" onclick="if(event.target===this)closeVideoWatch()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:1000;align-items:flex-start;justify-content:center;overflow-y:auto;padding:40px 16px;">
+    <div style="background:#1a1a2e;border:1px solid rgba(255,255,255,0.1);border-radius:16px;padding:24px 28px 28px;width:100%;max-width:880px;margin:auto;">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:6px;">
+        <div style="min-width:0;">
+          <span id="video-watch-cat" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;color:#ffca05;"></span>
+          <h2 id="video-watch-title" style="font-size:20px;font-weight:700;color:#fff;margin:4px 0 0;"></h2>
+        </div>
+        <button onclick="closeVideoWatch()" style="background:none;border:none;color:rgba(255,255,255,0.5);cursor:pointer;font-size:20px;line-height:1;flex-shrink:0;">✕</button>
       </div>
+      <div id="video-watch-meta" style="display:flex;gap:8px;margin:8px 0 16px;flex-wrap:wrap;"></div>
       <div style="position:relative;padding-bottom:56.25%;height:0;border-radius:12px;overflow:hidden;background:#000;">
-        <iframe id="video-watch-iframe" src="" frameborder="0" allow="autoplay" allowfullscreen style="position:absolute;top:0;left:0;width:100%;height:100%;"></iframe>
+        <iframe id="video-watch-iframe" src="" frameborder="0" allow="autoplay; encrypted-media; fullscreen" allowfullscreen style="position:absolute;top:0;left:0;width:100%;height:100%;"></iframe>
       </div>
-      <p id="video-watch-desc" style="font-size:13px;color:rgba(255,255,255,0.5);margin:12px 0 0;line-height:1.5;"></p>
+      <div id="video-watch-desc-wrap" style="margin-top:20px;">
+        <p style="font-size:12px;font-weight:700;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:0.6px;margin:0 0 8px;">About this video</p>
+        <div id="video-watch-desc" style="font-size:14px;line-height:1.75;color:rgba(255,255,255,0.85);white-space:pre-wrap;"></div>
+      </div>
+      <div id="video-watch-actions" style="display:none;margin-top:24px;padding-top:20px;border-top:1px solid rgba(255,255,255,0.08);gap:10px;justify-content:flex-end;">
+        <button id="video-watch-edit-btn" style="padding:9px 20px;border-radius:8px;border:1.5px solid rgba(255,255,255,0.2);background:transparent;color:#fff;font-size:13px;font-family:inherit;cursor:pointer;"><i class="ti ti-edit"></i> Edit</button>
+        <button id="video-watch-del-btn" style="padding:9px 20px;border-radius:8px;border:none;background:rgba(215,23,54,0.15);color:#ef4444;font-size:13px;font-family:inherit;cursor:pointer;"><i class="ti ti-trash"></i> Delete</button>
+      </div>
     </div>
   </div>
 
@@ -9931,6 +9948,19 @@ var _trainingCatFilter = 'all';
 var _videoWatches = {}; // video_id -> watch count (for mgr) or bool (for associate)
 
 var _defaultCats = ['DHL Procedures','Customer Service','App How-To','General'];
+var TRAIN_CAT_PALETTE = ['#3b82f6','#10b981','#f97316','#8b5cf6','#ef4444','#f5c518','#ec4899','#14b8a6','#06b6d4','#84cc16'];
+var TRAIN_CAT_DEFAULT_COLORS = { 'DHL Procedures':'#ef4444', 'Customer Service':'#3b82f6', 'App How-To':'#8b5cf6', 'General':'#10b981', 'PostalMate':'#f97316', 'ShipDesk POS':'#ec4899' };
+var _trainingHasColor = true; // false until 55_training_colors.sql is run
+
+function trainCatColor(c) {
+  if (!c) return '#6b7280';
+  if (c.color) return c.color;
+  if (TRAIN_CAT_DEFAULT_COLORS[c.name]) return TRAIN_CAT_DEFAULT_COLORS[c.name];
+  var i = _trainingCats.indexOf(c);
+  return TRAIN_CAT_PALETTE[(i < 0 ? 0 : i) % TRAIN_CAT_PALETTE.length];
+}
+function trainCatText(col) { return (col === '#f5c518' || col === '#84cc16' || col === '#ffca05') ? '#1a1d2e' : '#fff'; }
+function trainCatById(id) { return _trainingCats.find(function(c){ return String(c.id) === String(id); }); }
 
 async function loadTraining() {
   var profile = _currentProfile || {};
@@ -9942,8 +9972,12 @@ async function loadTraining() {
   if (mgrBtns) mgrBtns.style.display = isMgr ? 'flex' : 'none';
 
   // Load categories
-  var catRes = await getSB().from('video_categories').select('id,name,sort_order').order('sort_order');
+  var catRes = await getSB().from('video_categories').select('id,name,sort_order,color').order('sort_order');
+  _trainingHasColor = !catRes.error;
+  if (catRes.error) catRes = await getSB().from('video_categories').select('id,name,sort_order').order('sort_order');
+  if (catRes.error) { console.error('video_categories', catRes.error); }
   _trainingCats = catRes.data || [];
+  if (catRes.error) { renderTrainingCatTabs(); return; } // don't seed defaults on a failed read
 
   // Seed default categories if none exist
   if (_trainingCats.length === 0) {
@@ -9972,10 +10006,15 @@ async function loadTraining() {
 function renderTrainingCatTabs() {
   var el = document.getElementById('training-cat-tabs');
   if (!el) return;
-  var btns = '<button class="training-cat-btn'+ (_trainingCatFilter==='all'?' active':'')+'" onclick="filterTraining(\'all\')">All</button>';
-  _trainingCats.forEach(function(c){
-    btns += '<button class="training-cat-btn'+(_trainingCatFilter===String(c.id)?' active':'')+'" onclick="filterTraining(\''+c.id+'\')">'+escHtml(c.name)+'</button>';
-  });
+  function pill(id, name, col) {
+    var on = _trainingCatFilter === String(id);
+    return '<button class="training-cat-pill" onclick="filterTraining(\''+id+'\')" '+
+      'onmouseover="if(!'+on+')this.style.background=\''+col+'22\'" onmouseout="if(!'+on+')this.style.background=\'transparent\'" '+
+      'style="padding:7px 14px;border-radius:999px;cursor:pointer;font-family:inherit;white-space:nowrap;font-size:13px;font-weight:600;transition:all 0.15s;'+
+      'border:1.5px solid '+col+';background:'+(on?col:'transparent')+';color:'+(on?trainCatText(col):col)+';">'+escHtml(name)+'</button>';
+  }
+  var btns = pill('all', 'All', '#6366f1');
+  _trainingCats.forEach(function(c){ btns += pill(c.id, c.name, trainCatColor(c)); });
   el.innerHTML = btns;
 }
 
@@ -10005,8 +10044,9 @@ function renderTrainingGrid() {
   empty.style.display = 'none';
 
   grid.innerHTML = vids.map(function(v) {
-    var cat = _trainingCats.find(function(c){ return c.id === v.category_id; });
+    var cat = trainCatById(v.category_id);
     var catName = cat ? cat.name : '';
+    var catCol = trainCatColor(cat);
     var watched = _videoWatches[v.id];
     var watchBadge = watched
       ? '<span class="video-watched-badge">✓ Watched</span>'
@@ -10024,17 +10064,67 @@ function renderTrainingGrid() {
           '<button onclick="deleteVideo(\''+v.id+'\')" style="flex:1;padding:7px;border-radius:7px;border:1px solid rgba(215,23,54,0.3);background:transparent;color:#ef4444;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;">🗑 Delete</button>'+
         '</div>'
       : '';
-    return '<div class="video-card" onclick="watchVideo(\''+v.id+'\')">'+
+    return '<div class="video-card" data-vid="'+v.id+'"'+(isMgr?' draggable="true"':'')+' onclick="watchVideo(\''+v.id+'\')" style="border-top:3px solid '+(cat?catCol:'rgba(255,255,255,0.1)')+';">'+
       '<div class="video-thumb">'+thumbHtml+'<div class="video-thumb-play">▶</div></div>'+
       '<div class="video-card-body">'+
-        '<p style="font-size:14px;font-weight:700;color:#fff;margin:0 0 4px;">'+escHtml(v.title||'')+'</p>'+
-        (catName ? '<p style="font-size:11px;color:rgba(255,255,255,0.4);margin:0 0 8px;">'+escHtml(catName)+'</p>' : '')+
-        (v.description ? '<p style="font-size:12px;color:rgba(255,255,255,0.5);margin:0 0 10px;line-height:1.5;">'+escHtml((v.description||'').slice(0,100))+'</p>' : '')+
+        '<div style="display:flex;align-items:flex-start;gap:8px;">'+
+          '<p style="flex:1;min-width:0;font-size:14px;font-weight:700;color:#fff;margin:0 0 6px;">'+escHtml(v.title||'')+'</p>'+
+          (isMgr ? '<span class="video-drag-handle" title="Drag to reorder" onclick="event.stopPropagation()">⠿</span>' : '')+
+        '</div>'+
+        (catName ? '<p style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.7px;color:'+catCol+';margin:0 0 8px;">'+escHtml(catName)+'</p>' : '')+
+        (v.description ? '<p class="video-card-desc">'+escHtml(v.description||'')+'</p>' : '')+
         watchBadge+
       '</div>'+
       editBtns+
     '</div>';
   }).join('');
+  if (isMgr) initTrainingDrag(grid);
+}
+
+// Drag a tile onto another to move it there (owners and managers)
+function initTrainingDrag(grid) {
+  var src = null;
+  grid.querySelectorAll('.video-card').forEach(function(card) {
+    card.addEventListener('dragstart', function(e) {
+      src = card; card.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', card.dataset.vid); } catch (x) {}
+    });
+    card.addEventListener('dragend', function() {
+      card.classList.remove('dragging');
+      grid.querySelectorAll('.video-card').forEach(function(c){ c.classList.remove('drag-over'); });
+      src = null;
+    });
+    card.addEventListener('dragover', function(e) {
+      if (!src || src === card) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      card.classList.add('drag-over');
+    });
+    card.addEventListener('dragleave', function() { card.classList.remove('drag-over'); });
+    card.addEventListener('drop', function(e) {
+      e.preventDefault();
+      card.classList.remove('drag-over');
+      if (!src || src === card) return;
+      moveTrainingVideo(src.dataset.vid, card.dataset.vid);
+    });
+  });
+}
+
+async function moveTrainingVideo(fromId, toId) {
+  var list = _trainingVideos;
+  var from = list.findIndex(function(v){ return String(v.id) === String(fromId); });
+  var to = list.findIndex(function(v){ return String(v.id) === String(toId); });
+  if (from < 0 || to < 0 || from === to) return;
+  var moved = list.splice(from, 1)[0];
+  list.splice(to, 0, moved); // lands where the target was; the target shifts over one
+  var changed = [];
+  list.forEach(function(v, i){ if (v.sort_order !== i) { v.sort_order = i; changed.push(v); } });
+  renderTrainingGrid();
+  var res = await Promise.all(changed.map(function(v){
+    return getSB().from('training_videos').update({ sort_order: v.sort_order }).eq('id', v.id);
+  }));
+  var bad = res.find(function(r){ return r && r.error; });
+  if (bad) { alert('Could not save the new order: ' + bad.error.message); await loadTraining(); }
 }
 
 function getDriveFileId(url) {
@@ -10061,9 +10151,25 @@ async function watchVideo(id) {
   var video = _trainingVideos.find(function(v){ return v.id === id; });
   if (!video) return;
   // Open player
+  var cat = trainCatById(video.category_id);
+  var catEl = document.getElementById('video-watch-cat');
+  catEl.textContent = cat ? cat.name : '';
+  catEl.style.color = cat ? trainCatColor(cat) : '#ffca05';
   document.getElementById('video-watch-title').textContent = video.title || '';
   document.getElementById('video-watch-iframe').src = getDriveEmbedUrl(video.drive_url||'');
+  var n = _videoWatches[id] || 0;
+  document.getElementById('video-watch-meta').innerHTML =
+    (n ? '<span class="video-watched-badge">✓ Watched '+(n===1?'once':n+' times')+' before</span>'
+       : '<span style="padding:3px 9px;border-radius:20px;font-size:11px;font-weight:700;background:rgba(255,202,5,0.15);color:#ffca05;">New to you</span>');
   document.getElementById('video-watch-desc').textContent = video.description || '';
+  document.getElementById('video-watch-desc-wrap').style.display = video.description ? '' : 'none';
+  var role = (_currentProfile || {}).role;
+  var act = document.getElementById('video-watch-actions');
+  if (role === 'owner' || role === 'manager') {
+    act.style.display = 'flex';
+    document.getElementById('video-watch-edit-btn').onclick = function(){ closeVideoWatch(); editVideo(id); };
+    document.getElementById('video-watch-del-btn').onclick = function(){ closeVideoWatch(); deleteVideo(id); };
+  } else act.style.display = 'none';
   document.getElementById('video-watch-modal').style.display = 'flex';
   // Record watch
   var profile = _currentProfile || {};
@@ -10081,6 +10187,10 @@ async function watchVideo(id) {
   renderTrainingGrid();
 }
 
+document.addEventListener('keydown', function(e){
+  var m = document.getElementById('video-watch-modal');
+  if (e.key === 'Escape' && m && m.style.display === 'flex') closeVideoWatch();
+});
 function closeVideoWatch() {
   document.getElementById('video-watch-modal').style.display = 'none';
   document.getElementById('video-watch-iframe').src = '';
@@ -10142,8 +10252,11 @@ function renderCatList() {
   var el = document.getElementById('cat-list');
   if (!el) return;
   el.innerHTML = _trainingCats.map(function(c){
-    return '<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(255,255,255,0.05);border-radius:8px;">'+
-      '<span style="color:#fff;font-size:14px;font-weight:500;">'+escHtml(c.name)+'</span>'+
+    var n = _trainingVideos.filter(function(v){ return String(v.category_id) === String(c.id); }).length;
+    return '<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;background:rgba(255,255,255,0.05);border-radius:8px;">'+
+      '<button onclick="cycleCategoryColor(\''+c.id+'\')" title="Change color" style="width:18px;height:18px;border-radius:50%;border:2px solid rgba(255,255,255,0.25);background:'+trainCatColor(c)+';cursor:pointer;padding:0;flex-shrink:0;"></button>'+
+      '<span style="flex:1;color:#fff;font-size:14px;font-weight:500;">'+escHtml(c.name)+'</span>'+
+      '<span style="font-size:11px;color:rgba(255,255,255,0.4);">'+n+' video'+(n===1?'':'s')+'</span>'+
       '<button onclick="deleteCategory(\''+c.id+'\')" style="background:none;border:none;color:#ef4444;cursor:pointer;font-size:18px;line-height:1;padding:0 4px;">×</button>'+
     '</div>';
   }).join('');
@@ -10153,11 +10266,26 @@ async function addVideoCategory() {
   var inp = document.getElementById('cat-new-name');
   var name = (inp.value||'').trim();
   if (!name) return;
-  var res = await getSB().from('video_categories').insert({ name: name, sort_order: _trainingCats.length }).select();
+  var row = { name: name, sort_order: _trainingCats.length };
+  if (_trainingHasColor) row.color = TRAIN_CAT_DEFAULT_COLORS[name] || TRAIN_CAT_PALETTE[_trainingCats.length % TRAIN_CAT_PALETTE.length];
+  var res = await getSB().from('video_categories').insert(row).select();
   if (res.data && res.data[0]) _trainingCats.push(res.data[0]);
   inp.value = '';
   renderCatList();
   renderTrainingCatTabs();
+}
+
+async function cycleCategoryColor(id) {
+  var msg = document.getElementById('cat-msg');
+  if (msg) msg.textContent = '';
+  if (!_trainingHasColor) { if (msg) msg.textContent = 'Run 55_training_colors.sql in Supabase first to save colors.'; return; }
+  var c = trainCatById(id); if (!c) return;
+  var cur = trainCatColor(c);
+  var next = TRAIN_CAT_PALETTE[(TRAIN_CAT_PALETTE.indexOf(cur) + 1) % TRAIN_CAT_PALETTE.length];
+  var res = await getSB().from('video_categories').update({ color: next }).eq('id', id);
+  if (res.error) { if (msg) msg.textContent = 'Could not save the color: ' + res.error.message; return; }
+  c.color = next;
+  renderCatList(); renderTrainingCatTabs(); renderTrainingGrid();
 }
 
 async function deleteCategory(id) {
