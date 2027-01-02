@@ -166,6 +166,17 @@ table.t tr.sel td,table.t tr.sel th{background:rgba(var(--y-rgb),0.07)}
 /* Counter */
 .regbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
 .regbar .dot{width:10px;height:10px;border-radius:50%;background:var(--green)}
+.regbar .dot.off{background:var(--dim)}
+.btn.rb{display:inline-flex;align-items:center;gap:7px}
+.btn.rb svg{width:17px;height:17px;flex-shrink:0}
+.btn.rb-g{background:rgba(29,158,117,0.14);border-color:rgba(29,158,117,0.75);color:#9FE1CB}
+.btn.rb-g:hover{background:rgba(29,158,117,0.24)}
+.btn.rb-a{background:rgba(239,159,39,0.12);border-color:rgba(239,159,39,0.7);color:#FAC775}
+.btn.rb-a:hover{background:rgba(239,159,39,0.22)}
+.btn.rb-r{background:rgba(226,75,74,0.14);border-color:rgba(226,75,74,0.75);color:#F7C1C1}
+.btn.rb-r:hover{background:rgba(226,75,74,0.24)}
+.btn.rb-go{background:#1D9E75;border-color:#1D9E75;color:#fff}
+.btn.rb-go:hover{background:#0F6E56}
 .pos{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
 .pos .left{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px}
 .pos .ticket{flex:1 1 400px;max-width:520px;min-width:0;background:var(--panel);border:1px solid rgba(255,255,255,0.1);border-radius:16px;display:flex;flex-direction:column}
@@ -3062,17 +3073,34 @@ async function loadRegister() {
 
 function productPrice(p) { return S.prices[p.id] != null ? Math.round(Number(S.prices[p.id]) * 100) : null; }
 
+var RB_ICON = {
+  coin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M14.8 9a2 2 0 0 0-1.8-1h-2a2 2 0 0 0 0 4h2a2 2 0 0 1 0 4h-2a2 2 0 0 1-1.8-1M12 6v2m0 8v2"></path></svg>',
+  drawer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="12" width="18" height="8" rx="2"></rect><path d="M5 12V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6M9 16h6M8 8h8"></path></svg>',
+  out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"></rect><circle cx="12" cy="12" r="2"></circle><path d="M12 2v3M10 3.5l2 1.5 2-1.5"></path></svg>',
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>',
+  open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 7.5-2"></path></svg>'
+};
+// Register buttons: gray with a green Open register while closed; colored by what they do once open
+function regButtons(open) {
+  function b(act, cls, ic, label) { return '<button class="btn rb' + (cls ? ' ' + cls : '') + '" data-act="' + act + '">' + RB_ICON[ic] + label + '</button>'; }
+  return open
+    ? b('myComm', 'rb-g', 'coin', 'My commission') + b('noSale', 'rb-a', 'drawer', 'No sale') + b('paidOut', 'rb-a', 'out', 'Paid out') + b('closeRegister', 'rb-r', 'lock', 'Close register')
+    : b('myComm', '', 'coin', 'My commission') + b('regFirst', '', 'drawer', 'No sale') + b('regFirst', '', 'out', 'Paid out') + b('openRegister', 'rb-go', 'open', 'Open register');
+}
+
 function renderCounter() {
   var v = $('view');
   var store = storeLabel(S.store);
   if (!S.reg) {
     var fl = S.settings.register_float;
-    v.innerHTML = '<div class="center" style="min-height:60vh"><div class="card" style="max-width:440px;width:100%;display:flex;flex-direction:column;gap:14px">' +
+    v.innerHTML = '<div class="regbar"><span class="dot off"></span><b>Register closed</b><span class="sub">' + esc(store) + '</span>' +
+      '<div style="margin-left:auto" class="row">' + regButtons(false) + '</div></div>' +
+      '<div class="center" style="min-height:60vh"><div class="card" style="max-width:440px;width:100%;display:flex;flex-direction:column;gap:14px">' +
       '<h1>Open the register</h1><div class="sub">' + esc(store) + ' · count the cash in the drawer to start the day.</div>' +
       '<label class="lb"><span>Starting float counted</span><span class="fld"><span class="pre">$</span><input id="floatIn" inputmode="decimal" value="' + esc(fl != null ? Number(fl).toFixed(2) : '') + '" placeholder="0.00"></span></label>' +
       (fl == null ? '<div class="sub">Tip: set the usual float in Settings, under Tax and register.</div>' : '') +
       cashCountHtml('open') +
-      '<button class="btn y" data-act="openRegister" style="height:52px;font-size:16px">Open register</button></div></div>';
+      '<button class="btn rb-go" data-act="openRegister" style="height:52px;font-size:16px">Open register</button></div></div>';
     wireCashCount('open', 'floatIn');
     if ($('floatIn')) $('floatIn').focus();
     return;
@@ -3082,7 +3110,7 @@ function renderCounter() {
     '<div class="regbar"><span class="dot"></span><b>Register open</b><span class="sub">' + esc(store) + ' · since ' + esc(opened.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) +
     (opened.toDateString() !== new Date().toDateString() ? ' ' + esc(opened.toLocaleDateString()) : '') + ' by ' + esc(S.reg.opened_by_name || '') + ' · float ' + m2(S.reg.opening_float) + '</span>' +
     (taxRate() === 0 ? '<span class="tag o">Sales tax rate not set for this store</span>' : '<span class="tag">Tax ' + taxRate() + '%</span>') +
-    '<div style="margin-left:auto" class="row"><button class="btn" data-act="myComm">My commission</button><button class="btn" data-act="noSale">No sale</button><button class="btn" data-act="paidOut">Paid out</button><button class="btn" data-act="closeRegister">Close register</button></div></div>' +
+    '<div style="margin-left:auto" class="row">' + regButtons(true) + '</div></div>' +
     '<div class="pos"><section class="left">' +
     '<label class="fld" style="height:50px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>' +
     '<input id="ctrSearch" type="search" aria-label="Search or scan a product" placeholder="Scan a barcode, or search by name or SKU" value="' + esc(CTR.q) + '" autocomplete="off"></label>' +
@@ -4938,6 +4966,7 @@ Object.assign(ACT, {
   salEmail: salEmailModal,
   salEmailGo: salEmailGo,
   openRegister: openRegister,
+  regFirst: function () { toast('Open the register first', true); if ($('floatIn')) $('floatIn').focus(); },
   closeRegister: closeRegisterModal,
   zReport: function (el) { return printZReport(Number(el.dataset.id)); },
   closeOk: closeRegister,
